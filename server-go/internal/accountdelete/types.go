@@ -239,6 +239,8 @@ type Cancelled struct {
 	// not yet scheduled is its, and is dropped. One asked for before is the customer's own and stays.
 	RequestedAt time.Time
 	RestoredAt  time.Time
+	// LeaveUnprotected keeps deletion protection off on what is brought back.
+	LeaveUnprotected bool
 }
 
 // Queued is the project a schedule moved toward deletion, if any, and the due date it set.
@@ -342,6 +344,8 @@ type ProjectLifecycle interface {
 	// ScheduleProjectDeletion answers the due date the schedule set; nil when it set none.
 	ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error)
 	CancelProjectDeletion(ctx context.Context, projectID string) error
+	// ReturnProjectUnprotected is CancelProjectDeletion with deletion protection left off (EXC-1324).
+	ReturnProjectUnprotected(ctx context.Context, projectID string) error
 	// DeleteProjectNow deletes the project at once, backups included, whatever its grace period was (EXC-1111b).
 	DeleteProjectNow(ctx context.Context, projectID string) error
 	// ProjectStatus is "" for a project that is gone.

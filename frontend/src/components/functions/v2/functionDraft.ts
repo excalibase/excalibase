@@ -16,7 +16,12 @@ export interface Draft {
 
 export const blankDraft = (): Draft => ({ id: '', name: '', files: [{ path: INDEX, content: DEFAULT_INDEX_TS }] });
 
-export const draftOf = (fn: EdgeFunction): Draft => ({ id: fn.id, name: fn.name, files: fn.files.map((f) => ({ ...f })) });
+// A record that cannot be read has no code to show: the form starts with an empty index.ts.
+export const draftOf = (fn: EdgeFunction): Draft => ({
+  id: fn.id,
+  name: fn.name,
+  files: fn.broken ? [{ path: INDEX, content: '' }] : fn.files.map((f) => ({ ...f })),
+});
 
 // Why this draft cannot be deployed, in plain words; null when it can. The server needs an id, a name and an
 // index.ts; two files with one path would overwrite each other.

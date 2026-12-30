@@ -10,7 +10,7 @@ import { cn } from '../../utils/cn';
 import { containsLabel, lastUsedAt, projectStatus, relativeTime, rowAction, servicesOf, type ProjectServices, type ProjectStatus, type Tone } from './model';
 import { ResumeButton } from './ResumeButton';
 import { BetaMark } from '../../components/ui/v2/BetaMark';
-import { isMySQLProject } from '../../utils/engine';
+import { isAddingDatabase, isMySQLProject } from '../../utils/engine';
 import { RestoreInterruptedNotice } from '../../components/shared/RestoreInterrupted';
 import { isRestoreInterrupted } from '../../utils/restoreState';
 import { useProjectServices, type LoadedServices } from './useHomeData';
@@ -138,7 +138,7 @@ const FILTERS: FilterDef<ProjectRow>[] = [
     id: 'contains', label: 'Contains',
     options: [{ value: 'database', label: 'Database' }, { value: 'app', label: 'Apps' }, { value: 'site', label: 'Sites' }, { value: 'none', label: 'Nothing yet' }],
     matches: (row, value) => {
-      if (value === 'database') return row.project.noDatabase !== true;
+      if (value === 'database') return row.project.noDatabase !== true || isAddingDatabase(row.project);
       if (value === 'app') return (row.services.apps ?? 0) > 0;
       if (value === 'site') return (row.services.sites ?? 0) > 0;
       return row.contains === 'Empty project';

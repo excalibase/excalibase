@@ -69,8 +69,8 @@ func TestEnsureDenoRuntime_ResourcesShrinkWithTheTierAndKeepTheRest(t *testing.T
 	createDenoOfTier(t, c, tierStandard)
 	ensureOfTier(t, c, tierFree)
 	dep := denoDeployment(t, c)
-	if got := quantity(dep.Spec.Template.Spec.Containers[0].Resources.Limits, corev1.ResourceMemory); got != "128Mi" {
-		t.Fatalf("memory limit = %s, want the Free 128Mi", got)
+	if got := quantity(dep.Spec.Template.Spec.Containers[0].Resources.Limits, corev1.ResourceMemory); got != "192Mi" {
+		t.Fatalf("memory limit = %s, want the Free 192Mi", got)
 	}
 	if dep.Spec.Template.Spec.Containers[0].Image != egressImage || len(dep.Spec.Template.Spec.InitContainers) != 1 {
 		t.Fatalf("the image and the fence stay: %+v", dep.Spec.Template.Spec)

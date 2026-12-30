@@ -211,6 +211,10 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestorePointNotFoundFormat, "2026-12-23T20:43:53Z", "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-3"),
 		fmt.Sprintf(service.RestoreReplayStalledFormat, "2026-12-23T20:43:53Z", "b-1"),
+		service.RestoreOpenedUncheckedReason + service.RestoreLaterRowsReason,
+		fmt.Sprintf(service.RestoreOpenedUncheckedFormat, "b-1"),
+		fmt.Sprintf(service.RestorePutBackUncheckedFormat, "b-1"),
+		fmt.Sprintf(service.RestorePutBackUncheckedFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason,
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + service.RestoreLaterRowsReason,
@@ -252,6 +256,22 @@ func TestACustomerReadsTheBackupsARestoreSaved(t *testing.T) {
 	want := []domain.SavedCopy{{BackupID: "b-1", WrittenUntil: "2026-12-25T01:00:00Z"}}
 	if !slices.Equal(customer.SavedCopies, want) || customer.RollbackLog != "" {
 		t.Errorf("copies %v, log %q", customer.SavedCopies, customer.RollbackLog)
+	}
+}
+
+// The events off since a restore are read by every role, viewers too; the record they come from is not.
+func TestACustomerReadsTheEventsToCheckAfterARestore(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Status: "ACTIVE",
+		RollbackLog: `[{"name":"restore-events-to-check","ok":true,"forFailure":"[{\"db\":\"app\",\"name\":\"nightly\",\"definer\":\"admin@%\",\"runAt\":1}]"}]`}
+
+	for _, role := range []string{"user", "viewer"} {
+		customer := visibleTo(userContext(role), inst)
+
+		want := []domain.EventToCheck{{Name: "app.nightly", Definer: "admin@%", RunsAtOnce: true,
+			SwitchOn: "ALTER DEFINER=`admin`@`%` EVENT `app`.`nightly` ENABLE;"}}
+		if !slices.Equal(customer.EventsToCheck, want) || customer.RollbackLog != "" {
+			t.Errorf("%s: events %+v, log %q", role, customer.EventsToCheck, customer.RollbackLog)
+		}
 	}
 }
 

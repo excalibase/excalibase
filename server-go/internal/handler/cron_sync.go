@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -80,6 +81,9 @@ func (h *FunctionHandler) beginCronSync(
 func (h *FunctionHandler) cronOwnerGone(projectID string) scheduler.OwnerGone {
 	return func(functionID string) (bool, error) {
 		fn, err := h.store.Get(projectID, functionID)
+		if errors.Is(err, edgefn.ErrUnreadableRecord) {
+			return false, nil // it is there: its job names stay its own
+		}
 		if err != nil {
 			return false, fmt.Errorf("read function %s: %w", functionID, err)
 		}

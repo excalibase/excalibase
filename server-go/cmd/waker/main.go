@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 	"github.com/excalibase/provisioning-poc/internal/waker"
 )
 
@@ -55,7 +56,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	health := &http.Server{Addr: envOr("WAKER_HEALTH_ADDR", defaultHealthAddr), Handler: healthHandler(), ReadHeaderTimeout: 5 * time.Second}
+	health := &http.Server{Addr: envOr("WAKER_HEALTH_ADDR", defaultHealthAddr), Handler: healthHandler(), ReadHeaderTimeout: httplimit.HeaderTime, MaxHeaderBytes: httplimit.HeaderBytes}
 	go func() {
 		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("excalibase-waker: health: %v", err)

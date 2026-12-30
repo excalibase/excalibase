@@ -28,7 +28,7 @@ func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request
 	if statedTier != nil {
 		inst, err := h.svc.GetInstance(projectID)
 		if err != nil {
-			httpError(w, "project not found", http.StatusNotFound)
+			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 			return
 		}
 		if !h.confirmStatedTier(w, r, inst.OrgID, statedTier) {

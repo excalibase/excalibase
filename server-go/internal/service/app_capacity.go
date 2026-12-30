@@ -35,6 +35,9 @@ func (e *overPlanError) Error() string {
 
 func (e *overPlanError) Unwrap() error { return ErrAppOverPlan }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e *overPlanError) CustomerSentence() string { return e.Error() }
+
 // PlanTiers answers which plan sizes a project's apps: its organisation's, as it is now.
 type PlanTiers interface {
 	ProjectPlanTier(ctx context.Context, projectID string) (domain.TierType, error)

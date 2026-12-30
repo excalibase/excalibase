@@ -368,28 +368,22 @@ func (h *AuthHandler) bindDelegatedMint(ctx context.Context, caller *domain.Acce
 
 // managedOwner returns the service principal owning tok when the capability
 // token caller manages it, or nil.
-func (h *AuthHandler) managedOwner(ctx context.Context, caller, tok *domain.AccessToken) *domain.User {
+func (h *AuthHandler) managedOwner(ctx context.Context, caller, tok *domain.AccessToken) (*domain.User, error) {
 	if !auth.IsCapabilityToken(caller) || h.userStore == nil {
-		return nil
+		return nil, nil
 	}
-	owner, _ := h.userStore.FindUserByID(ctx, tok.UserID)
-	if !owner.IsService() || !auth.TokenGrants(caller, auth.ManageServiceTokensCapability(owner.Username)) {
-		return nil
+	owner, err := awaited(ctx, func(ctx context.Context) (*domain.User, error) { return h.userStore.FindUserByID(ctx, tok.UserID) })
+	if err != nil || !owner.IsService() || !auth.TokenGrants(caller, auth.ManageServiceTokensCapability(owner.Username)) {
+		return nil, err
 	}
-	return owner
-}
-
-// managesOwner reports whether caller may revoke tok. Revoking only removes
-// authority, so a drifted token outside the ceiling can still be retired.
-func (h *AuthHandler) managesOwner(ctx context.Context, caller, tok *domain.AccessToken) bool {
-	return h.managedOwner(ctx, caller, tok) != nil
+	return owner, nil
 }
 
 // mayRotateManaged reports whether caller may rotate tok: rotation hands back
 // a fresh secret, so tok must also stay within its principal's ceiling.
-func (h *AuthHandler) mayRotateManaged(ctx context.Context, caller, tok *domain.AccessToken) bool {
-	owner := h.managedOwner(ctx, caller, tok)
-	return owner != nil && h.withinCeiling(owner.Username, tok.Permissions)
+func (h *AuthHandler) mayRotateManaged(ctx context.Context, caller, tok *domain.AccessToken) (bool, error) {
+	owner, err := h.managedOwner(ctx, caller, tok)
+	return owner != nil && h.withinCeiling(owner.Username, tok.Permissions), err
 }
 
 // restrictCapabilityRotation applies the same rule to rotation, which returns
@@ -611,8 +605,9 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err.message, err.status)
 		return
 	}
-	if err := restrictCapabilityRotation(caller, tok, h.mayRotateManaged(r.Context(), caller, tok)); err != nil {
-		httpError(w, err.message, err.status)
+	managed, unread := h.mayRotateManaged(r.Context(), caller, tok)
+	if err := restrictCapabilityRotation(caller, tok, managed); err != nil {
+		writeReadRefusal(w, unread, err.status, err.message, storage.ErrUserNotFound)
 		return
 	}
 	// An expired token has nothing left to hand over: rotating it would mint
@@ -736,9 +731,11 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 		httpError(w, errNotAuthenticated, http.StatusUnauthorized)
 		return nil, false
 	}
-	tok, err := h.tokenStore.FindByTokenHash(r.Context(), chi.URLParam(r, "tokenHash"))
+	tok, err := awaited(r.Context(), func(ctx context.Context) (*domain.AccessToken, error) {
+		return h.tokenStore.FindByTokenHash(ctx, chi.URLParam(r, "tokenHash"))
+	})
 	if err != nil || tok == nil || tok.IsRevoked() {
-		httpError(w, errTokenNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound)
 		return nil, false
 	}
 	owner := tok.UserID == caller.ID
@@ -746,17 +743,17 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 	if auth.IsCapabilityToken(callerToken) && !owner {
 		// A service token acts only on the tokens of the principals it
 		// manages, whatever role its own principal carries (EXC-485).
-		if !h.managesOwner(r.Context(), callerToken, tok) {
-			httpError(w, errTokenNotFound, http.StatusNotFound)
+		if managed, err := h.managedOwner(r.Context(), callerToken, tok); managed == nil {
+			writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound, storage.ErrUserNotFound)
 			return nil, false
 		}
 		return tok, true
 	}
 	// Only a service principal's token is an admin's to touch. Another
 	// customer's token is revoked through the console, with a reason (EXC-757).
-	admin := h.ownedByService(r.Context(), tok) && auth.HasPermission(caller.Role, auth.PermManageUsers)
-	if !owner && !admin {
-		httpError(w, errTokenNotFound, http.StatusNotFound)
+	byService, err := h.ownedByService(r.Context(), tok)
+	if !owner && (err != nil || !byService || !auth.HasPermission(caller.Role, auth.PermManageUsers)) {
+		writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound, storage.ErrUserNotFound)
 		return nil, false
 	}
 	return tok, true
@@ -766,12 +763,12 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 // Rotating one hands the caller a fresh secret, which is the point for a
 // service identity (the rotation job is an admin) but would be a silent
 // credential grant for a human — so admins may rotate only these.
-func (h *AuthHandler) ownedByService(ctx context.Context, tok *domain.AccessToken) bool {
+func (h *AuthHandler) ownedByService(ctx context.Context, tok *domain.AccessToken) (bool, error) {
 	if h.userStore == nil {
-		return false
+		return false, nil
 	}
-	owner, _ := h.userStore.FindUserByID(ctx, tok.UserID)
-	return owner.IsService()
+	owner, err := awaited(ctx, func(ctx context.Context) (*domain.User, error) { return h.userStore.FindUserByID(ctx, tok.UserID) })
+	return err == nil && owner.IsService(), err
 }
 
 // auditToken records a token event best-effort against the token's owner,

@@ -2,11 +2,12 @@ package apphost
 
 import (
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // ErrNoRoute marks an app that cannot be given a hostname.
@@ -24,18 +25,18 @@ type Route struct {
 // Hostname is unique because the app name is unique per project and the project id is unique.
 func (r Route) Hostname(appName, projectID string) (string, error) {
 	if r.Domain == "" {
-		return "", fmt.Errorf("%w: no app domain configured", ErrNoRoute)
+		return "", domain.Refuse(ErrNoRoute, "no app domain configured")
 	}
 	if err := routeName(appName); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNoRoute, err)
+		return "", domain.Refuse(ErrNoRoute, "%s", err.Error())
 	}
 	label := appName + "-" + strings.TrimPrefix(projectID, platformProjectPrefix)
 	if problems := validation.IsDNS1123Label(label); len(problems) > 0 {
-		return "", fmt.Errorf("%w: %q is not a DNS label: %s", ErrNoRoute, label, strings.Join(problems, "; "))
+		return "", domain.Refuse(ErrNoRoute, "%q is not a DNS label: %s", label, strings.Join(problems, "; "))
 	}
 	host := label + "." + r.Domain
 	if problems := validation.IsDNS1123Subdomain(host); len(problems) > 0 {
-		return "", fmt.Errorf("%w: %q is not a hostname: %s", ErrNoRoute, host, strings.Join(problems, "; "))
+		return "", domain.Refuse(ErrNoRoute, "%q is not a hostname: %s", host, strings.Join(problems, "; "))
 	}
 	return host, nil
 }

@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { UsersSection } from './UsersSection';
 import { api } from '../../api/client';
 import { useHeldSecret } from '../../stores/held-secret';
@@ -37,7 +38,9 @@ function setup({ can = ALL, showAccess = true, membersFail = false, accountableI
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
+    <MemoryRouter>
       <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} accountableId={accountableId} accessRead={accessRead} />
+    </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -74,21 +77,23 @@ describe('Users of the Access (IAM) page', () => {
 
   // EXC-1301: a missing Remove says why.
   const SECOND_OWNER = { orgId: 'o1', userId: 'u-two', role: 'owner', email: 'two@x.test', username: 'two' };
-  const ACCOUNTABLE = 'Accountable owner: cannot be removed until ownership is transferred.';
+  const ACCOUNTABLE = 'Accountable owner: hand the organization over first.';
+  // On one's own row part of the sentence is a link.
+  const ownSentence = (_: string, el: Element | null) => el?.tagName === 'SPAN' && el.textContent === ACCOUNTABLE;
 
   test('a row without Remove says which reason holds for it', async () => {
     setup({ members: [...MEMBERS, SECOND_OWNER], accountableId: 'u-dev' });
     expect(within(await rowOf('dev')).getByText(ACCOUNTABLE)).toBeInTheDocument();
-    expect(within(await rowOf('me')).getByText('You cannot remove yourself here.')).toBeInTheDocument();
-    expect(within(await rowOf('two')).getByText('Owners cannot be removed here.')).toBeInTheDocument();
+    expect(within(await rowOf('me')).getByRole('button', { name: 'Leave organization' })).toBeInTheDocument();
+    expect(within(await rowOf('two')).getByRole('button', { name: 'Remove two' })).toBeInTheDocument();
     expect(screen.queryByText('You do not have permission to remove members.')).not.toBeInTheDocument();
   });
 
   test('the accountable owner looking at their own row is told to transfer ownership', async () => {
     setup({ accountableId: 'u-me' });
     const me = await rowOf('me');
-    expect(within(me).getByText(ACCOUNTABLE)).toBeInTheDocument();
-    expect(within(me).queryByText('You cannot remove yourself here.')).not.toBeInTheDocument();
+    expect(within(me).getByText(ownSentence)).toBeInTheDocument();
+    expect(within(me).queryByRole('button', { name: 'Leave organization' })).not.toBeInTheDocument();
   });
 
   test('a row with Remove gives no reason', async () => {
@@ -98,11 +103,12 @@ describe('Users of the Access (IAM) page', () => {
     expect(within(dev).queryByText(/cannot/)).not.toBeInTheDocument();
   });
 
-  test('without the right to remove, one sentence says so and no row adds another', async () => {
+  test('without the right to remove, one sentence says so and only one’s own row adds another', async () => {
     setup({ can: [], accountableId: 'u-me' });
     await rowOf('dev');
     expect(screen.getByText('You do not have permission to remove members.')).toBeInTheDocument();
     expect(screen.queryByText(/cannot/)).not.toBeInTheDocument();
+    expect(within(await rowOf('me')).getByText(ownSentence)).toBeInTheDocument();
   });
 
   test('nothing is said about the right to remove before the server has answered', async () => {
@@ -125,7 +131,7 @@ describe('Users of the Access (IAM) page', () => {
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
     const dev = await rowOf('dev');
     await userEvent.selectOptions(within(dev).getByLabelText('Role for dev'), 'viewer');
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { role: 'viewer' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { role: 'viewer', seenRole: 'developer' }));
   });
 
   test('remove asks first; a refusal is shown and the list stays', async () => {
@@ -136,7 +142,7 @@ describe('Users of the Access (IAM) page', () => {
     vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409, data: { error: 'last owner stays' } } });
     await userEvent.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByText('last owner stays')).toBeInTheDocument();
-    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev');
+    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { params: { seenRole: 'developer' } });
     expect(screen.getByText('dev')).toBeInTheDocument();
   });
 
@@ -225,7 +231,7 @@ describe('a person listed as custom', () => {
     vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
     await userEvent.click(within(await rowOf('cus')).getByRole('button', { name: 'Remove cus' }));
     await userEvent.click(screen.getByTestId('modal-confirm'));
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-cus'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-cus', { params: { seenRole: 'custom' } }));
   });
 
   test('a removal only an owner may make says what to do', async () => {

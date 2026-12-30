@@ -116,7 +116,7 @@ func TestWorker_UnreadableRegistryFailsClosed(t *testing.T) {
 	}
 	defer db.Close()
 	dueRow(mock, "proj_a", "jobs", "send", []byte(`{}`), 0)
-	mock.ExpectExec("SET status = 'failed'").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(putBack).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	inv := &countingInvoker{}
 	cfg := sweptWorker(db, inv)

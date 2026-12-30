@@ -42,7 +42,10 @@ func NewPerformanceService(store storage.InstanceStore, client k8s.KubeClient) *
 // not-servable error the other database routes do (EXC-1055).
 func (s *PerformanceService) runningInstance(projectID string) (*domain.DatabaseInstance, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	if !domain.IsActive(inst.Status) {
@@ -115,20 +118,6 @@ func (s *PerformanceService) connectionFigures(ctx context.Context, inst *domain
 		return nil, nil
 	}
 	return &n, &m
-}
-
-// queryInt runs a single-cell SQL query and returns the int result, or nil on any error.
-func (s *PerformanceService) queryInt(ctx context.Context, inst *domain.DatabaseInstance, sql string) *int {
-	out, err := s.execSQL(ctx, inst, sql)
-	if err != nil {
-		return nil
-	}
-	v64, err := parseFirstInt(out)
-	if err != nil {
-		return nil
-	}
-	v := int(v64)
-	return &v
 }
 
 // queryFloat runs a single-cell SQL query and returns the float64 result, or nil on any error.
@@ -241,10 +230,6 @@ func extractFirstLine(s string) string {
 		return strings.TrimSpace(lines[0])
 	}
 	return ""
-}
-
-func parseFirstInt(s string) (int, error) {
-	return strconv.Atoi(strings.TrimSpace(extractFirstLine(s)))
 }
 
 func parseFirstFloat(s string) (float64, error) {

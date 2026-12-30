@@ -1,6 +1,7 @@
 import type { DatabaseInstance } from '../../types';
 import { parseInstant } from '../../utils/instant';
 import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
+import { isAddingDatabase } from '../../utils/engine';
 import { pauseReasonWords, stoppedPartWay } from '../../utils/pausedSentence';
 
 // What Home and the Projects list work out from the data the Studio already loads.
@@ -173,6 +174,7 @@ export function servicesOf(apps: readonly unknown[] | undefined, sites: readonly
 }
 
 function databaseLabel(project: DatabaseInstance): string | null {
+  if (isAddingDatabase(project)) return 'Database being added';
   if (project.noDatabase === true) return null;
   if (project.documentDb === true) return 'DocumentDB';
   if (project.databaseType === 'MYSQL') return ['MySQL', project.mysqlVersion].filter(Boolean).join(' ');

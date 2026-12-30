@@ -134,6 +134,33 @@ func (s *Store) ServicesOfProject(ctx context.Context, projectID string) ([]doma
 	return services, rows.Err()
 }
 
+// ServicesOfOrg lists what every container of an org holds, each in ServicesOfProject's order.
+func (s *Store) ServicesOfOrg(ctx context.Context, orgID string) (map[string][]domain.ProjectService, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT services.container_id, kind, services.id, services.name, services.status, no_database FROM (
+			SELECT container_id, 'database' AS kind, project_id AS id, project_name AS name, status, created_at, no_database FROM database_instances
+			UNION ALL
+			SELECT container_id, 'app', id, name, status, created_at, FALSE FROM apps
+			UNION ALL
+			SELECT container_id, 'site', id, name, '', created_at, FALSE FROM sites
+		) services JOIN projects p ON p.id = services.container_id
+		WHERE p.org_id = $1 ORDER BY services.created_at, services.id`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list services of org %s: %w", orgID, err)
+	}
+	defer rows.Close()
+	services := map[string][]domain.ProjectService{}
+	for rows.Next() {
+		var container string
+		var service domain.ProjectService
+		if err := rows.Scan(&container, &service.Kind, &service.ID, &service.Name, &service.Status, &service.NoDatabase); err != nil {
+			return nil, fmt.Errorf("read a service of org %s: %w", orgID, err)
+		}
+		services[container] = append(services[container], service)
+	}
+	return services, rows.Err()
+}
+
 // WithV2Writer runs fn in one transaction, with the mirror triggers told to
 // stand aside, and commits when fn returns nil.
 func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {

@@ -144,8 +144,8 @@ func TestAnIndexWithTooManyLinuxImagesIsRefused(t *testing.T) {
 		entries = append(entries, archVolumes{"arch" + strconv.Itoa(i), nil})
 	}
 	indexOf(t, registry, entries...)
-	if _, err := volumesOf(t, registry); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("%d Linux images: %v, want ErrUnavailable", len(entries), err)
+	if _, err := volumesOf(t, registry); !errors.Is(err, ErrUnusable) {
+		t.Fatalf("%d Linux images: %v, want ErrUnusable", len(entries), err)
 	}
 	registry = newBlobRegistry()
 	indexOf(t, registry, entries[:maxIndexEntries]...)
@@ -186,7 +186,40 @@ func TestVolumesRefusesAnOversizedConfig(t *testing.T) {
 		"layers": []any{}})
 	digest, _ := registry.add("application/vnd.oci.image.manifest.v1+json", manifest)
 	registry.tags["acme/web:v1"] = digest
-	if _, err := volumesOf(t, registry); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("a 1 GiB config: %v, want ErrUnavailable", err)
+	if _, err := volumesOf(t, registry); !errors.Is(err, ErrUnusable) {
+		t.Fatalf("a 1 GiB config: %v, want ErrUnusable", err)
+	}
+}
+
+// EXC-1386: the registry answered, and trying again never helps, so it is not "did not answer".
+func TestAnImageThatCannotBeUsedIsNotCalledAnOutage(t *testing.T) {
+	const manifestType, indexType = "application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.index.v1+json"
+	index := func(r *blobRegistry, mediaType, os string) string {
+		child, size := r.add(mediaType, []byte("not json"))
+		list, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": indexType, "manifests": []any{
+			map[string]any{"mediaType": mediaType, "digest": child, "size": size, "platform": map[string]string{"os": os, "architecture": "amd64"}}}})
+		digest, _ := r.add(indexType, list)
+		return digest
+	}
+	images := map[string]func(*blobRegistry) string{
+		"no Linux version":          func(r *blobRegistry) string { return index(r, manifestType, "windows") },
+		"an index inside its index": func(r *blobRegistry) string { return index(r, indexType, "linux") },
+		"an unreadable child":       func(r *blobRegistry) string { return index(r, manifestType, "linux") },
+		"an unreadable manifest":    func(r *blobRegistry) string { d, _ := r.add(manifestType, []byte("{")); return d },
+		"an unreadable index":       func(r *blobRegistry) string { d, _ := r.add(indexType, []byte("{")); return d },
+		"an unreadable config": func(r *blobRegistry) string {
+			config, size := r.add("application/vnd.oci.image.config.v1+json", []byte("{"))
+			manifest, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": manifestType,
+				"config": map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": config, "size": size}, "layers": []any{}})
+			d, _ := r.add(manifestType, manifest)
+			return d
+		},
+	}
+	for name, build := range images {
+		registry := newBlobRegistry()
+		registry.tags["acme/web:v1"] = build(registry)
+		if _, err := volumesOf(t, registry); !errors.Is(err, ErrUnusable) || errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: %v, want ErrUnusable alone", name, err)
+		}
 	}
 }

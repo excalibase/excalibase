@@ -94,17 +94,6 @@ func checkListenerConfig(cfg config.AppConfig) {
 	}
 }
 
-// runtimeSettingsError is the first function-runtime or abuse-triage setting that cannot work.
-func runtimeSettingsError(cfg config.AppConfig) error {
-	if err := cfg.CheckDenoRuntimeImage(); err != nil {
-		return err
-	}
-	if err := cfg.CheckDenoProvisioningURL(); err != nil {
-		return err
-	}
-	return nil
-}
-
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
 func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := bootPolicyError(cfg, sqlStore); err != nil {
@@ -135,6 +124,7 @@ func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
 
 // runServer initialises all dependencies and starts the HTTP server.
 func runServer(cfg config.AppConfig) {
+	applyMemoryLimit(os.Getenv)
 	checkListenerConfig(cfg)
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
@@ -294,7 +284,7 @@ func runServer(cfg config.AppConfig) {
 	defer deps.stopMetricsHistory()
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)
 	defer schedulerStop()
-	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
+	defer wireBackupWatch(cfg, sqlStore, k8sClient, store, deps, provSvc, scheduler)()
 
 	retryEscalator := wireRetryEscalator(cfg, sqlStore, deps, provSvc, fnHandler)
 
@@ -305,7 +295,7 @@ func runServer(cfg config.AppConfig) {
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
-	go fnHandler.ReconcileRuntimes(context.Background())
+	go fnHandler.ReconcileRuntimesAtStart(context.Background(), handler.OldCopiesGone)
 	stopReplayer := startFunctionReplayer(cfg, fnHandler)
 	defer stopReplayer()
 
@@ -572,6 +562,8 @@ type handlerDeps struct {
 	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
 	rateTable *ratelimit.Postgres
 	rlUnauth  func(http.Handler) http.Handler
+	// rlProviderSignIn limits a provider sign-in's start and callback, which an office makes many of at once.
+	rlProviderSignIn func(http.Handler) http.Handler
 	// rlStatus limits the anonymous status reads (setup and setup-status) in a bucket of their own, so polling them never spends the credential budget of rlUnauth.
 	rlStatus func(http.Handler) http.Handler
 	rlAuthed func(http.Handler) http.Handler
@@ -785,9 +777,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchFillingCopies(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
+	watchNoRoom(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
-	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
@@ -901,7 +893,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if origins := projectCorsList(sqlStore, provSvc); origins != nil {
 		appDeploySvc.SetCorsOrigins(origins)
 	}
-	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg))
+	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg, internalRegistry))
 	appDeploySvc.SetImageResolver(imageRegistry)
 	if cfg.ProvisionerMode != "docker" {
 		// A single host asks its engine for the image's VOLUMEs instead (dockerapps.Runtime).
@@ -973,7 +965,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		migrationSvc:          migrationSvc,
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
-		setupHandler:          handler.NewSetupHandler(setupSvc),
+		setupHandler:          handler.NewSetupHandler(service.NewOperatorSetupService(k8sClient)),
 		pgHandler:             handler.NewParameterGroupHandler(pgStore),
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
@@ -1049,6 +1041,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		},
 		rateTable:              rateTable,
 		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
+		rlProviderSignIn:       newProviderSignInLimiter(rateCounter),
 		rlStatus:               sharedLimit(rateCounter, "status-reads", custommw.PerIP, statusReadsPerMinute, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),

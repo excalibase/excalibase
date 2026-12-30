@@ -15,9 +15,12 @@ import (
 )
 
 // Parallel walks sign in at the same moment, and the process's password gate is sized to the machine: a
-// walk would be told the server is busy where it must be told it is refused.
+// walk would be told the server is busy where it must be told it is refused. The binary that a flood test
+// runs as the server keeps the product's own gate.
 func init() {
-	auth.ConfigurePasswordGate(64, time.Minute)
+	if os.Getenv("FLOOD_SERVE_DSN") == "" {
+		auth.ConfigurePasswordGate(64, time.Minute)
+	}
 }
 
 // The route walks send hundreds of thousands of requests and read none of the access log: writing it took
@@ -58,10 +61,7 @@ func keptPolicyFunction(t *testing.T, store *edgefn.FunctionStore) func() {
 // by every test that needs it and put back by the last one, since t.Setenv refuses a parallel test.
 var heldProcess struct {
 	sync.Mutex
-	env     map[string]*heldValue
-	stderr  *os.File
-	devNull *os.File
-	silent  int
+	env map[string]*heldValue
 }
 
 type heldValue struct {
@@ -99,28 +99,5 @@ func holdEnv(t *testing.T, key, value string) {
 			return
 		}
 		_ = os.Unsetenv(key)
-	})
-}
-
-// silenceRecovererStacks sends the router's panic stacks nowhere while any test that asked still runs.
-func silenceRecovererStacks(t *testing.T) {
-	t.Helper()
-	heldProcess.Lock()
-	defer heldProcess.Unlock()
-	if heldProcess.silent == 0 {
-		devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		heldProcess.stderr, heldProcess.devNull, os.Stderr = os.Stderr, devNull, devNull
-	}
-	heldProcess.silent++
-	t.Cleanup(func() {
-		heldProcess.Lock()
-		defer heldProcess.Unlock()
-		if heldProcess.silent--; heldProcess.silent == 0 {
-			os.Stderr = heldProcess.stderr
-			_ = heldProcess.devNull.Close()
-		}
 	})
 }

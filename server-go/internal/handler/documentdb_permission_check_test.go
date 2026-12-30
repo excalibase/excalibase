@@ -150,14 +150,14 @@ func newDocumentWire(t *testing.T) *documentWire {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"doc-proj"} {
-		if err := store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org1", Status: "ACTIVE", Namespace: "org1-" + id,
-			PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb"}); err != nil {
-			t.Fatal(err)
-		}
+	inst := &domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE", Namespace: "org1-doc-proj",
+		PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb", DeploymentMode: domain.ModeK8s}
+	domain.BackfillInfra(inst)
+	if err := store.Create(inst); err != nil {
+		t.Fatal(err)
 	}
 	perms := newFakePermissionStore()
-	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(), sqlDatabaseFor(t, inst))
 	svc.SetVault(newFakeVault())
 	svc.SetFeatures(features.NewStatic())
 	svc.SetDocumentPermissions(perms)
@@ -166,6 +166,7 @@ func newDocumentWire(t *testing.T) *documentWire {
 	r := chi.NewRouter()
 	r.Route("/api/provision/{projectId}/permissions", permissionHandler.PermissionRoutes)
 	r.Route("/api/provision/{projectId}/documentdb/collections", NewProvisioningHandler(svc, &adminOrgStore{}).DocumentCollectionRoutes)
+	r.Route("/api/provision/{projectId}/documentdb/collections/{collection}/readers", NewProvisioningHandler(svc, &adminOrgStore{}).DocumentReaderRoutes)
 	return &documentWire{router: r, perms: perms}
 }
 
@@ -207,5 +208,28 @@ func TestAPermissionAndTheCollectionsItNamesAreJudgedTogether(t *testing.T) {
 	}
 	if code, body := wire.put(collections, `[{"name":"orders","fields":{"owner":"string"}}]`); code != http.StatusOK {
 		t.Fatalf("after removing the rule: %d %s", code, body)
+	}
+}
+
+// EXC-1372: a collection with capitals can be declared, so it can be ruled too.
+// An SQL table still needs lower case, whatever the project's database says.
+func TestARuleOnACollectionWithCapitals(t *testing.T) {
+	served := guardedFixture(&scriptedGuard{applies: true})
+	path := docPermBase + "/permissions/tables/appdb.orderItems/roles/user/select"
+	if w := served.do(http.MethodPut, path, docSelectAll); w.Code != http.StatusOK {
+		t.Fatalf("a declared collection: %d %s", w.Code, w.Body.String())
+	}
+	if w := served.do(http.MethodDelete, path, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	for name, guard := range map[string]*scriptedGuard{"sql project": {}, "unserved documentdb": {leased: true}} {
+		f := guardedFixture(guard)
+		w := f.do(http.MethodPut, path, docSelectAll)
+		if w.Code != http.StatusBadRequest || len(f.store.perms) != 0 {
+			t.Errorf("%s: %d %s saved %d", name, w.Code, w.Body.String(), len(f.store.perms))
+		}
+	}
+	if w := served.do(http.MethodPut, docPermBase+"/permissions/tables/appdb.bad-name/roles/user/select", docSelectAll); w.Code != http.StatusBadRequest {
+		t.Errorf("a name no collection can have: %d", w.Code)
 	}
 }

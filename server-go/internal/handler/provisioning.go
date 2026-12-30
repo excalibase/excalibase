@@ -183,8 +183,8 @@ func (h *ProvisioningHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	}
 	projectID := chi.URLParam(r, "projectId")
 	if h.instances != nil {
-		if inst, _ := h.instances.FindByProjectID(projectID); inst == nil {
-			httpError(w, "project not found", http.StatusNotFound)
+		if inst, err := h.instances.FindByProjectID(projectID); err != nil || inst == nil {
+			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 			return
 		}
 	}
@@ -227,8 +227,8 @@ func (h *ProvisioningHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	}
 	projectID := chi.URLParam(r, "projectId")
 	if h.instances != nil {
-		if inst, _ := h.instances.FindByProjectID(projectID); inst == nil {
-			httpError(w, "project not found", http.StatusNotFound)
+		if inst, err := h.instances.FindByProjectID(projectID); err != nil || inst == nil {
+			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 			return
 		}
 	}
@@ -286,12 +286,6 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	allInstances, err := h.svc.GetAllInstances()
-	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-
 	// The list is the caller's own projects, whatever their platform role: a
 	// platform admin is a customer of every org but their own, and reaches
 	// other customers' projects through the admin console only (EXC-757). This
@@ -301,7 +295,16 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	filtered, err := h.visibleInstances(r.Context(), user.ID, allInstances)
+	var readErr error
+	filtered, err := h.visibleInstances(r.Context(), user.ID, func(orgIDs []string) ([]*domain.DatabaseInstance, error) {
+		var all []*domain.DatabaseInstance
+		all, readErr = h.svc.InstancesOfOrgs(r.Context(), orgIDs)
+		return all, readErr
+	})
+	if readErr != nil {
+		writePublicError(w, readErr, http.StatusInternalServerError)
+		return
+	}
 	if err != nil {
 		writeListError(w, err, http.StatusInternalServerError, "failed to list projects")
 		return
@@ -372,7 +375,7 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, safeError(err), service.ErrProjectNotFound)
 		return
 	}
 	view := h.projectResponse(r.Context(), inst)
@@ -438,6 +441,7 @@ func (h *ProvisioningHandler) PurgeBackups(w http.ResponseWriter, r *http.Reques
 	projectID := chi.URLParam(r, "projectId")
 	deleted, err := h.svc.PurgeBackups(r.Context(), projectID)
 	switch {
+	case writeIfCountFailed(w, err):
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, safeError(err), http.StatusNotFound)
 	case errors.Is(err, service.ErrBackupsNotPendingDelete):
@@ -475,7 +479,7 @@ func (h *ProvisioningHandler) GetCredentials(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, safeError(err), service.ErrProjectNotFound, domain.ErrNoDatabase)
 		return
 	}
 	writeJSON(w, creds)
@@ -643,7 +647,7 @@ func (h *ProvisioningHandler) GetMaintenanceWindow(w http.ResponseWriter, r *htt
 	projectID := chi.URLParam(r, "projectId")
 	cfg, err := h.svc.GetMaintenanceWindow(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, safeError(err), service.ErrProjectNotFound)
 		return
 	}
 	writeJSON(w, cfg)
@@ -660,9 +664,11 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	inst, err := h.svc.GetInstance(projectID)
+	inst, err := awaited(r.Context(), func(context.Context) (*domain.DatabaseInstance, error) {
+		return h.svc.GetInstance(projectID)
+	})
 	if err != nil {
-		httpError(w, safeError(err), http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, safeError(err), service.ErrProjectNotFound)
 		return
 	}
 	// The data plane mints JWTs and routes traffic from this payload. A
@@ -686,9 +692,11 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	info, unavailable := h.infoSettings(r.Context(), inst.ProjectID, org.Slug)
-	if unavailable != "" {
-		httpError(w, unavailable, http.StatusServiceUnavailable)
+	info, err := awaited(r.Context(), func(ctx context.Context) (domain.ProjectInfo, error) {
+		return h.infoSettings(ctx, inst.ProjectID, org.Slug)
+	})
+	if err != nil {
+		writeNotJudged(w, err)
 		return
 	}
 	info.ProjectID = inst.ProjectID
@@ -704,30 +712,30 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 // infoSettings reads the per-project settings /info carries. Each read failure
 // names what is unavailable, answered as a 503 so the auth service and the
 // data plane keep their last good copy rather than a wrong default.
-func (h *ProvisioningHandler) infoSettings(ctx context.Context, projectID, orgSlug string) (domain.ProjectInfo, string) {
+func (h *ProvisioningHandler) infoSettings(ctx context.Context, projectID, orgSlug string) (domain.ProjectInfo, error) {
 	authSettings, err := h.authSettingsForInfo(ctx, projectID)
 	if err != nil {
-		return domain.ProjectInfo{}, "auth settings unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("auth settings unavailable: %w", err)
 	}
 	corsOrigins, err := h.corsOriginsForInfo(ctx, projectID)
 	if err != nil {
-		return domain.ProjectInfo{}, "cors allowlist unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("cors allowlist unavailable: %w", err)
 	}
 	signIn, err := h.signInForInfo(ctx, projectID)
 	if err != nil {
-		return domain.ProjectInfo{}, "auth sign-in settings unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("auth sign-in settings unavailable: %w", err)
 	}
 	oauth, err := h.authOAuthForInfo(ctx, signIn, projectID, orgSlug)
 	if err != nil {
-		return domain.ProjectInfo{}, "auth sign-in settings unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("auth sign-in settings unavailable: %w", err)
 	}
 	hooks, err := h.authHooksForInfo(ctx, projectID)
 	if err != nil {
-		return domain.ProjectInfo{}, "auth hooks unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("auth hooks unavailable: %w", err)
 	}
 	mfa, mfaFingerprint, err := h.mfaForInfo(ctx, projectID)
 	if err != nil {
-		return domain.ProjectInfo{}, "auth mfa settings unavailable"
+		return domain.ProjectInfo{}, fmt.Errorf("auth mfa settings unavailable: %w", err)
 	}
 	return domain.ProjectInfo{
 		CorsAllowedOrigins:       corsOrigins,
@@ -740,30 +748,7 @@ func (h *ProvisioningHandler) infoSettings(ctx context.Context, projectID, orgSl
 		AuthHooks:                hooks,
 		MFAEnabled:               mfa,
 		MFAKeyFingerprint:        mfaFingerprint,
-	}, ""
-}
-
-// resolveInfoOrg looks up the org metadata GetProjectInfo embeds in its
-// response, writing the error response itself when it can't. Refuses to
-// forge a slug from the raw org id — the auth service mints JWTs from this
-// payload and a UUID-as-slug feeds downstream verification with the wrong
-// `iss` claim, so any lookup failure is a 503 telling the caller to retry
-// rather than caching a poisoned value.
-func (h *ProvisioningHandler) resolveInfoOrg(w http.ResponseWriter, r *http.Request, orgID string) (*domain.Org, bool) {
-	if h.orgStore == nil {
-		httpError(w, "org store not configured", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	if orgID == "" {
-		httpError(w, "project has no org assignment", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
-	if err != nil || org == nil {
-		httpError(w, "org metadata unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	return org, true
+	}, nil
 }
 
 func setIfNotEmpty(body map[string]interface{}, key, value string) {

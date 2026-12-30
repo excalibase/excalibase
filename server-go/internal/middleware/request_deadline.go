@@ -7,6 +7,16 @@ import (
 	"time"
 )
 
+// listRoutes are the lists a person waits at before anything else: they answer
+// within ten seconds whatever the database does, however many ask (EXC-1412).
+var listRoutes = []longRoute{
+	route(`/api/projects/?`, http.MethodGet),
+	route(`/api/provision/?`, http.MethodGet),
+}
+
+// listDeadline is their limit, waiting for a connection included.
+const listDeadline = 9 * time.Second
+
 // RequestDeadline gives every ordinary request a deadline. Handlers pass the
 // request context to the platform database, so a connection that never frees
 // up costs a caller at most this long instead of the minutes it used to.
@@ -20,7 +30,11 @@ func RequestDeadline(limit time.Duration) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), limit)
+			within := limit
+			if matches(listRoutes, r.Method, r.URL.Path) {
+				within = min(limit, listDeadline)
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), within)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -70,8 +84,10 @@ var longRoutes = []longRoute{
 	route(`/functions/v1/.*`),
 }
 
-func isLongRoute(method, path string) bool {
-	for _, candidate := range longRoutes {
+func isLongRoute(method, path string) bool { return matches(longRoutes, method, path) }
+
+func matches(routes []longRoute, method, path string) bool {
+	for _, candidate := range routes {
 		if !candidate.pattern.MatchString(path) {
 			continue
 		}

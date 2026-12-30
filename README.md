@@ -49,7 +49,7 @@ server-go/       Go backend (chi router, client-go, Docker SDK)
 ├── cmd/server/    Entry point, router wiring, mode selection
 ├── internal/
 │   ├── handler/     HTTP handlers (auth, orgs, provisioning, schema,
-│   │                edge functions, realtime, setup, vaultapi, etc.)
+│   │                edge functions, realtime, setup, etc.)
 │   ├── service/     Business logic (provisioning, metrics, backup, migrations,
 │   │                snapshots, alerting)
 │   ├── provisioner/ Strategy pattern (PostgreSQL/CNPG, Docker)

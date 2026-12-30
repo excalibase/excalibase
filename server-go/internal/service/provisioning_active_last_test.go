@@ -33,6 +33,11 @@ func (p *probingEvents) PublishPolicyChange(_ context.Context, evt domain.Policy
 	p.probe(evt.ProjectID)
 }
 
+func (p *probingEvents) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	p.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 func rowStatus(t *testing.T, svc *ProvisioningService, projectID string) string {
 	t.Helper()
 	row, err := svc.store.FindByProjectID(projectID)

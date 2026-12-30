@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 	"slices"
 	"strings"
@@ -169,10 +170,6 @@ func (r *Runtime) joinEdge(ctx context.Context, inspect network.Inspect) error {
 	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, r.projectEdgeSettings())
 }
 
-func (r *Runtime) join(ctx context.Context, inspect network.Inspect, container string) error {
-	return r.joinAs(ctx, inspect, container, nil)
-}
-
 func (r *Runtime) joinAs(ctx context.Context, inspect network.Inspect, container string, settings *network.EndpointSettings) error {
 	if isMember(inspect, container) {
 		return nil
@@ -294,8 +291,12 @@ func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 		routed[record.Project] = routed[record.Project] || rendered != ""
 	}
 	for project, routed := range previewPublic {
-		// A project that is gone has no database to put on the network; its previews are still seen to.
-		database, _ := r.opts.Projects.NamespaceOf(project)
+		// A project that is gone has no database to put on the network; its previews are still seen to. One that
+		// cannot be looked up says nothing, so its database is left to the next pass and the failure reported.
+		database, err := r.opts.Projects.NamespaceOf(project)
+		if errors.Is(err, storage.ErrReadFailed) {
+			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
+		}
 		if err := r.ensurePreviewNetwork(ctx, project, database, routed); err != nil {
 			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
 		}

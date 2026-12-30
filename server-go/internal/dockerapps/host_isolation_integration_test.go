@@ -30,7 +30,7 @@ func TestRealEngineKeepsAppsOffTheHost(t *testing.T) {
 	port := hostListener(t)
 	// An earlier release made project networks with an address on the host.
 	rig.rt.setHostIsolation(hostIsolation{})
-	rig.deploy(itApp("one"), "dep-1")
+	rig.deploy(rig.itApp("one"), "dep-1")
 	app := rig.serving()
 	gateway := rig.projectGateway()
 	if gateway == "" {
@@ -68,14 +68,14 @@ func TestRealEngineKeepsAppsOffTheHost(t *testing.T) {
 
 	// A paused app, off the network while stopped, comes back on the remade one.
 	ctx := context.Background()
-	if err := rig.rt.PauseAppWorkload(ctx, rig.db, "app-it"); err != nil {
+	if err := rig.rt.PauseAppWorkload(ctx, rig.db, rig.appID("it")); err != nil {
 		t.Fatal(err)
 	}
 	// As the app service does: a resume waits until no container of the app runs.
-	if err := rig.rt.WaitForAppPodsGone(ctx, rig.db, "app-it", 2*time.Minute); err != nil {
+	if err := rig.rt.WaitForAppPodsGone(ctx, rig.db, rig.appID("it"), 2*time.Minute); err != nil {
 		t.Fatalf("pause: %v (%s)", err, rig.appStates())
 	}
-	if err := rig.rt.ResumeAppWorkload(ctx, rig.db, "app-it", "web", domain.Free, 2*time.Minute); err != nil {
+	if err := rig.rt.ResumeAppWorkload(ctx, rig.db, rig.appID("it"), "web", domain.Free, 2*time.Minute); err != nil {
 		t.Fatalf("resume: %v (%s)", err, rig.appStates())
 	}
 	resumed := rig.serving()
@@ -104,7 +104,7 @@ func hostListener(t *testing.T) int {
 
 func (r *realRig) projectGateway() string {
 	r.t.Helper()
-	inspect, err := r.direct.NetworkInspect(context.Background(), r.rt.networkName("proj-it"), network.InspectOptions{})
+	inspect, err := r.direct.NetworkInspect(context.Background(), r.rt.networkName(r.project), network.InspectOptions{})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func (r *realRig) projectGateway() string {
 }
 
 func (r *realRig) appStates() string {
-	list, err := r.direct.ContainerList(context.Background(), container.ListOptions{All: true, Filters: labelFilter(labelApp, "app-it")})
+	list, err := r.direct.ContainerList(context.Background(), container.ListOptions{All: true, Filters: labelFilter(labelApp, r.appID("it"))})
 	if err != nil {
 		return err.Error()
 	}
@@ -130,7 +130,7 @@ func (r *realRig) appStates() string {
 
 func (r *realRig) projectNetworkID() string {
 	r.t.Helper()
-	inspect, err := r.direct.NetworkInspect(context.Background(), r.rt.networkName("proj-it"), network.InspectOptions{})
+	inspect, err := r.direct.NetworkInspect(context.Background(), r.rt.networkName(r.project), network.InspectOptions{})
 	if err != nil {
 		r.t.Fatal(err)
 	}

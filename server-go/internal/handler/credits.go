@@ -95,7 +95,7 @@ func (h *CreditsHandler) member(w http.ResponseWriter, r *http.Request) (orgID s
 	}
 	member, err := membership.Of(r.Context(), h.members, orgID, user.ID)
 	if err != nil || member == nil {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return "", nil, false
 	}
 	return orgID, user, true

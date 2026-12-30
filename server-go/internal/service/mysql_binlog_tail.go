@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,9 @@ type mysqlTail struct {
 	stopAt time.Time
 	// events is the event scheduler as it was before the server took writes; empty has the script read it.
 	events string
+	// dumpKey is the backup's dump, taken at dumpedAt, that the replay starts from.
+	dumpKey  string
+	dumpedAt time.Time
 }
 
 // catalog is the project's runs and, for every run whose binlogs MOCO has
@@ -121,7 +125,7 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	if err != nil {
 		return time.Time{}, nil, err
 	}
-	tail := &mysqlTail{stopAt: point}
+	tail := &mysqlTail{stopAt: point, dumpedAt: base.At, dumpKey: mysqlDumpKey(base)}
 	for _, name := range names {
 		object, ok := base.Shipped[name]
 		if !ok {
@@ -131,6 +135,16 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 		tail.files = append(tail.files, object)
 	}
 	return base.At, tail, nil
+}
+
+// mysqlDumpKey is the object that holds a run's dump.
+func mysqlDumpKey(run mysqlBackup) string {
+	for _, key := range run.Keys {
+		if path.Base(key) == k8s.MOCODumpFile {
+			return key
+		}
+	}
+	return ""
 }
 
 // replayTail replays the tail on the project's primary through MOCO's admin.
@@ -227,15 +241,17 @@ events='` + tail.events + `'
 echo "$run $$" > "$dir.pid"
 client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
 ` + mysqlReplayEventsShell + `
+` + mysqlPastEventsShell + `
 rm -rf "$dir"
 mkdir -p "$dir"
-trap 'rm -rf "$dir"; [ -n "$ok" ] || { events_back || :; echo "$run failed" > "$dir.end"; }' EXIT
+trap 'rm -rf "$dir"; [ -n "$ok" ] || { { past_events_gone && events_back; } || :; echo "$run failed" > "$dir.end"; }' EXIT
 events_off
 tar -x -C "$dir"
 gunzip "$dir"/` + binlogBase + `*.gz
 ` + mysqlExecutedShell + `
 TZ=Etc/UTC mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + tail.stopAt.UTC().Format(mysqlbinlogTimeFormat) + `' ` + strings.Join(files, " ") +
 		` | "${client[@]}" --binary-mode
+past_events_gone
 events_back
 ok=1
 echo "$run ok" > "$dir.end.new"

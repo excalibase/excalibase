@@ -282,3 +282,18 @@ Deno.test({
   },
   ...NO_SANITIZE,
 });
+
+Deno.test("the runtime says at start how many workers it has room for", () => {
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void said.push(line);
+  try {
+    createRequestWorkers({ get: () => undefined }, () => Promise.reject(new Error("unused")), {
+      limitBytes: 192 * 1024 * 1024,
+      baselineBytes: 110 * 1024 * 1024,
+    });
+  } finally {
+    console.log = log;
+  }
+  assertEquals(said, ["[runtime] room for 3 workers (memory limit 192 MiB, 110 MiB used at start)"]);
+});

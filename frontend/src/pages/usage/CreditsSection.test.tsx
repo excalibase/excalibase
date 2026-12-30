@@ -147,7 +147,7 @@ describe('CreditsSection', () => {
   });
 
   describe('when the credit runs out', () => {
-    const zero = (extra: object = {}) => ({ atZero: true, lowCredit: false, graceEndsAt: '2026-12-05T00:00:00Z', graceDays: 7, paused: [], ...extra });
+    const zero = (extra: object = {}) => ({ atZero: true, lowCredit: false, graceEndsAt: '2026-12-05T00:00:00Z', graceDays: 7, paused: [], willPause: true, ...extra });
     const paused = [
       { kind: 'app', projectId: 'p1', serviceId: 'a1', name: 'storefront', pausedAt: '2026-12-01T00:00:00Z' },
       { kind: 'database', projectId: 'p2', serviceId: 'p2', name: 'orders-db', pausedAt: '2026-12-01T00:00:00Z' },
@@ -174,6 +174,12 @@ describe('CreditsSection', () => {
       const section = within(await screen.findByRole('region', { name: 'Credits' }));
       expect(section.getByText(/Compute above your free allowance pauses on/)).toHaveTextContent(new Date('2026-12-05T00:00:00Z').toLocaleDateString());
       expect(screen.queryByRole('region', { name: 'Paused for credit' })).toBeNull();
+    });
+
+    test('in the grace period with nothing above the allowance it names no pause date', async () => {
+      mountSection(spent(zero({ willPause: false })));
+      const section = within(await screen.findByRole('region', { name: 'Credits' }));
+      expect(section.getByText(/Nothing you run will be paused/)).not.toHaveTextContent(new Date('2026-12-05T00:00:00Z').toLocaleDateString());
     });
 
     test('an org with credit shows neither the pause date nor the list', async () => {

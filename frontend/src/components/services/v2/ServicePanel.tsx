@@ -1,10 +1,17 @@
+import { lazyPart } from '../../../utils/lazyPart';
 import type { DatabaseInstance } from '../../../types';
-import { AppPanel } from './AppPanel';
+import { Spinner } from '../../containers/ContainerBits';
+import { LazyPart } from '../../ui/v2/LazyPart';
 import { DatabasePanel } from './DatabasePanel';
-import { FunctionsPanel } from './FunctionsPanel';
+import { PanelCloseButton } from './PanelFrame';
 import type { ServiceRef } from './panelState';
-import { SitePanel } from './SitePanel';
-import { StoragePanel } from './StoragePanel';
+
+// These panels are fetched when their kind of service is first opened. The database panel comes with
+// the page: it is the one opened most, and fetching it on the click made that click visibly slower.
+const AppPanel = lazyPart(() => import('./AppPanel').then((m) => m.AppPanel));
+const FunctionsPanel = lazyPart(() => import('./FunctionsPanel').then((m) => m.FunctionsPanel));
+const SitePanel = lazyPart(() => import('./SitePanel').then((m) => m.SitePanel));
+const StoragePanel = lazyPart(() => import('./StoragePanel').then((m) => m.StoragePanel));
 
 interface ServicePanelProps {
   readonly projectId: string;
@@ -18,7 +25,21 @@ interface ServicePanelProps {
 
 // The side panel of the selected service. Each tab shows the page or component
 // the service already has; this only arranges them.
-export function ServicePanel({ projectId, service, tab, database, onTab, onClose }: ServicePanelProps) {
+export function ServicePanel(props: ServicePanelProps) {
+  const waiting = (
+    <div className="flex min-w-0 flex-1 items-start justify-between gap-3 border-l border-border-primary bg-bg-secondary px-5 pt-[18px]">
+      <div className="min-w-0 flex-1"><Spinner /></div>
+      <PanelCloseButton onClose={props.onClose} />
+    </div>
+  );
+  return (
+    <LazyPart fallback={waiting}>
+      <PanelOfKind {...props} />
+    </LazyPart>
+  );
+}
+
+function PanelOfKind({ projectId, service, tab, database, onTab, onClose }: ServicePanelProps) {
   switch (service.kind) {
     case 'database':
       return database ? <DatabasePanel project={database} tab={tab} onTab={onTab} onClose={onClose} /> : null;

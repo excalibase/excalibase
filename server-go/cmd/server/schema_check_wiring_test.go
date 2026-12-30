@@ -36,6 +36,11 @@ func (p *publishedChanges) PublishPolicyChange(_ context.Context, event domain.P
 	p.events = append(p.events, event)
 }
 
+func (p *publishedChanges) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	p.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 type recordedActivity struct{ projects []string }
 
 func (a *recordedActivity) Record(_ context.Context, projectID string, _ domain.ActivitySource) {

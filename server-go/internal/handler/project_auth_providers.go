@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -53,14 +54,6 @@ type AuthOAuthDeps struct {
 // SetAuthOAuth wires the end-user OAuth settings.
 func (h *ProvisioningHandler) SetAuthOAuth(deps AuthOAuthDeps) { h.authOAuth = deps }
 
-func (h *ProvisioningHandler) authOAuthOn(ctx context.Context) bool {
-	return true
-}
-
-func (h *ProvisioningHandler) authOTPOn(ctx context.Context) bool {
-	return true
-}
-
 // userAPIForInfo is /info's userApiEnabled: true while authuser is on, else absent.
 func (h *ProvisioningHandler) userAPIForInfo(ctx context.Context) *bool {
 
@@ -68,23 +61,10 @@ func (h *ProvisioningHandler) userAPIForInfo(ctx context.Context) *bool {
 	return &on
 }
 
-func (h *ProvisioningHandler) authGuestOn(ctx context.Context) bool {
-	return true
-}
-
 // stableSubjectForInfo is /info's stableSubject: true while authguest is on, else absent.
 func (h *ProvisioningHandler) stableSubjectForInfo(ctx context.Context) *bool {
-	if !h.authGuestOn(ctx) {
-		return nil
-	}
 	on := true
 	return &on
-}
-
-// signInPolicyOn is whether any end-user sign-in method that reads the
-// redirect list or the new-user switch is on.
-func (h *ProvisioningHandler) signInPolicyOn(ctx context.Context) bool {
-	return h.authOAuthOn(ctx) || h.authOTPOn(ctx) || h.authGuestOn(ctx)
 }
 
 // authProviderView is one provider on the wire; the secret is never here.
@@ -262,7 +242,7 @@ func (h *ProvisioningHandler) authProvidersProject(w http.ResponseWriter, r *htt
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return "", "", false
 	}
 	org, ok := h.resolveInfoOrg(w, r, inst.OrgID)

@@ -1,11 +1,10 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import { api } from '../api/client';
-import { useSSE } from './useSSE';
 import { useProjectRead } from './useProjectGate';
 import { mergeLogText, newestLogTime } from '../utils/logMerge';
 import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
-import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupConfig, BackupInfo, RotatedCredentials, WithPassword } from '../types';
+import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupInfo, RotatedCredentials, WithPassword } from '../types';
 
 const TRANSITIONAL_STATUSES: ReadonlySet<string> = new Set(['PROVISIONING', 'RESUMING', 'PAUSING']);
 const INSTANCES_POLL_MS = 3000;
@@ -36,35 +35,6 @@ export const useInstance = (projectId: string) => {
     enabled: !!projectId,
     refetchInterval: 3000, // Poll more frequently for single instance
   });
-};
-
-/**
- * Real-time SSE hook for provisioning updates
- * Replaces polling with Server-Sent Events
- */
-export const useInstanceSSE = (projectId: string) => {
-  const queryClient = useQueryClient();
-
-  const handleMessage = useCallback((instance: DatabaseInstance) => {
-    // Update React Query cache with new data
-    queryClient.setQueryData(['instance', projectId], instance);
-
-    // Also update the instances list
-    queryClient.setQueryData<DatabaseInstance[]>(['instances'], (old) => {
-      if (!old) return [instance];
-      const index = old.findIndex((i) => i.projectId === projectId);
-      if (index === -1) return [...old, instance];
-      const updated = [...old];
-      updated[index] = instance;
-      return updated;
-    });
-  }, [projectId, queryClient]);
-
-  return useSSE<DatabaseInstance>(
-    projectId ? `/provision/${projectId}/events` : null,
-    handleMessage,
-    { enabled: !!projectId },
-  );
 };
 
 export const useCredentials = (projectId: string) => {
@@ -253,20 +223,6 @@ export const useUpgradeMinorVersion = () => {
   });
 };
 
-export const useConfigureBackup = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ projectId, config }: { projectId: string; config: BackupConfig }) => {
-      const response = await api.post(`/provision/${projectId}/backup/configure`, config);
-      return response.data;
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['instance', variables.projectId] });
-    },
-  });
-};
-
 export const useTriggerBackup = () => {
   return useMutation({
     mutationFn: async (projectId: string) => {
@@ -286,6 +242,8 @@ export interface BackupList {
   restoreWindow?: { earliest: string; latest: string; gaps?: { from: string; to: string }[] };
   // The newest completed backup: where a restore with no time and no backup chosen goes back to.
   latestBackup?: { id: string; at: string } | null;
+  // Set when no backup has finished for more than a day.
+  backupStanding?: 'overdue';
 }
 
 export const useListBackups = (projectId: string) => {

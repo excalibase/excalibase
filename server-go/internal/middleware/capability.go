@@ -33,6 +33,11 @@ const (
 	sshEventsRoute    = "/internal/ssh/events"
 	// revokedKeysRoute is the engine's read of the revoked API key list (EXC-1221).
 	revokedKeysRoute = "/api/revoked-api-keys"
+	// endedSessionsRoute is the auth service listing app sign-ins that are over (EXC-1325).
+	endedSessionsRoute = "/api/ended-sessions"
+
+	capResourceSessions = "sessions"
+	capActionEnd        = "end"
 
 	capResourceVault    = "vault"
 	capResourcePolicies = "policies"
@@ -142,6 +147,8 @@ func writeCapability(method, cleaned string) (auth.Capability, bool) {
 		return auth.Capability{}, false
 	}
 	switch {
+	case cleaned == endedSessionsRoute:
+		return EndSessionsCapability(), true
 	case cleaned == emailRelayRoute:
 		return EmailRelayCapability(), true
 	case projectWakeRoute.MatchString(cleaned):
@@ -192,6 +199,12 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// EndSessionsCapability is what the auth service's token holds to end app
+// sign-ins. The engine's token, which reads the list, does not hold it.
+func EndSessionsCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceSessions, Action: capActionEnd}
 }
 
 // ProjectInfoCapability is the engine's read of the projects it serves. The

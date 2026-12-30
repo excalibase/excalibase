@@ -3,7 +3,9 @@ import { useCredentials } from '../hooks/useProvisioning';
 import type { ProjectEndpoint } from '../api/projectEndpoint';
 import type { CredentialsResponse } from '../types';
 import { SshTunnelNote } from './SshTunnelNote';
-import { CertificateAuthority, CertificateHowTo } from './CertificateAuthority';
+import { CertificateAuthority, CertificateHowTo, caFileName } from './CertificateAuthority';
+import { MongoCertificate, MongoClientLines } from './MongoConnect';
+import { mongoAddress } from '../api/mongoUsers';
 import { NOT_REACHABLE, StringRow, publicLabel, publicTarget, userinfo, postgresUri, type SectionProps, type Target } from './ConnectionParts';
 import { ResetPasswordButton } from './ResetPasswordButton';
 import { useHostsApps } from '../hooks/useHostsApps';
@@ -34,8 +36,9 @@ interface ConnectionStringsProps {
 // the gateway does not notice the repeat.
 // directConnection: the gateway is one server, and topology discovery would
 // follow a member address only the cluster can reach.
-function mongoUri(credentials: CredentialsResponse, target: { host: string; port: number | string }, tls: boolean): string {
-  return `mongodb://${userinfo(credentials.username)}@${target.host}:${target.port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false`;
+// The gateway takes TLS only; Require TLS changes Postgres alone (EXC-530).
+function mongoUri(credentials: CredentialsResponse, target: { host: string; port: number | string }, caFile?: string): string {
+  return mongoAddress(userinfo(credentials.username), target.host, target.port, true, caFile);
 }
 
 // mongoPublicTarget is the public Mongo port. The gateway waits for the
@@ -87,16 +90,16 @@ function PostgresSection({ projectId, credentials, endpoint, hostsApps, title }:
 // dial, its shape is shown with nothing to copy.
 export function MongoStrings({ projectId, endpoint, credentials, hostsApps }: SectionProps) {
   const external = mongoPublicTarget(endpoint);
+  const pem = endpoint?.caCertificate ?? '';
+  const uri = external ? mongoUri(credentials, external, pem ? caFileName(projectId) : undefined) : '';
 
   return (
     <>
       {hostsApps && <AppsConnectionNote />}
-      {external && (
-        // The gateway takes TLS only; Require TLS changes Postgres alone (EXC-530).
-        <StringRow testId="conn-mongo-public" label={publicLabel(endpoint)} value={mongoUri(credentials, external, true)} />
-      )}
+      {external && <StringRow testId="conn-mongo-public" label={publicLabel(endpoint)} value={uri} />}
       {external && endpoint?.singleHost && <SshTunnelNote port={external.port} />}
-      {external && <CertificateAuthority projectId={projectId} pem={endpoint?.caCertificate ?? ''} />}
+      {external && <MongoCertificate projectId={projectId} pem={pem} />}
+      {external && <MongoClientLines uri={uri} />}
       {!external && endpoint && (endpoint.publicEnabled || !hostsApps) && (
         <p className="text-xs text-text-tertiary" data-testid="conn-mongo-unavailable">
           {endpoint.publicEnabled
@@ -106,7 +109,7 @@ export function MongoStrings({ projectId, endpoint, credentials, hostsApps }: Se
       )}
       {!external && (
         <code className="block break-all text-xs font-mono text-text-tertiary" data-testid="conn-mongo-pattern">
-          {mongoUri(credentials, PATTERN_TARGET, true)}
+          {mongoUri(credentials, PATTERN_TARGET)}
         </code>
       )}
     </>

@@ -132,14 +132,6 @@ export const useAppTemplates = (projectId: string, enabled = true) =>
     enabled: enabled && !!projectId,
   });
 
-export const useAppTemplateSource = (projectId: string, templateId: string, enabled: boolean) =>
-  useQuery({
-    queryKey: [...templatesKey(projectId), templateId],
-    queryFn: async () =>
-      (await api.get<AppTemplate>(`/projects/${projectId}/app-templates/${templateId}`)).data,
-    enabled: enabled && !!projectId,
-  });
-
 export const useDeployTemplate = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({

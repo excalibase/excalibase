@@ -57,8 +57,8 @@ func TestRealDockerDiskIsNoexec(t *testing.T) {
 	if isPodman(ctx, rig) {
 		t.Skip("Podman mounts the option itself; this is Docker's route")
 	}
-	rig.deploy(itApp("one"), "dep-1")
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"=app-it"))})
+	rig.deploy(rig.itApp("one"), "dep-1")
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"="+rig.appID("it")))})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("app containers %d (%v)", len(list), err)
 	}
@@ -75,11 +75,11 @@ func TestRealDockerDiskIsNoexec(t *testing.T) {
 			t.Errorf("%s answered %q, want %q", check.what, out, check.want)
 		}
 	}
-	disk := filepath.Join(root, rig.rt.diskVolume("app-it", 0))
+	disk := filepath.Join(root, rig.rt.diskVolume(rig.appID("it"), 0))
 	if _, err := os.Stat(filepath.Join(disk, "note")); err != nil {
 		t.Errorf("the app's data is not in the disk's directory on the host: %v", err)
 	}
-	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, "app-it", 0); err != nil {
+	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, rig.appID("it"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(disk); !os.IsNotExist(err) {

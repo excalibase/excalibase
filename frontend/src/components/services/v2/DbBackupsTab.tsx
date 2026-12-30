@@ -22,6 +22,8 @@ const RESTORE_COPY_NAMES = {
   DURING_RESTORE_CHECK: 'Copy of a restore that was undone',
 } as const;
 
+const WARNING = 'rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-text-primary';
+
 function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonly onRestore: (id: string) => void }) {
   return (
     <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary max-md:flex max-md:flex-wrap max-md:items-center">
@@ -58,7 +60,7 @@ function ScheduleCard({ data }: { readonly data: BackupList | undefined }) {
 
 function BackupHistory({ project, onRestore }: { readonly project: DatabaseInstance; readonly onRestore: (id: string) => void }) {
   const queryClient = useQueryClient();
-  const { data, isLoading } = useListBackups(project.projectId);
+  const { data, isLoading, isError } = useListBackups(project.projectId);
   const trigger = useTriggerBackup();
   const [started, setStarted] = useState(false);
   const paused = project.status === 'PAUSED';
@@ -76,6 +78,8 @@ function BackupHistory({ project, onRestore }: { readonly project: DatabaseInsta
   return (
     <>
       {paused && <PausedNote newest={newestCompleted} isPauseBackup={isPauseBackup} />}
+      {data?.backupStanding === 'overdue' && <p role="alert" data-testid="backup-overdue" className={WARNING}>No backup has finished for more than a day. Use Back up now. If that one fails too, contact support.</p>}
+      {isError && <p role="alert" data-testid="backups-unreadable" className={WARNING}>The backups cannot be read just now. Reload the page; if it keeps failing, contact support.</p>}
       <ScheduleCard data={data} />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={run} disabled={trigger.isPending} className="pri">Back up now</button>
@@ -84,7 +88,7 @@ function BackupHistory({ project, onRestore }: { readonly project: DatabaseInsta
       {started && <output className="block text-xs text-ok-text">Backup started</output>}
       {trigger.isError && <p role="alert" className="break-words text-xs text-bad-text">{serverErrorMessage(trigger.error, 'The backup was not started')}</p>}
       {isLoading && <Spinner />}
-      {!isLoading && newestFirst.length === 0 && <p className="text-sm text-text-secondary">No backups yet. Use Back up now to take the first one.</p>}
+      {!isLoading && !isError && newestFirst.length === 0 && <p className="text-sm text-text-secondary">No backups yet. Use Back up now to take the first one.</p>}
       {newestFirst.length > 0 && (
         <div className="overflow-x-auto rounded-[10px] border border-border-primary">
           <table className="w-full min-w-[600px] border-collapse text-[13px] max-md:block max-md:min-w-0">

@@ -157,6 +157,12 @@ func writeClusterError(w http.ResponseWriter, projectID, what, failed string, er
 		httpError(w, failed, status)
 		return
 	}
+	var noRoom *service.RoomRefusal
+	if errors.As(err, &noRoom) {
+		log.Printf("INFO: %s refused for project %s: %s", what, projectID, logDetail(err))
+		writePublicError(w, err, status)
+		return
+	}
 	if errors.Is(err, k8s.ErrVolumeExpansionUnsupported) {
 		// Which volume and storage class are the platform's business.
 		log.Printf("INFO: %s refused for project %s: %v", what, projectID, err)

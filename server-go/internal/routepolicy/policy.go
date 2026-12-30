@@ -184,6 +184,9 @@ type Row struct {
 	// Unrestricted marks a route that refuses any narrowed PAT — a
 	// scope-limited or project-bound credential is not enough.
 	Unrestricted bool
+	// OwnParam names the path parameter that, when it is the caller's own user id, lets any member make the
+	// request whatever their policies say (leaving an organization). Token limits still apply.
+	OwnParam string
 	// SessionOnly marks a route that refuses every credential but a signed-in
 	// Studio session: an unscoped legacy token or an admin-scoped PAT is as
 	// wide as a session elsewhere and is still refused here.

@@ -26,9 +26,6 @@ type RestoreStep struct {
 	Run  func(ctx context.Context, j *domain.RestoreJob) error
 }
 
-// StepFn is sugar for use sites that want to inline a step.
-type StepFn func(ctx context.Context, j *domain.RestoreJob) error
-
 // RestoreOrchestrator runs the multi-step restore pipeline against
 // a registered set of RestoreSteps. Steps are run sequentially; the
 // first failure marks the RestoreJob FAILED and stops further steps.
@@ -242,32 +239,6 @@ func (o *RestoreOrchestrator) Get(ctx context.Context, projectID, id string) (*d
 	return o.asOfNow(job), nil
 }
 
-// What a job says once the database its restore left closed is no longer held closed: a project that is not
-// running since, paused among them, is told only what the restore did.
-const (
-	restoreChangedNothingSaid = "the restore did not start and nothing was changed."
-	restoreReopenedSaid       = restoreChangedNothingSaid + " The database is open again"
-)
-
-// asOfNow is job without its claim that the database is not open yet, once the project is no longer RESTORING: the job was
-// written when that was true, and the reopening may come before or after it (EXC-1219). A project that cannot
-// be read proves nothing, so the job stands.
-func (o *RestoreOrchestrator) asOfNow(job *domain.RestoreJob) *domain.RestoreJob {
-	if o.instances == nil || job.Mode != domain.RestoreModeInPlace || job.FailureReason != RestoreWritesStillStopped {
-		return job
-	}
-	row, err := o.instances.FindByProjectID(job.NewProjectID)
-	if err != nil || row == nil || row.Status == string(domain.StatusRestoring) {
-		return job
-	}
-	now := *job
-	now.FailureReason = restoreChangedNothingSaid
-	if domain.IsActive(row.Status) {
-		now.FailureReason = restoreReopenedSaid
-	}
-	return &now
-}
-
 // ErrInPlaceTargetMismatch refuses an in-place restore aimed at a project
 // other than the one it was asked on.
 var ErrInPlaceTargetMismatch = errors.New("restore: an in-place restore replaces the project it was asked on")
@@ -397,7 +368,16 @@ func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storag
 		return
 	}
 	status, reason := domain.RestoreStatusFailed, abandonedRestoreReason
-	if job.Mode != domain.RestoreModeInPlace {
+	if job.Mode == domain.RestoreModeInPlace {
+		row, err := o.projectOf(job)
+		if err != nil {
+			o.logger.Printf("restore %s: read %s to settle the job (tried again by the next pass): %v", job.ID, job.NewProjectID, err)
+			return
+		}
+		if o.instances != nil {
+			status, reason = abandonedOutcome(job.ID, row)
+		}
+	} else {
 		served, err := o.settler.SettleAbandonedRestore(ctx, job)
 		if err != nil {
 			o.logger.Printf("restore %s: settle the abandoned target %s (tried again by the next pass): %v", job.ID, job.NewProjectID, err)
@@ -419,7 +399,7 @@ func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storag
 		if status == domain.RestoreStatusFailed {
 			countFailedRestore(&job, nil)
 		}
-		if job.Mode == domain.RestoreModeInPlace {
+		if job.Mode == domain.RestoreModeInPlace && status == domain.RestoreStatusFailed {
 			o.markTargetInterrupted(job)
 		}
 	}
@@ -447,7 +427,13 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 		if read && firstNamedBackup(row.FailureReason) != "" {
 			reason = row.FailureReason
 		}
-		if read && replacingDatabase(row) {
+		switch {
+		case read && openingMayHaveHappened(row) && !replacingDatabase(row):
+			// The run or the recovery pass has said of it what it knows.
+			return
+		case read && openingMayHaveHappened(row):
+			reason = interruptedOpeningReason(row)
+		case read && replacingDatabase(row):
 			reason = withLaterRows(reason)
 		}
 	}
@@ -581,6 +567,7 @@ func (o *RestoreOrchestrator) run(ctx context.Context, cancel context.CancelFunc
 		return err != nil || ok // a store that cannot be reached is not a loss
 	}
 	ctx = context.WithValue(ctx, restoreHeldKey{}, held)
+	ctx = context.WithValue(ctx, restoreJobKey{}, j.ID)
 	progressCtx := context.WithValue(ctx, restoreProgressKey{}, func(phase string) {
 		j.CurrentStep = phase
 		if o.write(ctx, j, "record phase "+phase) == writeLost {
@@ -691,6 +678,15 @@ func ConfirmRestoreHeld(ctx context.Context) error {
 		return nil
 	}
 	return ErrRestoreJobTaken
+}
+
+// restoreJobKey carries the running job's id.
+type restoreJobKey struct{}
+
+// restoreJobOf is the job a restore runs as, empty outside one.
+func restoreJobOf(ctx context.Context) string {
+	id, _ := ctx.Value(restoreJobKey{}).(string)
+	return id
 }
 
 // restoreProgressKey carries the running job's phase reporter.

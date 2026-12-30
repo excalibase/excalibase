@@ -7,13 +7,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
 
 // The checks RDS runs before pg_upgrade (prepared transactions, reg* columns,
-// half-dropped databases), plus extensions: a tenant can only install the
-// allowlist, which every catalogue image carries, so anything else in a
-// database is something the new major may not have.
+// half-dropped databases), plus databases that allow no connections and
+// extensions: a tenant can only install the allowlist, which every catalogue
+// image carries, so anything else in a database is something the new major may
+// not have.
 
 // preflightDoneMarker ends a complete preflight output; without it the
 // script stopped part way and nothing it printed is trusted.
@@ -43,6 +45,7 @@ sep=$(printf '\037')
 q() { psql -X -A -t -q -v ON_ERROR_STOP=1 -U postgres -F "$sep" "$@"; }
 q -d postgres -c "SELECT 'prepared', pg_catalog.count(*) FROM pg_catalog.pg_prepared_xacts"
 q -d postgres -c "SELECT 'invalid', datname FROM pg_catalog.pg_database WHERE datconnlimit OPERATOR(pg_catalog.=) -2"
+q -d postgres -c "SELECT 'closed', datname FROM pg_catalog.pg_database WHERE NOT datallowconn AND datname OPERATOR(pg_catalog.<>) 'template0' AND datconnlimit OPERATOR(pg_catalog.<>) -2"
 q -d postgres -c "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate AND datconnlimit OPERATOR(pg_catalog.<>) -2" |
 while IFS= read -r db; do
   q -d "$db" -c "SELECT 'ext', pg_catalog.current_database(), extname FROM pg_catalog.pg_extension" \
@@ -62,8 +65,11 @@ echo ` + preflightDoneMarker + `
 type preflightFindings struct {
 	prepared         int
 	invalidDatabases []string
-	extensions       map[string][]string
-	regColumns       map[string]int
+	// closedDatabases allow no connections. A template of the owner's counts:
+	// pg_upgrade excuses template0 alone.
+	closedDatabases []string
+	extensions      map[string][]string
+	regColumns      map[string]int
 }
 
 var errPreflightIncomplete = errors.New("the database check did not finish")
@@ -97,6 +103,8 @@ func (f *preflightFindings) add(fields []string) error {
 		return err
 	case fields[0] == "invalid" && len(fields) == 2:
 		f.invalidDatabases = append(f.invalidDatabases, fields[1])
+	case fields[0] == "closed" && len(fields) == 2:
+		f.closedDatabases = append(f.closedDatabases, fields[1])
 	case fields[0] == "ext" && len(fields) == 3:
 		f.extensions[fields[1]] = append(f.extensions[fields[1]], fields[2])
 	case fields[0] == "reg" && len(fields) == 3:
@@ -109,9 +117,9 @@ func (f *preflightFindings) add(fields []string) error {
 	return nil
 }
 
-// preflightBlockers turns findings into what the user must fix. available,
-// when known, is what the target image can install.
-func preflightBlockers(f preflightFindings, target string, available map[string]bool) []string {
+// preflightBlockers turns findings into what the user must fix. database is the
+// project's own; available, when known, is what the target image can install.
+func preflightBlockers(f preflightFindings, database, target string, available map[string]bool) []string {
 	blockers := []string{}
 	if f.prepared > 0 {
 		blockers = append(blockers, fmt.Sprintf("%d prepared transaction(s) are open; commit or roll them back", f.prepared))
@@ -119,16 +127,32 @@ func preflightBlockers(f preflightFindings, target string, available map[string]
 	for _, db := range f.invalidDatabases {
 		blockers = append(blockers, fmt.Sprintf("database %q was only partly dropped; drop it", db))
 	}
+	for _, db := range f.closedDatabases {
+		blockers = append(blockers, fmt.Sprintf("database %q does not allow connections, so it cannot be upgraded; open it with: ALTER DATABASE %s ALLOW_CONNECTIONS true", db, schema.QuoteIdent(db)))
+	}
+	return append(blockers, contentBlockers(f, pgroles.HelperDatabaseName(database), target, available)...)
+}
+
+// contentBlockers are what is inside the databases. In the helper the user did
+// not make, the message also says what it is (EXC-1371).
+func contentBlockers(f preflightFindings, helper, target string, available map[string]bool) []string {
+	blockers := []string{}
+	about := func(db, blocker string) string {
+		if db != helper {
+			return blocker
+		}
+		return blocker + fmt.Sprintf(". %q is the helper database prisma migrate dev works in; running it again, or dropping what is in it, clears what your migrations no longer make", helper)
+	}
 	for _, db := range sortedKeys(f.extensions) {
 		for _, ext := range f.extensions[db] {
 			if blocker := extensionBlocker(db, ext, target, available); blocker != "" {
-				blockers = append(blockers, blocker)
+				blockers = append(blockers, about(db, blocker))
 			}
 		}
 	}
 	for _, db := range sortedKeys(f.regColumns) {
 		if f.regColumns[db] > 0 {
-			blockers = append(blockers, fmt.Sprintf("database %q has %d column(s) of a reg* type (regproc, regoper, regconfig…), which an upgrade cannot carry", db, f.regColumns[db]))
+			blockers = append(blockers, about(db, fmt.Sprintf("database %q has %d column(s) of a reg* type (regproc, regoper, regconfig…), which an upgrade cannot carry", db, f.regColumns[db])))
 		}
 	}
 	return blockers

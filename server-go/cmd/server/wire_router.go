@@ -195,6 +195,8 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	}
 	// a refusal names another project only to a caller who may see it (EXC-1059).
 	r.Use(custommw.ProjectSight(store, sqlStore))
+	// No route reads a body without a limit (EXC-1457). Last, so that the gates above have answered first.
+	r.Use(custommw.BoundBody(signedIn))
 
 	// Scrapes come from inside the cluster; the edge never reaches /metrics.
 	r.Group(func(r chi.Router) {
@@ -232,10 +234,18 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
 	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
-	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
-	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
+	// A public function takes a body from anybody, so what bodies still arriving can hold is bounded.
+	bodies := custommw.LimitBodyBytesInProgress(functionBodyRoom, custommw.PerIP)
+	r.With(bodies, functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
+	r.With(bodies, functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	mountRuntimeCallbacks(r, d)
 	return r
+}
+
+// signedIn is a request whose credential has been checked: a user, a service account or a platform service.
+func signedIn(r *http.Request) bool {
+	_, ok := auth.GetPrincipal(r.Context())
+	return ok
 }
 
 // mountRuntimeCallbacks serves a project's function runtime, authenticated by
@@ -316,7 +326,12 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).
 			r.With(admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
-			r.With(admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
+			r.With(db).Route("/documentdb/collections", func(c chi.Router) {
+				d.provHandler.SplitDocumentCollectionRoutes(c, c.With(admin))
+			})
+			// Who reads a live collection is a rule change, so it takes the rules' role (EXC-1372).
+			r.With(dev, db).Route("/documentdb/collections/{collection}/readers", d.provHandler.DocumentReaderRoutes)
+			r.With(dev, db).Get("/documentdb/live-check", d.provHandler.GetDocumentLiveCheck)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
@@ -462,6 +477,14 @@ func newKeyFailures(cfg config.AppConfig, audit auth.AuditSink, counter ratelimi
 		KeyFailureGuard:  auth.NewKeyFailureGuard(counter, accessKeyFailureBudget, auth.KeyFailureWindow),
 		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, keyFailureAuditPerKey, keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
 	}
+}
+
+// providerSignInBudget is how many starts and callbacks of a provider sign-in one network may
+// make per minute: an office of fifty needs a hundred (EXC-1419).
+const providerSignInBudget = 200
+
+func newProviderSignInLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
+	return sharedLimit(counter, "provider-signin", custommw.PerIP, providerSignInBudget, time.Minute)
 }
 
 func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {

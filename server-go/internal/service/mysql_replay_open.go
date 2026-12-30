@@ -25,6 +25,10 @@ func (a *MySQLBackupAdapter) writeToShut(ctx context.Context, inst *domain.Datab
 	if err := a.mysql.AwaitLoaded(ctx, a.poller, inst); err != nil {
 		return err
 	}
+	// The load is the long part: another copy may have the project by now.
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	run, err := a.primaryBatch(ctx, inst)
 	if err != nil {
 		return err
@@ -34,6 +38,9 @@ func (a *MySQLBackupAdapter) writeToShut(ctx context.Context, inst *domain.Datab
 	}
 	events, err := openForReplay(ctx, run)
 	if err != nil {
+		return err
+	}
+	if err := a.remakeOnceEvents(ctx, run, tail); err != nil {
 		return err
 	}
 	replay := *tail
@@ -79,7 +86,7 @@ func stopEvents(ctx context.Context, run mysqlRunner) error {
 }
 
 // loadReplayAndAdmit keeps a new project whose restore has a replay to come closed until the replay has ended,
-// as an in-place restore is. MOCO's own load comes before this and is not covered by it.
+// as an in-place restore is. During MOCO's own load they are kept off for one copy only (mysql_restore_events.go).
 func (a *MySQLBackupAdapter) loadReplayAndAdmit(ctx context.Context, inst *domain.DatabaseInstance, tail *mysqlTail) error {
 	if err := a.writeToShut(ctx, inst, tail); err != nil {
 		return fmt.Errorf("load %s and replay: %w", k8s.MySQLClusterName(inst.Infra), err)

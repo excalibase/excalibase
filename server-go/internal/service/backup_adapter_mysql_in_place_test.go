@@ -15,6 +15,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
+var sourceSettingsKey = mysqlSourceNS + "/" + k8s.MySQLConfigName(domain.NewInfraNames(mysqlSourceProject))
+
 var sourceClusterKey = mysqlSourceNS + "/" + k8s.MySQLClusterName(domain.NewInfraNames(mysqlSourceProject))
 
 // mocoPoller stands in for MOCO and the Job controller: each tick finishes
@@ -105,6 +107,12 @@ func (lab *mysqlAdapterLab) liveSourceCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	lab.mock.CRDs[sourceClusterKey] = k8s.WithMySQLBackupPolicy(cluster, mysqlSourceProject)
+	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: mysqlSourceProject, Namespace: mysqlSourceNS,
+		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", CPU: "0.5", Memory: "1Gi"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.mock.CRDs[sourceSettingsKey] = settings
 	policy, err := k8s.BuildMySQLBackupPolicy(k8s.MySQLBackupOpts{
 		ProjectID: mysqlSourceProject, Namespace: mysqlSourceNS, Schedule: "0 */6 * * *",
 		Plan: config.TierConfig{Instances: 1, CPU: "0.5", Memory: "1Gi"}, Disk: "5Gi",

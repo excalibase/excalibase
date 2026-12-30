@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
@@ -27,6 +28,11 @@ const errDeployTokenScope = "a deploy token may only deploy its own site and rea
 
 // deployTokenRoute names a site's deploy upload and its deploy history.
 var deployTokenRoute = regexp.MustCompile(`^/api/projects/([^/]+)/sites/([^/]+)/(deploy|deploys|deploys/[^/]+)$`)
+
+const (
+	deployTokenReadTimeout  = 5 * time.Second
+	deployTokenTouchTimeout = 500 * time.Millisecond
+)
 
 // DeployTokenResolver answers the live deploy token a raw credential names, nil for none.
 type DeployTokenResolver interface {
@@ -84,7 +90,9 @@ func deployTokenContext(w http.ResponseWriter, r *http.Request, tokens DeployTok
 	if tokens == nil {
 		return ctx, true
 	}
-	token, err := tokens.ResolveDeployToken(ctx, raw)
+	token, err := storage.Within(ctx, deployTokenReadTimeout, func(ctx context.Context) (*sites.DeployToken, error) {
+		return tokens.ResolveDeployToken(ctx, raw)
+	})
 	if err != nil {
 		log.Printf("deploy token: %v", err)
 		if storage.IsUnavailable(err) {
@@ -102,7 +110,11 @@ func deployTokenContext(w http.ResponseWriter, r *http.Request, tokens DeployTok
 		writeGateError(w, http.StatusForbidden, errDeployTokenScope)
 		return nil, false
 	}
-	tokens.RecordDeployTokenUse(ctx, token)
+	// Best effort: a stamp given up on is lost.
+	_ = storage.Bounded(ctx, deployTokenTouchTimeout, func(ctx context.Context) error {
+		tokens.RecordDeployTokenUse(ctx, token)
+		return nil
+	})
 	return asDeployTokenCreator(sites.WithDeployToken(ctx, token), users, token), true
 }
 
@@ -122,7 +134,9 @@ func asDeployTokenCreator(ctx context.Context, users auth.TokenLookup, token *si
 
 // deployTokenCreator is the account a token acts as, nil once it is gone or deactivated.
 func deployTokenCreator(ctx context.Context, users auth.TokenLookup, token *sites.DeployToken) (*domain.User, error) {
-	user, err := users.FindUserByID(ctx, token.CreatedBy)
+	user, err := storage.Within(ctx, deployTokenReadTimeout, func(ctx context.Context) (*domain.User, error) {
+		return users.FindUserByID(ctx, token.CreatedBy)
+	})
 	if err != nil || user == nil || !user.Active {
 		return nil, err
 	}

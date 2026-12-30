@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,9 +79,9 @@ func TestLoginHashesThePasswordEvenForAnUnknownIdentifier(t *testing.T) {
 	r, _, _ := identifierLoginRouter(t, 10)
 	calls := 0
 	original := verifyPassword
-	verifyPassword = func(password, hash, client string) (bool, error) {
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
 		calls++
-		return original(password, hash, client)
+		return original(ctx, password, hash, client)
 	}
 	t.Cleanup(func() { verifyPassword = original })
 
@@ -119,21 +121,29 @@ func recordedLoginFrom(r chi.Router, ip, username, password string) *httptest.Re
 	return w
 }
 
-// holdSlotsFor makes every password check from client keep its gate slot for
-// hold, so a flood from it really saturates the gate instead of finishing as
-// fast as the CPU allows.
-func holdSlotsFor(t *testing.T, client string, hold time.Duration) {
+// turnsBefore holds the gate's place for a while in every password check of flood,
+// and reports for each check of another address how many of flood's checks began
+// while it waited for its turn.
+func turnsBefore(t *testing.T, flood string, hold time.Duration) *atomic.Int32 {
 	t.Helper()
 	original := verifyPassword
-	verifyPassword = func(password, hash, from string) (bool, error) {
-		if from == client {
-			if err := auth.RunInPasswordGate(from, func() { time.Sleep(hold) }); err != nil {
-				return false, err
+	var began, waitedFor atomic.Int32
+	verifyPassword = func(ctx context.Context, password, hash, from string) (bool, error) {
+		before := began.Load()
+		if err := auth.RunInPasswordGate(from, func() {
+			if from == flood {
+				began.Add(1)
+				time.Sleep(hold)
+				return
 			}
+			waitedFor.Store(began.Load() - before)
+		}); err != nil {
+			return false, err
 		}
-		return original(password, hash, from)
+		return original(ctx, password, hash, from)
 	}
 	t.Cleanup(func() { verifyPassword = original })
+	return &waitedFor
 }
 
 // floodFrom keeps one client address busy with sign-ins for unknown names until
@@ -159,18 +169,34 @@ func floodFrom(r chi.Router, ip string, workers int) (stop func()) {
 }
 
 // One flooding address cannot fill the gate: a real admin signing in from
-// another address still gets in (EXC-749).
+// another address still gets in (EXC-749). It counts turns, not time, so a slow
+// machine changes nothing.
 func TestLoginFromAnotherAddressSucceedsDuringAFlood(t *testing.T) {
+	const places, workers, attempts = 4, 32, 20
 	r, user, password := guardedLoginRouter(t, 1_000_000)
-	defer auth.ConfigurePasswordGate(4, 100*time.Millisecond)()
-	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass") // cold start of the cached dummy hash
-	holdSlotsFor(t, "203.0.113.1", 150*time.Millisecond)
-	defer floodFrom(r, "203.0.113.1", 32)()
-	time.Sleep(50 * time.Millisecond)
+	defer auth.ConfigurePasswordGate(places, time.Minute)()
+	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass")
+	waitedFor := turnsBefore(t, "203.0.113.1", 20*time.Millisecond)
+	defer floodFrom(r, "203.0.113.1", workers)()
 
-	for attempt := 0; attempt < 20; attempt++ {
+	for attempt := range attempts {
+		waitUntilWaiting(t, workers/2)
 		if w := recordedLoginFrom(r, "198.51.100.7", user, password); w.Code != http.StatusOK {
 			t.Fatalf("sign-in %d from a quiet address during the flood: got %d %s, want 200", attempt, w.Code, w.Body.String())
+		}
+		// Those already in a place, and one turn of the flood's before its own.
+		if got := waitedFor.Load(); got > places+2 {
+			t.Fatalf("sign-in %d waited for %d checks of the flooding address, which has at least %d in line", attempt, got, workers/2)
+		}
+	}
+}
+
+// waitUntilWaiting returns once at least n callers wait for a turn.
+func waitUntilWaiting(t *testing.T, n int) {
+	t.Helper()
+	for end := time.Now().Add(time.Minute); auth.PasswordGateWaiting() < n; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("only %d wait in line, want %d", auth.PasswordGateWaiting(), n)
 		}
 	}
 }
@@ -214,7 +240,7 @@ func TestBusyRefusalDoesNotTellARealAccountFromAnUnknownName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, user, _ := guardedLoginRouter(t, 1_000_000)
 			defer auth.ConfigurePasswordGate(1, 20*time.Millisecond)()
-			recordedLoginFrom(r, prober, "warm-up", "wrong-pass") // cold start of the cached dummy hash
+			recordedLoginFrom(r, prober, "warm-up", "wrong-pass")
 			release := holdGateFull(t, holder)
 
 			const probes = 10

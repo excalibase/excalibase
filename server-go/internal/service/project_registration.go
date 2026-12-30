@@ -94,6 +94,7 @@ func (s *ProvisioningService) CarryRestoredSettings(ctx context.Context, pc *pro
 // satisfies it.
 type ProjectEventPublisher interface {
 	PublishPolicyChange(ctx context.Context, evt domain.PolicyChangeEvent)
+	ConfirmedPublisher
 }
 
 // RegistrationOptions tunes how a project's credentials are established.
@@ -377,6 +378,7 @@ func (s *ProvisioningService) createProjectRoles(ctx context.Context, spec proje
 	}
 
 	log.Printf("Created project roles for %s and stored in vault", spec.projectID)
+	s.createHelperAtRegistration(ctx, spec)
 	return s.deployWatcher(ctx, spec, pc, certificates[roleWatcher], creds.watcherPassword)
 }
 
@@ -695,7 +697,7 @@ func (s *ProvisioningService) RestartReplication(ctx context.Context, inst *doma
 // watcher back with the row watcher's spec, on the cluster's current primary.
 func (s *ProvisioningService) restartClusterDocumentWatcher(ctx context.Context, pg *provisioner.PostgreSQLProvisioner,
 	inst *domain.DatabaseInstance, watcherSpec provisioner.WatcherSpec) error {
-	if !inst.DocumentDB || !s.documentDBRealtimeOn(ctx) {
+	if !inst.DocumentDB {
 		return nil
 	}
 	primary, err := s.currentPrimary(ctx, inst)
@@ -767,9 +769,6 @@ func (s *ProvisioningService) postgresProvisioner() (*provisioner.PostgreSQLProv
 // restartSingleHostDocumentWatcher recreates a set-up DocumentDB project's
 // document watcher from the login vault filed for cdc_watcher.
 func (s *ProvisioningService) restartSingleHostDocumentWatcher(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if !s.documentDBRealtimeOn(ctx) {
-		return nil
-	}
 	pg, err := s.singleHostProvisioner()
 	if err != nil {
 		return err

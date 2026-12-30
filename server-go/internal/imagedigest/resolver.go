@@ -28,6 +28,7 @@ var (
 	ErrRateLimited = errors.New("the registry is rate limiting requests; try again later")
 	ErrUnavailable = errors.New("the registry did not answer")
 	ErrNotPublic   = errors.New("the image's registry is not a public address")
+	ErrUnusable    = errors.New("the image cannot be used")
 )
 
 // Docker Hub serves its API from another host than the one images are named by.
@@ -45,11 +46,13 @@ type Resolver struct {
 }
 
 // RegistryRoute is a registry on a private address the platform is told to reach: the host images
-// name it by, where it is actually dialled (host:port) and whether it speaks plain HTTP.
+// name it by, where it is actually dialled (host:port) and whether it speaks plain HTTP. Tokens is
+// set for the platform's own registry alone, which is read with a token we sign.
 type RegistryRoute struct {
 	Name      string
 	Endpoint  string
 	PlainHTTP bool
+	Tokens    PullTokens
 }
 
 // NewResolver reaches registries only on public addresses, checked on the
@@ -142,15 +145,21 @@ func (r *Resolver) repositoryVia(image string, cred *apphost.RegistryCredential,
 	}
 	location, reference := repositoryLocation(image)
 	httpClient, plainHTTP := r.client, r.plainHTTP
+	var tokens PullTokens
+	_, path, _ := strings.Cut(location, "/")
 	if route, found := r.routes[apphost.ImageRegistry(image)]; internal && found {
-		_, path, _ := strings.Cut(location, "/")
 		location, httpClient, plainHTTP = route.Endpoint+"/"+path, r.internal, route.PlainHTTP
+		tokens = route.Tokens
 	}
 	repo, err := remote.NewRepository(location)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", apphost.ErrInvalidImage, err)
 	}
 	repo.PlainHTTP = plainHTTP
+	if tokens != nil {
+		repo.Client, err = newOwnRegistryClient(tokens, httpClient, path, cred)
+		return repo, reference, err
+	}
 	client := &auth.Client{Client: httpClient, Cache: auth.NewCache()}
 	if cred != nil {
 		client.Credential = auth.StaticCredential(repo.Reference.Registry,

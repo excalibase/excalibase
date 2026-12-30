@@ -49,6 +49,12 @@ type ownershipStore interface {
 	TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID string) (*accountdelete.Transfer, error)
 }
 
+// stuckHandOver is staff handing the org of a stuck deletion to somebody in it (EXC-1324).
+type stuckHandOver interface {
+	HandOverChoice(ctx context.Context, userID, orgID string) (*accountdelete.HandOverChoice, error)
+	HandOverStuck(ctx context.Context, staffID, userID, orgID, toUserID string) (*accountdelete.Transfer, error)
+}
+
 type ownershipNotifier interface {
 	OwnershipTransferred(transfer *accountdelete.Transfer)
 }

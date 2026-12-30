@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
 
 // TestUpdateOrgMemberRole_HappyPath: alice (owner) promotes bob from
@@ -93,16 +95,25 @@ func TestRemoveOrgMember_HappyPath(t *testing.T) {
 	}
 }
 
-func TestRemoveOrgMember_NonAdmin_Forbidden(t *testing.T) {
-	r, _ := setupOrgRouter(t)
+func TestRemoveOrgMember_NonAdminMayOnlyLeave(t *testing.T) {
+	r, store := setupOrgRouter(t)
+	verifiedAt := time.Now()
+	if err := store.CreateUser(t.Context(), &domain.User{ID: testCarolID, Username: testutil.FixtureToken("carol"), Email: "carol@test.com",
+		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true, EmailVerifiedAt: &verifiedAt}); err != nil {
+		t.Fatal(err)
+	}
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"Team","slug":"team-x"}`, testAliceID)
 	var org domain.Org
 	json.NewDecoder(w.Body).Decode(&org)
 	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
+	joinOrg(t, r, org.ID, testCarolID, "viewer", testAliceID)
+	members := testOrgsSlash + org.ID + testMembersSlash
 
-	w = orgRequest(r, "DELETE", testOrgsSlash+org.ID+testMembersSlash+testBobID, "", testBobID)
-	if w.Code != http.StatusForbidden {
-		t.Errorf("non-admin delete: got %d, want 403", w.Code)
+	if w = orgRequest(r, "DELETE", members+testCarolID, "", testBobID); w.Code != http.StatusForbidden {
+		t.Errorf("removing somebody else: got %d, want 403", w.Code)
+	}
+	if w = orgRequest(r, "DELETE", members+testBobID, "", testBobID); w.Code != http.StatusOK {
+		t.Errorf("leaving: got %d, want 200", w.Code)
 	}
 }
 

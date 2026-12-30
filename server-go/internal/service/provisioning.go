@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
@@ -35,7 +34,9 @@ type ProvisioningService struct {
 	restoreWriteParts
 	// copiesOverdue hears which databases' copies have filled too long (EXC-1012); overdueSaid logs each once.
 	copiesOverdue func(projects []string)
-	overdueSaid   sync.Map
+	// onNoRoom hears what was refused or admitted for room (EXC-1376, OnNoRoom).
+	onNoRoom    func(asked string, refused bool)
+	overdueSaid sync.Map
 	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
 	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
@@ -703,16 +704,8 @@ func (s *ProvisioningService) admitDatabase(ctx context.Context, req *domain.Pro
 		return nil, "", err
 	}
 
-	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
+	if err := s.answerRoom(databaseAsk(tierType, req.DBType, req.DocumentDB, tier), s.askDatabaseRoom(ctx, req, tierType, tier)); err != nil {
 		return nil, "", err
-	}
-	if err := s.requireStorageRoom(ctx, req.StorageClass, tier); err != nil {
-		return nil, "", err
-	}
-	if s.k8sClient != nil {
-		if err := s.checkClusterCapacity(tier, req.DocumentDB && s.documentDBRealtimeOn(ctx)); err != nil {
-			return nil, "", err
-		}
 	}
 
 	prov, ok := s.factory.Get(req.DBType)
@@ -855,33 +848,6 @@ func (s *ProvisioningService) vaultBackupStorage() (*domain.S3Credentials, bool)
 	return target, true
 }
 
-// recordProvisionFailure captures the failing stage and step and runs every
-// registered compensation, newest first, keeping the log on the row.
-func (s *ProvisioningService) recordProvisionFailure(
-	ctx context.Context,
-	inst *domain.DatabaseInstance,
-	req domain.ProvisioningRequest,
-	err error,
-	pc *provisioner.ProvisionContext,
-) {
-	inst.FailureStage, inst.FailureStep, inst.FailureReason = provisionFailureOf(err, pc)
-
-	log.Printf("Provisioning failed for %s at stage %s (%s): %v — running %d cleanup(s)",
-		req.ProjectName, inst.FailureStage, inst.FailureStep, inst.FailureReason, pc.CleanupCount())
-
-	results := provisioner.ScopeCleanupResults(pc.Rollback(ctx), inst.FailureReason)
-	if logJSON, jerr := json.Marshal(results); jerr == nil {
-		inst.RollbackLog = string(logJSON)
-	} else {
-		log.Printf("WARN: marshal rollback log: %v", jerr)
-	}
-	for _, result := range results {
-		if !result.OK {
-			log.Printf("ERROR: rollback of %s: %s failed: %s", req.ProjectName, result.Name, result.Error)
-		}
-	}
-}
-
 // saveProvisionFailure persists the failed row and answers with it.
 func (s *ProvisioningService) saveProvisionFailure(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
 	if saveErr := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); saveErr != nil {
@@ -1011,9 +977,9 @@ type ProjectSitePurger interface {
 // row the decision to delete has been made and recorded, and a protection
 // flag set meanwhile must not strand it half torn down.
 func (s *ProvisioningService) checkDeletable(ctx context.Context, projectID string, opts DeprovisionOptions) error {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	if !domain.IsDeletionStatus(inst.Status) && inst.DeletionProtection != nil && *inst.DeletionProtection {
 		return fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
@@ -1028,9 +994,9 @@ func (s *ProvisioningService) checkDeletable(ctx context.Context, projectID stri
 // won the race has turned protection back on, and a sweep that listed the
 // project earlier may find it no longer due.
 func (s *ProvisioningService) recheckUnderLease(projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return nil, err
 	}
 	if !domain.IsDeletionStatus(inst.Status) && isProtected(inst) {
 		return nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
@@ -1187,8 +1153,8 @@ func (s *ProvisioningService) claimDeletion(projectID string, opts DeprovisionOp
 		return nil, false, s.recordDeletionFailure(inst, domain.DeletionStepDeleteBackups, ErrBackupPurgeNotConfigured)
 	}
 	// Work from the claimed row, not the pre-claim snapshot.
-	if inst, err = s.store.FindByProjectID(projectID); err != nil || inst == nil {
-		return nil, false, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	if inst, err = foundProject(s.store, projectID); err != nil {
+		return nil, false, err
 	}
 	return inst, deleteBackups, nil
 }
@@ -1413,9 +1379,9 @@ func (s *ProvisioningService) purgeProjectObjects(ctx context.Context, inst *dom
 // projects are refused so this can never be used to wipe a running
 // project's backups. Returns the number of objects deleted.
 func (s *ProvisioningService) PurgeBackups(ctx context.Context, projectID string) (int, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return 0, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return 0, err
 	}
 	if inst.Status != string(domain.StatusBackupsPendingDelete) {
 		return 0, ErrBackupsNotPendingDelete

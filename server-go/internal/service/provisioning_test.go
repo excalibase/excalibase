@@ -129,7 +129,7 @@ func TestProvision_RefusesWhenClusterFull(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected capacity error, got resp=%+v", resp)
 	}
-	if err.Error() != ErrNotEnoughCapacity.Error() {
+	if !errors.Is(err, ErrNotEnoughCapacity) || err.Error() != domain.NoRoom("a new database on the free plan") {
 		t.Errorf("user-facing error should be the one capacity sentence: got %v", err)
 	}
 }

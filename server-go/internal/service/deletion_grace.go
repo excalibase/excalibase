@@ -261,9 +261,9 @@ func (s *ProvisioningService) refuseGrace(inst *domain.DatabaseInstance, opts De
 // answered is false when the project must be stopped before it is scheduled.
 func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID string, opts DeprovisionOptions,
 	deprovision func(context.Context, string, DeprovisionOptions) (*domain.DatabaseInstance, error)) (bool, *domain.DatabaseInstance, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return true, nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return true, nil, err
 	}
 	if err := s.refuseWhileOthersDependOn(ctx, inst); err != nil {
 		return true, nil, err
@@ -311,9 +311,9 @@ func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID
 		return nil, err
 	}
 	defer release()
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return nil, err
 	}
 	if inst.Status != string(domain.StatusUpgrading) {
 		return nil, fmt.Errorf("%w: %s is %s", storage.ErrProjectStatusChanged, projectID, inst.Status)
@@ -404,9 +404,9 @@ func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID
 		return nil, err
 	}
 	defer release()
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return nil, err
 	}
 	// The deletion sweep and a DELETE may both finish one deletion.
 	if inst.Status == string(domain.StatusPendingDeletion) {
@@ -452,7 +452,7 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	log.Printf("action=schedule_deletion project=%s due=%s delete_backups=%t",
 		inst.ProjectID, inst.DeletionDueAt.Format(time.RFC3339), inst.DeletionDeleteBackups)
 	s.stopWhatOpenedBeforeTheGrace(ctx, inst.ProjectID)
-	s.forgetStoppedApps(ctx, inst.ProjectID)
+	s.leaveStoppedApps(ctx, inst.ProjectID)
 	return inst, nil
 }
 
@@ -503,8 +503,10 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 		return nil, err
 	}
 	defer release()
-	if inst, err = s.store.FindByProjectID(inst.ProjectID); err != nil || inst == nil {
-		return nil, fmt.Errorf("%w: %v", ErrProjectNotFound, err)
+	projectID := inst.ProjectID
+	inst, err = foundProject(s.store, projectID)
+	if err != nil {
+		return nil, err
 	}
 	if inst.Status != string(domain.StatusPendingDeletion) {
 		return nil, fmt.Errorf("%w: %s is %s", storage.ErrProjectStatusChanged, inst.ProjectID, inst.Status)
@@ -519,23 +521,29 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 
 // CancelDeletion ends a project's grace period. The project stays PAUSED (or goes
 // back to an upgrade left open), with its disk, and deletion protection is turned back on. Its function runtime
-// starts again; its apps stay paused, each resumed (or redeployed) on its own.
+// starts again; its apps stay paused until somebody starts them: the ones that ran are named (EXC-1373).
 // A deleted project gave its plan slot up, so restoring it needs a free one.
 func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID string) error {
+	return s.cancelDeletion(ctx, projectID, true)
+}
+
+// cancelDeletion is CancelDeletion, with the deletion protection it leaves the project with.
+func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID string, protect bool) error {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return err
 	}
-	if inst, err := s.store.FindByProjectID(projectID); err != nil || inst == nil {
-		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	_, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	if inst.Status != string(domain.StatusPendingDeletion) {
 		return fmt.Errorf("%w: %s is %s", ErrNotScheduledForDeletion, projectID, inst.Status)
@@ -559,6 +567,7 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 	}
 	due := inst.DeletionDueAt
 	s.clearScheduledDeletion(inst)
+	inst.DeletionProtection = boolPtr(protect)
 	return s.writeCancelledDeletion(ctx, inst, limit, due)
 }
 

@@ -13,6 +13,7 @@ package enforce
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 const (
@@ -142,16 +144,23 @@ func (g *Gate) judge(r *http.Request, reads *requestReads) (outcome Outcome) {
 	if match.Row.BodyOrgRole != "" {
 		return deferral(r, match.Row.Pattern, decision.ReasonHandlerChecks)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), g.timeout)
-	defer cancel()
-	return outcomeOf(r, match, g.decide(ctx, r, match, reads))
+	answer, err := storage.Within(r.Context(), g.timeout, func(ctx context.Context) (decision.Decision, error) {
+		return g.decide(ctx, r, match, reads), nil
+	})
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		answer = unavailableDecision(decision.ReasonLookupUnavailable)
+	case err != nil:
+		return refusal(r, match.Row.Pattern, http.StatusServiceUnavailable, reasonInternalErr)
+	}
+	return outcomeOf(r, match, answer)
 }
 
 // decide is the shadow check's own steps: resolve the resource from the database, read the caller's
 // attachments in its org, decide. A failed read is a refusal.
 func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match, reads *requestReads) decision.Decision {
 	caller := CredentialOf(ctx).CallerFor(match.Row)
-	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
+	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller, OnOneself: match.NamesOneself(caller.UserID)}
 	// Nothing about the resource changes the answer for these, so no read.
 	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 || caller.Anonymous {
 		return decision.Decide(input)

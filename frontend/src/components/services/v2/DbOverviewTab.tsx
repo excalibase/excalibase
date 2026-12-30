@@ -87,8 +87,9 @@ const BACKUP_LABEL: Record<string, string> = { COMPLETED: 'Succeeded', FAILED: '
 
 function LastBackup({ projectId }: { readonly projectId: string }) {
   const [params] = useSearchParams();
-  const { data } = useListBackups(projectId);
+  const { data, isError } = useListBackups(projectId);
   const newest = latestBackup(data?.backups);
+  const none = isError ? 'The backups cannot be read just now. ' : 'No backup has run yet. ';
   const read = useProjectRead(projectId, 'admin');
   if (read.blocked) return null;
   const all = { pathname: '.', search: panelSearch(params, { kind: 'database' }, 'backups').toString() };
@@ -96,7 +97,7 @@ function LastBackup({ projectId }: { readonly projectId: string }) {
     <section aria-labelledby="db-last-backup" className={card}>
       <h3 id="db-last-backup" className="text-sm font-semibold text-text-primary">Last backup</h3>
       <p className="text-sm text-text-secondary">
-        {newest ? `${BACKUP_LABEL[newest.status] ?? newest.status} · ${formatWhen(newest.timestamp)}. ` : 'No backup has run yet. '}
+        {newest ? `${BACKUP_LABEL[newest.status] ?? newest.status} · ${formatWhen(newest.timestamp)}. ` : none}
         <Link to={all} className="text-purple-400 hover:underline">See all backups</Link>
       </p>
     </section>

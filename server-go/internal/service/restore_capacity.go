@@ -51,5 +51,5 @@ func (s *ProvisioningService) askRestoreRoom(ctx context.Context, source *domain
 	if s.k8sClient == nil {
 		return nil
 	}
-	return s.checkClusterCapacity(tier, source.DocumentDB && s.documentDBRealtimeOn(ctx))
+	return s.checkClusterCapacity(tier, source.DocumentDB)
 }

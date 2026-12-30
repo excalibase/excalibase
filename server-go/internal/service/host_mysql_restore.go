@@ -182,15 +182,40 @@ func (a *HostMySQLBackupAdapter) addToArchive(ctx context.Context, archive *tar.
 	return nil
 }
 
+// hostMySQLEventsOffShell keeps the dump's events from running while the script loads and replays, and puts the
+// scheduler back however the script ends (EXC-1370). A server that restarts has it on again by itself.
+const hostMySQLEventsOffShell = `events=$("${client[@]}" --batch --skip-column-names -e "SELECT @@GLOBAL.event_scheduler")
+if [ "$events" = ON ]; then
+  trap 'past_events_gone && "${client[@]}" -e "SET GLOBAL event_scheduler = ON"' EXIT
+  "${client[@]}" -e "SET GLOBAL event_scheduler = OFF"
+fi`
+
+// hostMySQLOnceEventsShell defines once_events_kept, which gives mysqldump's one-time events a clock two days before
+// their time as they are made (EXC-1394): a server throws one away that is past its time, and the replay may change
+// or drop it. Only events that go once they ran: a kept one would run again, and an account made on an earlier
+// clock comes back with an expired password. In the patterns \x60 is a backtick and \x27 a quote.
+const hostMySQLOnceEventsShell = `once_events_kept() {
+  LC_ALL=C sed -E -e 's#^/\*!50106 CREATE\*/ /\*!50117 DEFINER=\x60([^\x60]|\x60\x60)*\x60@\x60([^\x60]|\x60\x60)*\x60\*/ /\*!50106 EVENT \x60([^\x60]|\x60\x60)*\x60 ON SCHEDULE (AT|EVERY (\x27[^\x27]*\x27|[0-9]+) [A-Z_]+ STARTS \x27[^\x27]*\x27 ENDS) \x27([^\x27]*)\x27 ON COMPLETION NOT PRESERVE .*#SET TIMESTAMP = COALESCE(GREATEST(1, LEAST(UNIX_TIMESTAMP(), UNIX_TIMESTAMP(\x27\6\x27 - INTERVAL 2 DAY))), 1) ;;\n&#' \
+    -e 's#^/\*!50003 SET time_zone += @saved_time_zone \*/ ;;$#SET TIMESTAMP = DEFAULT ;;\n&#'
+}
+`
+
 // hostMySQLLoadScript loads the dump into a server whose GTID history is
 // emptied first (GTID_PURGED needs that), replays the binlogs to the point,
 // and removes the copies.
 func hostMySQLLoadScript(load hostMySQLLoad) string {
 	dir := hostMySQLRestoreAt + "/" + hostMySQLRestoreDir
+	// With no replay the load is all there is, and holds no event past its time.
+	dump, pastEvents := `gunzip -c `+dir+`/`+hostMySQLDumpFile, "past_events_gone() { :; }"
+	if len(load.binlogs) > 0 {
+		dump, pastEvents = dump+` | once_events_kept`, hostMySQLOnceEventsShell+mysqlPastEventsShell
+	}
 	script := `set -euo pipefail
 client=(mysql --socket=` + provisioner.MySQLSocket + ` -uroot --max-allowed-packet=1073741824)
 "${client[@]}" -e "RESET BINARY LOGS AND GTIDS"
-gunzip -c ` + dir + `/` + hostMySQLDumpFile + ` | "${client[@]}"
+` + pastEvents + `
+` + hostMySQLEventsOffShell + `
+` + dump + ` | "${client[@]}"
 `
 	if len(load.binlogs) > 0 {
 		files := make([]string, 0, len(load.binlogs))
@@ -200,6 +225,7 @@ gunzip -c ` + dir + `/` + hostMySQLDumpFile + ` | "${client[@]}"
 		script += `gunzip ` + dir + `/` + binlogBase + `*.gz
 ` + mysqlExecutedShell + `
 mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + load.stopAt + `' ` + strings.Join(files, " ") + ` | "${client[@]}"
+past_events_gone
 `
 	}
 	return script + `rm -rf ` + dir + "\n"

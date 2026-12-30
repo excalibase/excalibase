@@ -203,6 +203,11 @@ func superuserProbeCommand(dbName, statement string) []string {
 	return []string{"psql", "-X", "-tA", "-U", "postgres", "-d", superuserConninfo(dbName, 0), "-c", statement}
 }
 
+// stdinProbeCommand is superuserProbeCommand for a script on stdin, which stops at its first error.
+func stdinProbeCommand(dbName string) []string {
+	return []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", "postgres", "-d", superuserConninfo(dbName, 0), "-f", "-"}
+}
+
 // Tags that start the probe's two answer lines. A stored verifier line starts
 // with a role name, which can never begin with a tilde the platform chose.
 const (
@@ -239,7 +244,8 @@ func platformProbeSQL(roles []string) string {
 // probePlatform runs the batched probe. An answer missing either flag is an
 // error, never a guess.
 func probePlatform(ctx context.Context, exec roleSQLExecer, inst *domain.DatabaseInstance) (platformState, error) {
-	out, err := exec(ctx, superuserProbeCommand(inst.DatabaseName, platformProbeSQL(passwordDriftRoles(inst.Username))), "")
+	out, err := askProjectDatabase(ctx, exec, inst.DatabaseName,
+		superuserProbeCommand(inst.DatabaseName, platformProbeSQL(passwordDriftRoles(inst.Username))))
 	if err != nil {
 		return platformState{}, fmt.Errorf("probe the project's auth access and platform schemas: %w", withoutVerifiers(err))
 	}

@@ -67,8 +67,12 @@ func (s *ownerRoleSim) hash(password string) {
 	s.verifier = verifier
 }
 
-// alter takes the reset's own ALTER ROLE of the owner, which is streamed on stdin with its values in hex.
+// alter takes what is streamed on stdin: the read of the stored password, and the reset's own ALTER ROLE of the
+// owner with its values in hex.
 func (s *ownerRoleSim) alter(statement string) (string, error) {
+	if strings.Contains(statement, "rolpassword") {
+		return s.answer([]string{statement})
+	}
 	var values []string
 	for _, match := range hexLiteral.FindAllStringSubmatch(statement, -1) {
 		decoded, err := hex.DecodeString(match[1])

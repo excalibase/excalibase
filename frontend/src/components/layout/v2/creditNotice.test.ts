@@ -4,7 +4,7 @@ import { creditOverview } from '../../../test/homeFixtures';
 import type { CreditOverview, CreditZero } from '../../../api/credits';
 
 const NOW = new Date('2026-12-01T00:00:00Z');
-const zero = (extra: Partial<CreditZero> = {}): CreditZero => ({ atZero: false, lowCredit: false, graceEndsAt: null, graceDays: 7, paused: [], ...extra });
+const zero = (extra: Partial<CreditZero> = {}): CreditZero => ({ atZero: false, lowCredit: false, graceEndsAt: null, graceDays: 7, paused: [], willPause: true, ...extra });
 const overview = (extra: object = {}) => creditOverview(extra) as unknown as CreditOverview;
 
 describe('the credit banner', () => {
@@ -20,7 +20,7 @@ describe('the credit banner', () => {
     const notice = creditNotice(overview({ balanceMicros: 0, zero: zero({ atZero: true, graceEndsAt: '2026-12-05T00:00:00Z' }) }), NOW, 'help@example.test');
     expect(notice?.tone).toBe('bad');
     expect(notice?.text).toMatch(/credit is used up/i);
-    expect(notice?.text).toMatch(/new services and growth are blocked/i);
+    expect(notice?.text).toMatch(/adding disk, or compute above your free allowance, is refused/i);
     expect(notice?.text).toContain(new Date('2026-12-05T00:00:00Z').toLocaleDateString());
     expect(notice?.text).toMatch(/4 days/);
     expect(notice?.text).toContain('help@example.test');
@@ -48,10 +48,10 @@ describe('the credit banner', () => {
   });
 
   test('past the grace period with nothing paused it does not say anything is paused', () => {
-    const notice = creditNotice(overview({ balanceMicros: 0, zero: zero({ atZero: true, graceEndsAt: '2026-11-25T00:00:00Z', paused: [] }) }), NOW);
+    const notice = creditNotice(overview({ balanceMicros: 0, zero: zero({ atZero: true, graceEndsAt: '2026-11-25T00:00:00Z', paused: [], willPause: false }) }), NOW);
     expect(notice?.text).toMatch(/nothing is paused/i);
     expect(notice?.text).not.toMatch(/is paused and/i);
-    expect(notice?.text).toMatch(/new services and growth are blocked/i);
+    expect(notice?.text).toMatch(/adding disk, or compute above your free allowance, is refused/i);
   });
 
   test('at the very moment the grace ends the compute is paused', () => {
@@ -83,5 +83,31 @@ describe('the credit banner', () => {
   test('a response with a missing or malformed zero section is ignored, never thrown on', () => {
     expect(creditNotice({ zero: 'oops' } as unknown as CreditOverview, NOW)).toBeUndefined();
     expect(creditNotice({} as CreditOverview, NOW)).toBeUndefined();
+  });
+
+  const atZero = (extra: Partial<CreditZero>) => creditNotice(overview({ balanceMicros: 0, zero: zero({ atZero: true, graceEndsAt: '2026-12-05T15:30:00Z', ...extra }) }), NOW)?.text ?? '';
+  const when = new Date('2026-12-05T15:30:00Z');
+
+  test('the pause names the time beside the day', () => {
+    expect(atZero({})).toContain(`${when.toLocaleDateString()} at ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+  });
+
+  test('with nothing above the allowance it names no pause date', () => {
+    const text = atZero({ willPause: false });
+    expect(text).toMatch(/nothing you run will be paused/i);
+    expect(text).not.toContain(when.toLocaleDateString());
+    expect(text).not.toMatch(/services and growth are blocked/i);
+  });
+
+  test('when what runs is unknown it claims neither a pause nor that nothing pauses', () => {
+    const text = atZero({ willPause: undefined });
+    expect(text).toMatch(/credit is used up/i);
+    expect(text).not.toMatch(/paus/i);
+  });
+
+  test('past the date and not yet paused it does not say nothing is paused for good', () => {
+    const text = atZero({ graceEndsAt: '2026-11-25T00:00:00Z' });
+    expect(text).toMatch(/about to be paused/i);
+    expect(text).not.toMatch(/fits your free allowance/i);
   });
 });

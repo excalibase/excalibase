@@ -15,9 +15,8 @@ import (
 // Realtime on DocumentDB projects (EXC-929). A project is set up for it when
 // its DocumentDB database holds the realtime SQL's publication, owned by the
 // superuser: a new project gets it from the cluster's initdb or the
-// container's bootstrap while the feature is on, an existing one from
-// EnableDocumentDBRealtime. Only a project set up for it runs a document
-// watcher, and only while the feature is on.
+// container's bootstrap, an existing one from EnableDocumentDBRealtime. Only a
+// project set up for it runs a document watcher.
 
 // OperationDocumentDBRealtime is the lease setting a project up holds.
 const OperationDocumentDBRealtime ProjectOperation = "documentdb realtime"
@@ -51,15 +50,6 @@ type DocumentDBRealtimeResult struct {
 type dockerDocumentDBRealtime interface {
 	EnableDocumentDBRealtime(ctx context.Context, projectID, containerID, walCap string, allowRestart bool) (bool, error)
 	DeployDocumentWatcher(ctx context.Context, spec provisioner.WatcherSpec) error
-}
-
-// clusterDocumentWatcher is Kubernetes' document watcher.
-type clusterDocumentWatcher interface {
-	DeployDocumentWatcher(ctx context.Context, spec provisioner.WatcherSpec) error
-}
-
-func (s *ProvisioningService) documentDBRealtimeOn(ctx context.Context) bool {
-	return true
 }
 
 // EnableDocumentDBRealtime sets an existing DocumentDB project up for
@@ -169,11 +159,11 @@ func documentDBPsqlQuery(statement string) []string {
 }
 
 // deployDocumentWatcherIfSetUp starts a DocumentDB project's document watcher
-// when the feature is on and the project is set up for it, after converging
+// when the project is set up for it, after converging
 // the realtime SQL (the watcher's grants follow a role a restore recreated).
 // deploy starts it with the watcher spec the row watcher got.
 func (s *ProvisioningService) deployDocumentWatcherIfSetUp(ctx context.Context, documentDB bool, namespace, primary string, deploy func() error) error {
-	if !documentDB || !s.documentDBRealtimeOn(ctx) {
+	if !documentDB {
 		return nil
 	}
 	setUp, err := s.documentDBRealtimeSetUp(ctx, namespace, primary)

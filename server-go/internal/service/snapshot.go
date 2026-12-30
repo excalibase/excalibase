@@ -144,7 +144,10 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 		return nil, fmt.Errorf("invalid project id")
 	}
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	format, err := snapshotFormat(req)

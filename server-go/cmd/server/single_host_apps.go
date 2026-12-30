@@ -57,7 +57,10 @@ func (p projectScopes) ProjectOf(namespace string) (string, error) {
 
 func (p projectScopes) NamespaceOf(projectID string) (string, error) {
 	inst, err := p.instances.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return "", storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return "", fmt.Errorf("project %s not found", projectID)
 	}
 	if inst.Namespace == "" {
@@ -217,3 +220,6 @@ func mcpSettings(cfg config.AppConfig) mcpserver.Settings {
 		Root: edgeCA(apps)}
 	return settings
 }
+
+// theProject names the row in the error of a read that failed.
+const theProject = "the project"

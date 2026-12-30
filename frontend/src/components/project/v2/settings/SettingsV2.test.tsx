@@ -56,6 +56,45 @@ describe('project Settings page', () => {
     expect(within(screen.getByRole('region', { name: 'Project' })).queryByText('Beta')).toBeNull();
   });
 
+  const mysql = { databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' };
+  const nightly = { name: 'app.nightly', definer: 'admin@%', switchOn: 'ALTER DEFINER=`admin`@`%` EVENT `app`.`nightly` ENABLE;' };
+
+  test('the events off since a restore are named with the statement that switches each on', async () => {
+    const user = userEvent.setup();
+    await open({ ...mysql, eventsToCheck: [nightly,
+      { name: 'app.once', definer: 'admin@%', switchOn: 'ALTER DEFINER=`admin`@`%` EVENT `app`.`once` ENABLE;', runsAtOnce: true },
+      { name: 'app.orphan', definer: '' }] });
+    const notice = screen.getByTestId('events-to-check');
+    expect(notice).toHaveTextContent('off since the last restore');
+    // One the customer had off before the backup is among them: nothing may say they were all on.
+    expect(notice).toHaveTextContent('had off yourself before the backup');
+    expect(notice).toHaveTextContent('signed in as the user named after DEFINER');
+    const [first, once, orphan] = within(notice).getAllByRole('listitem');
+    expect(first).toHaveTextContent(nightly.switchOn);
+    expect(first).not.toHaveTextContent('runs it at once');
+    expect(once).toHaveTextContent('runs it at once');
+    expect(orphan).toHaveTextContent('no statement');
+    expect(within(orphan).queryByRole('button')).toBeNull();
+    await user.click(within(first).getByRole('button', { name: 'Copy the statement for app.nightly' }));
+    expect(await navigator.clipboard.readText()).toBe(nightly.switchOn);
+  });
+
+  test('a viewer reads the same events and is offered nothing that changes them', async () => {
+    useAuthStore.setState({ user: { role: 'viewer' } } as never);
+    plane.routes['/orgs/org-1/my-access'] = { actions: {} };
+    await open({ ...mysql, eventsToCheck: [nightly] });
+    const buttons = within(screen.getByTestId('events-to-check')).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual(['Copy']);
+  });
+
+  test('a project with no event off since a restore has no such notice', async () => {
+    await open({ ...mysql, eventsToCheck: [] });
+    expect(screen.queryByTestId('events-to-check')).toBeNull();
+    cleanup();
+    await open({});
+    expect(screen.queryByTestId('events-to-check')).toBeNull();
+  });
+
   test('a MySQL project has the card its disk grows from', async () => {
     await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
     expect(await screen.findByTestId('cluster-settings-card')).toBeInTheDocument();
@@ -202,6 +241,7 @@ describe('Danger zone', () => {
     await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z', deletionHeldBy: 'api' });
     expect(screen.getByTestId('deletion-scheduled')).toBeInTheDocument();
     expect(screen.getByTestId('deletion-held-by')).toHaveTextContent('api');
+    expect(screen.getByTestId('deletion-scheduled')).toHaveTextContent('resume the project, then start the apps that were running with one button');
     await userEvent.click(screen.getByTestId('cancel-deletion-btn'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/deletion/cancel'));
   });
@@ -218,6 +258,11 @@ describe('Danger zone', () => {
       headers: { Prefer: 'respond-async' },
       data: { confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
     }));
+  });
+
+  test('a project without a database says a cancel leaves only the button', async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z', noDatabase: true });
+    expect(screen.getByTestId('deletion-scheduled')).toHaveTextContent('An org owner can cancel. Then start the apps that were running with one button.');
   });
 
   test('delete now is not offered to someone whose role cannot delete', async () => {

@@ -282,17 +282,6 @@ func (s *AppDeployService) confirmPullAuth(ctx context.Context, projectID, names
 	return errPullAuthChanged
 }
 
-// followRotation is a pull password rotated while the deploy ran: the
-// platform's credential is never removed, only renewed, so every pull secret
-// takes the new one rather than being deleted from under running apps.
-func (s *AppDeployService) followRotation(ctx context.Context, projectID, namespace, registry string, cred *apphost.RegistryCredential) error {
-	auth := k8s.RegistryAuth{Registry: registry, Username: cred.Username, Password: cred.Password}
-	if stale, err := s.runtime.RefreshRegistryPullSecrets(ctx, namespace, projectID, auth); err != nil {
-		return fmt.Errorf("the pull credential rotated while the app deployed; these apps still hold the old one: %v: %w", stale, err)
-	}
-	return nil
-}
-
 // publicURL is where a public app is served; an internal service (EXC-525) has none.
 func (s *AppDeployService) publicURL(app *apphost.App) (string, error) {
 	if app.Internal {
@@ -343,7 +332,7 @@ func (s *AppDeployService) underLease(ctx context.Context, projectID, appID stri
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}
-	release, err := s.holdAppForDeploy(ctx, projectID, appID)
+	release, err := s.holdAppToStart(ctx, projectID, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +431,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 		CreatedBy:  meta.origin.Actor,
 		CreatedAt:  time.Now().UTC(),
 	}
-	if err := s.deploys.Create(deploy); err != nil {
+	if err := s.createDeploy(app, deploy); err != nil {
 		return nil, err
 	}
 	return &plannedDeploy{deploy: deploy, cfg: cfg, tierType: tierType, tier: tier, target: target, routeErr: routeErr}, nil
@@ -493,7 +482,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
-	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	render.DiskReadWriteOncePod = true
 	render.FastSwitchProbes = true
 	render.ReusePinnedImages = cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
@@ -570,19 +559,6 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 		}
 	}
 	s.clearSuspension(app.ProjectID, app.ID)
-	return nil
-}
-
-// releaseDiskFromEarlierNames stops what a renamed app still runs under an
-// earlier name before the new workload is applied: that pod holds the disk,
-// and the new one could never mount it while it runs.
-func (s *AppDeployService) releaseDiskFromEarlierNames(ctx context.Context, namespace string, app *apphost.App) error {
-	if app.Disk == nil {
-		return nil
-	}
-	if err := s.runtime.PruneAppWorkload(ctx, namespace, app.ID, app.Name, s.stopTimeout); err != nil {
-		return fmt.Errorf("stop what the app ran under an earlier name, which holds its disk: %w", err)
-	}
 	return nil
 }
 
@@ -675,7 +651,7 @@ func (s *AppDeployService) finishRollout(ctx context.Context, deploy *apphost.De
 	}
 	name := k8s.AppObjectName(appName)
 	if err := s.runtime.PruneAppWorkload(ctx, namespace, deploy.AppID, appName, s.stopTimeout); err != nil {
-		s.fail(ctx, deploy, fmt.Errorf("remove what the app ran under an earlier name: %w", err), namespace, name)
+		s.fail(ctx, deploy, fmt.Errorf("remove what the app ran under an earlier name: %w", earlierNameStop(err)), namespace, name)
 		return
 	}
 	s.clearStage(deploy)
@@ -855,7 +831,7 @@ func (s *AppDeployService) ListDeploys(projectID, appID string, limit int) ([]*a
 // still serving; only a failure that left nothing serving fails the app.
 func (s *AppDeployService) fail(ctx context.Context, deploy *apphost.Deploy, err error, namespace, name string) {
 	s.dropGapMeter(deploy.ID)
-	s.finish(deploy, apphost.DeployStatusFailed, deployFailureReason(deploy.ID, err, namespace), s.statusAfterFailure(ctx, namespace, name))
+	s.finish(deploy, apphost.DeployStatusFailed, s.failureReason(deploy, err, namespace), s.statusAfterFailure(ctx, namespace, name))
 }
 
 // failWithoutWorkload handles a deploy that never learnt its namespace: with

@@ -244,9 +244,11 @@ readinessProbe:
   httpGet:
     path: /readyz
     port: http
-  initialDelaySeconds: 3
-  periodSeconds: 10
-  failureThreshold: 3
+  # Asked every second: a new database waits for the first "ready" (EXC-1362).
+  # 30 failures keep a running watcher ready as long as 3 did at 10 s.
+  initialDelaySeconds: 1
+  periodSeconds: 1
+  failureThreshold: 30
 
 # ---------------------------------------------------------------------------
 # Extra env vars, volumes

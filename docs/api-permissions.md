@@ -76,12 +76,30 @@ judges both writes with the engine's own rules, and saves nothing that fails.
   `check` that is missing, the id named in an update's `columns`, or a `set` on an undeclared field or
   the id. A select `columns` list must include `id`. The check reads only this project's declaration;
   another project's collections never count.
+- **One collection** is switched on with `PUT documentdb/collections/{collection}` (`{"id":..., "fields":{...}}`,
+  Admin) and off with `DELETE` on the same path. Switching on a collection that is on already is `409`
+  and changes nothing. A new switch starts with no rule; switching off removes the collection's rules,
+  for reading and writing. The first switch is `409` while the API serves SQL tables, views or tracked
+  functions (tables an edge function made in `nosql` count); it removes rules left over for tables that
+  no longer exist.
+- **Fields** of a live collection are changed with `PATCH documentdb/collections/{collection}` and
+  `{"add":{name:type},"remove":[name]}` (Admin). It is applied to what is stored, so two callers do not
+  undo each other; a name in both gets the new type, and adding a name that is declared with another
+  type is `409`. Read rules are not changed: a rule with `"columns":"*"` covers an added field.
+- **Who reads** a live collection is one call, `PUT documentdb/collections/{collection}/readers/` with
+  `{"readers":"nobody"|"users"|"public"}` (Developer, like the rule routes). It replaces every `select`
+  rule of the collection in one transaction; `nobody` removes them all. Write rules are left alone.
+  `users` lets every signed-in user read every document. A secret key needs no rule.
+- **Open subscriptions** are closed when something is taken away: a collection, a field or a relation,
+  a retyped field, a switch off, or a rule change. Adding closes nobody.
 - **A declaration** (`PUT documentdb/collections/`) is judged against the permissions already saved. If
   it would leave any saved rule the engine refuses (a collection removed while a rule still names it, a
   field removed or retyped under a rule, or a rule written for the project's SQL tables such as
   `public.orders`) it is refused with `422` naming each rule, and nothing is filed. **A declaration never
   edits permissions**: remove or correct the named rules (`DELETE` or `PUT permissions/tables/...`), then
-  declare again. An empty declaration `[]` serves no documents, so it leaves the rules alone.
+  declare again. An empty declaration `[]` serves no documents, so it leaves the rules alone, and a later
+  first declaration by this route brings them back into force. (Switching one collection off, or the first
+  switch of one, does remove rules, as above.)
 - With the feature off, or before any collection is declared, the project is served from its database and
   the live-schema check above applies.
 

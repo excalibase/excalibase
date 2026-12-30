@@ -15,7 +15,8 @@ func (a *HostMySQLBackupAdapter) StopWrites(ctx context.Context, inst *domain.Da
 	if _, err := run(ctx, mysqlAnswersSQL); err != nil {
 		return errors.Join(ErrNothingClosed, err)
 	}
-	return stopMySQLWrites(ctx, run, mysqlHostStopWritesSQL)
+	// Waited for, as every switch on a single host: see backup_adapter_docker_write_stop.go.
+	return stopMySQLWrites(context.WithoutCancel(ctx), run, mysqlHostStopWritesSQL)
 }
 
 func (a *HostMySQLBackupAdapter) rootBatch(container string) mysqlRunner {
@@ -32,5 +33,5 @@ func (a *HostMySQLBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.
 	if err != nil || !state.Found {
 		return err
 	}
-	return resumeMySQLWrites(ctx, a.rootBatch(state.ID), mysqlHostResumeWritesSQL)
+	return resumeMySQLWrites(context.WithoutCancel(ctx), a.rootBatch(state.ID), mysqlHostResumeWritesSQL)
 }

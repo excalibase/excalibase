@@ -20,6 +20,9 @@ var (
 	// ErrTooManyPartLinks is a retryable refusal: the project has as many
 	// multipart part links out as one process remembers for it.
 	ErrTooManyPartLinks = errors.New("too many multipart part links are out; retry shortly")
+	// ErrBucketUnread marks a bucket read that did not answer (EXC-1422): the
+	// bucket may well be there.
+	ErrBucketUnread = errors.New("the bucket could not be read")
 	// errObjectStoreUnset is a wiring fault, never a caller mistake.
 	errObjectStoreUnset = errors.New("object store not configured")
 )

@@ -109,6 +109,7 @@ const (
 
 // A project's document database.
 const (
+	DocumentDBCheckLiveCollections    Action = "documentdb:CheckLiveCollections"
 	DocumentDBDeclareCollections      Action = "documentdb:DeclareCollections"
 	DocumentDBListDeclaredCollections Action = "documentdb:ListDeclaredCollections"
 	DocumentDBListUsers               Action = "documentdb:ListUsers"
@@ -299,6 +300,7 @@ const (
 	PlatformDeleteProject            Action = "platform:DeleteProject"
 	PlatformDismissBehaviourReview   Action = "platform:DismissBehaviourReview"
 	PlatformGrantCredits             Action = "platform:GrantCredits"
+	PlatformHandOverOrg              Action = "platform:HandOverOrg"
 	PlatformIsolateDatabase          Action = "platform:IsolateDatabase"
 	PlatformManageNotices            Action = "platform:ManageNotices"
 	PlatformManageSSOProviders       Action = "platform:ManageSSOProviders"

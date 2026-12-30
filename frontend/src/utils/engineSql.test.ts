@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { MySQL, PostgreSQL } from '@codemirror/lang-sql';
 import {
-  columnTypesFor, defaultSuggestionsFor, idColumnTypeFor, indexTypesFor, sqlDialectFor,
+  columnTypesFor, idColumnTypeFor, indexTypesFor, sqlDialectFor,
 } from './engineSql';
 
 // ADR 0041 decision 9: one editor, one table editor, each reading its engine.
@@ -36,11 +36,6 @@ describe('column types', () => {
       expect(types).not.toContain(postgresOnly);
     }
     expect(idColumnTypeFor(true)).toBe('bigint unsigned auto_increment');
-  });
-
-  test('default suggestions follow the engine', () => {
-    expect(defaultSuggestionsFor(true)).toEqual(['CURRENT_TIMESTAMP', '(UUID())', 'NULL']);
-    expect(defaultSuggestionsFor(false)).toEqual(['now()', 'gen_random_uuid()', 'NULL']);
   });
 
   test('MySQL indexes are B-trees; Postgres keeps its access methods', () => {

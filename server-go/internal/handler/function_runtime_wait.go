@@ -39,12 +39,15 @@ func defaultRuntimeWait() runtimeWait {
 }
 
 const (
-	msgRuntimeRestarting     = "the function runtime is restarting; try again in a few seconds"
-	msgRuntimeUnavailable    = "the function runtime is unavailable"
-	msgRuntimeDidNotAnswer   = "the function runtime did not answer"
-	runtimeRetryAfter        = "5"
-	busyRetryAfter           = "1"
-	msgRuntimeBusy           = "the function runtime is busy and did not run this call; try again in a moment"
+	msgRuntimeRestarting   = "the function runtime is restarting; try again in a few seconds"
+	msgRuntimeUnavailable  = "the function runtime is unavailable"
+	msgRuntimeDidNotAnswer = "the function runtime did not answer"
+	runtimeRetryAfter      = "5"
+	busyRetryAfter         = "1"
+	msgRuntimeBusy         = "the function runtime is busy and did not run this call; try again in a moment"
+	circleOfCalls          = edgefn.CircleOfCalls + ": check that no call leads back to its caller"
+	msgNoFreeWorker        = "the function runtime had no free worker and did not run this call. " + circleOfCalls +
+		"; if none does, try again in a moment"
 	runtimeStatusRestart     = "restarting"
 	runtimeStatusStarting    = "starting"
 	runtimeStatusUnavailable = "unavailable"
@@ -247,7 +250,11 @@ func writeRuntimeFailure(w http.ResponseWriter, action string, err error) bool {
 	case errors.Is(err, edgefn.ErrRuntimeBusy):
 		log.Printf("WARN: %s: %v", action, err)
 		w.Header().Set(headerRetryAfter, busyRetryAfter)
-		httpError(w, msgRuntimeBusy, http.StatusServiceUnavailable)
+		message := msgRuntimeBusy
+		if errors.Is(err, edgefn.ErrNoFreeWorker) {
+			message = msgNoFreeWorker
+		}
+		httpError(w, message, http.StatusServiceUnavailable)
 	case errors.Is(err, edgefn.ErrRuntimeUnreachable), errors.Is(err, errRuntimeNotRolledOut):
 		log.Printf("ERROR: %s: %v", action, err)
 		w.Header().Set("Retry-After", runtimeRetryAfter)
@@ -270,6 +277,7 @@ func writeRuntimeUnavailable(w http.ResponseWriter, action string, err error) {
 		return
 	}
 	log.Printf("ERROR: %s: %v", action, err)
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
 	httpError(w, msgRuntimeUnavailable, http.StatusServiceUnavailable)
 }
 
@@ -375,7 +383,7 @@ func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.R
 	if h.loads.current(listed.ProjectID+"/"+listed.ID) != seen {
 		return nil
 	}
-	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	fn, err := h.findFunction(listed.ProjectID, listed.ID)
 	if err != nil {
 		return err
 	}

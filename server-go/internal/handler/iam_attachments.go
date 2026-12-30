@@ -51,6 +51,12 @@ type attachBody struct {
 	Scope  string `json:"scope"`
 }
 
+type memberAttachBody struct {
+	attachBody
+	// SeenRole is the role the caller saw in the member list. Optional.
+	SeenRole string `json:"seenRole"`
+}
+
 // Attach gives a member a policy. The store refuses someone who never accepted an invite, and a change that gives
 // more than the caller holds.
 func (h *IAMHandler) Attach(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +64,7 @@ func (h *IAMHandler) Attach(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body attachBody
+	var body memberAttachBody
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil || body.Policy == "" || body.Scope == "" {
@@ -70,6 +76,7 @@ func (h *IAMHandler) Attach(w http.ResponseWriter, r *http.Request) {
 		writeIAMError(w, err)
 		return
 	}
+	change.SeenRole = body.SeenRole
 	if err := h.store.AttachPolicy(r.Context(), change); err != nil {
 		writeIAMError(w, err)
 		return

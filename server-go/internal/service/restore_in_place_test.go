@@ -44,8 +44,23 @@ type inPlaceWorld struct {
 	onStop     func(context.Context)
 	// Run as the safety backup is taken and as replication is stopped.
 	onBackup, onStopReplication, onRestartReplication func()
-	// leaseHeld is another run holding the project's lease.
-	leaseHeld bool
+	// leaseHeld is another run holding the project's lease; held is this run holding its own.
+	leaseHeld, held bool
+	// claimErrs fail that many asks for the lease.
+	claimErrs int
+}
+
+// loseLease is the platform database dropping the session that held this run's lease.
+func (w *inPlaceWorld) loseLease() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.held = false
+}
+
+func (w *inPlaceWorld) hold(held bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.held = held
 }
 
 func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstance) error {
@@ -59,7 +74,13 @@ func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstanc
 }
 
 func (w *inPlaceWorld) Claim(context.Context, string, ProjectOperation) (func(), bool, error) {
-	return func() {}, !w.leaseHeld, nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.claimErrs > 0 {
+		w.claimErrs--
+		return nil, false, errInjectedStop
+	}
+	return func() {}, !w.leaseHeld && !w.held, nil
 }
 
 func (w *inPlaceWorld) ResumeWrites(context.Context, *domain.DatabaseInstance) error {
@@ -81,7 +102,7 @@ func (w *inPlaceWorld) record(call string) {
 	w.calls = append(w.calls, call)
 }
 
-func (w *inPlaceWorld) HoldForInPlaceRestore(_ context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
+func (w *inPlaceWorld) HoldForInPlaceRestore(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
 	w.record("hold")
 	if w.holdErr != nil {
 		return nil, nil, w.holdErr
@@ -90,7 +111,13 @@ func (w *inPlaceWorld) HoldForInPlaceRestore(_ context.Context, projectID string
 	if err != nil {
 		return nil, nil, err
 	}
-	return inst, func() { w.released = true }, nil
+	w.hold(true)
+	noteLease(ctx, func(context.Context) bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.held
+	})
+	return inst, func() { w.released = true; w.hold(false) }, nil
 }
 
 func (w *inPlaceWorld) step(name string) error {

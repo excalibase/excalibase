@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/s3op"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/sigv4"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
@@ -26,7 +27,6 @@ const (
 	defaultInFlight = 256
 	// perKeyShare is the fraction of InFlight one key may hold by default.
 	perKeyShare = 8
-	headerLimit = 64 << 10
 )
 
 // Config is what a Server needs.
@@ -100,8 +100,8 @@ func New(cfg Config) *Server {
 // headers but not the body: objects stream for as long as they take.
 func (s *Server) HTTPServer(addr string) *http.Server {
 	return &http.Server{
-		Addr: addr, Handler: s, MaxHeaderBytes: headerLimit,
-		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		Addr: addr, Handler: s, MaxHeaderBytes: httplimit.HeaderBytes,
+		ReadHeaderTimeout: httplimit.HeaderTime, IdleTimeout: 2 * time.Minute,
 	}
 }
 

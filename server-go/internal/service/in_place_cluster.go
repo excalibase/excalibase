@@ -73,11 +73,22 @@ func clusterIdentityOf(ctx context.Context, kube k8s.KubeClient, gvr schema.Grou
 // failed may have been carried out, so the cluster is read back: still there
 // is "not replaced", unreadable is unverified, gone or going is done.
 func deleteCluster(ctx context.Context, kube k8s.KubeClient, poller provisioner.Poller, gvr schema.GroupVersionResource, namespace, name string) error {
+	remove := func(ctx context.Context) error { return kube.DeleteCRD(ctx, gvr, namespace, name) }
+	return deleteClusterBy(ctx, kube, poller, gvr, namespace, name, remove)
+}
+
+// deleteClusterBy is deleteCluster with the delete an engine asks for.
+func deleteClusterBy(ctx context.Context, kube k8s.KubeClient, poller provisioner.Poller, gvr schema.GroupVersionResource, namespace, name string,
+	remove func(context.Context) error) error {
 	ctx, cancel := removalContext(ctx)
 	defer cancel()
-	deleteErr := kube.DeleteCRD(ctx, gvr, namespace, name)
+	deleteErr := remove(ctx)
 	if deleteErr == nil {
 		return nil
+	}
+	// Nothing was asked of the cluster, whoever has removed it since.
+	if errors.Is(deleteErr, errRunLost) || errors.Is(deleteErr, errDatabaseNotShut) {
+		return notReplaced(deleteErr)
 	}
 	standing := false
 	readErr := poller.WaitUntilReady(ctx, "cluster "+name+" read back", func(ctx context.Context) (bool, error) {

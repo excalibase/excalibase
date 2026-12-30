@@ -63,6 +63,19 @@ describe('installChunkErrorReload', () => {
     off();
   });
 
+  it('never reloads while something would be lost, and lets the error be shown instead', () => {
+    let unsafe = true;
+    const off = installChunkErrorReload({ win: window, storage: sessionStorage, reload, now: () => now, mustNotReload: () => unsafe });
+    const event = fire(window);
+    expect(reload).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(sessionStorage.getItem(CHUNK_RELOAD_KEY)).toBeNull();
+    unsafe = false;
+    fire(window);
+    expect(reload).toHaveBeenCalledTimes(1);
+    off();
+  });
+
   it('stops listening after the returned cleanup runs', () => {
     install()();
     fire(window);

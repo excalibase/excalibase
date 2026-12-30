@@ -86,7 +86,7 @@ func buildAppRoute(namespace string, app *apphost.App, opts AppRouteOptions) (*a
 	}
 	host, err := opts.Public().Hostname(app.Name, app.ProjectID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRenderApp, err)
+		return nil, fmt.Errorf(wrappedPair, ErrRenderApp, err)
 	}
 	policy, err := buildAppIngressPolicy(namespace, app, opts)
 	if err != nil {

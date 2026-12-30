@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 	"sync"
 	"time"
@@ -42,7 +43,10 @@ const (
 // project with something to move to and no run in progress.
 func (s *MajorUpgradeService) Status(ctx context.Context, projectID string) (*MajorUpgradeStatus, error) {
 	inst, err := s.cfg.Instances.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project %s: %w", projectID, ErrProjectNotFound)
 	}
 	latest, err := s.cfg.Runs.LatestMajorUpgrade(ctx, projectID)

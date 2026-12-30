@@ -9,8 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
-	"github.com/excalibase/provisioning-poc/internal/storage"
-	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
 // EXC-523: a pause, resume or deletion can queue up to three minutes behind
@@ -71,13 +69,13 @@ func (s *AppDeployService) lifecycleInBackground(ctx context.Context, projectID,
 // words safe to show, or none once one completes. A refusal that changed
 // nothing about an app that exists still counts: the caller may not be waiting.
 func (s *AppDeployService) settleLifecycle(projectID, appID string, op ProjectOperation, err error) {
-	if errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, ErrAppDiskDeleteUnconfirmed) || errors.Is(err, errNoCodeLoad) {
+	if errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, ErrAppDiskDeleteUnconfirmed) || errors.Is(err, errNoCodeLoad) || errors.Is(err, errNothingToStop) {
 		return
 	}
 	var failure *apphost.LifecycleFailure
 	if err != nil {
-		log.Printf("app %s/%s: %s did not complete: %v", projectID, appID, op, err)
-		failure = &apphost.LifecycleFailure{Operation: string(op), Reason: lifecycleFailureReason(op, err), At: time.Now().UTC()}
+		log.Printf("app %s/%s %s: %s did not complete: %v", projectID, appID, refOf(appID), op, err)
+		failure = &apphost.LifecycleFailure{Operation: string(op), Reason: lifecycleFailureReason(appID, op, err, s.ownImage(projectID, appID)), At: time.Now().UTC()}
 	}
 	if recordErr := s.apps.RecordLifecycleFailure(projectID, appID, failure); recordErr != nil &&
 		!errors.Is(recordErr, apphost.ErrAppNotFound) {
@@ -85,27 +83,19 @@ func (s *AppDeployService) settleLifecycle(projectID, appID string, op ProjectOp
 	}
 }
 
-// namedLifecycleCauses are refusals whose own words are meant for the app's
-// developers; they are the ones the API answers with as they are.
-var namedLifecycleCauses = []error{
-	storage.ErrProjectBusy, apphost.ErrAppStatusConflict, apphost.ErrAppBusy,
-	k8s.ErrAppNotDeployed, k8s.ErrAppNotPaused, k8s.ErrAppPodsRemain, k8s.ErrAppRollout, k8s.ErrAppDiskJob,
-	ErrAppOverPlan, ErrAppDiskUsageAbovePlan, apphost.ErrDiskAbovePlan, storagebudget.ErrExceeded,
+// ownImage says whether the app runs an image the platform built; an app that cannot be read does not.
+func (s *AppDeployService) ownImage(projectID, appID string) bool {
+	app, err := s.apps.Get(projectID, appID)
+	return err == nil && app != nil && s.internal.Names(app.Image)
 }
 
-// fixedLifecycleCauses are answered in their sentinel's words only.
-var fixedLifecycleCauses = []error{ErrOrgTierUnresolved, ErrAppCapacity, ErrNoPodSlots, ErrAppNoSandboxNode}
-
-func lifecycleFailureReason(op ProjectOperation, err error) string {
-	for _, cause := range namedLifecycleCauses {
-		if errors.Is(err, cause) {
-			return err.Error()
-		}
+func lifecycleFailureReason(ref string, op ProjectOperation, err error, ownImage bool) string {
+	// What the cluster said of a health wait or a disk job is worded like a deploy's (EXC-1386).
+	if errors.Is(err, k8s.ErrAppRollout) || errors.Is(err, k8s.ErrAppDiskJob) {
+		return fmt.Sprintf("the %s did not complete. %s", op, customerReason(ref, err, ownImage))
 	}
-	for _, cause := range fixedLifecycleCauses {
-		if errors.Is(err, cause) {
-			return cause.Error()
-		}
+	if words, ok := CustomerWords(err); ok {
+		return words
 	}
 	return fmt.Sprintf("the %s did not complete; try again", op)
 }

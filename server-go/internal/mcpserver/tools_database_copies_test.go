@@ -17,6 +17,7 @@ func mysqlGrowthRoutes(instances string) *fakeRoutes {
 	f.on(http.MethodGet, provisionA+"/cluster", 200, `{"instances":`+instances+`}`)
 	f.on(http.MethodGet, provisionA, 200, `{"databaseType":"MYSQL"}`)
 	f.on(http.MethodPut, copiesA, 200, `{"instances":3,"copiesFilling":true}`)
+	f.on(http.MethodGet, "/api/projects/"+testProjectA+"/access/", 200, `{"canDelete":true,"canSetCopies":true}`)
 	return f
 }
 

@@ -20,6 +20,8 @@ import (
 const deployHandlerProject = "proj_deployh1"
 
 type fakeAppDeployer struct {
+	kept            []string // projectID+"/"+appID of each KeepAppPaused
+	keepErr         error
 	deployApp       map[string]*apphost.Deploy // keyed projectID+"/"+appID
 	deployErr       error
 	lastActor       string
@@ -120,6 +122,11 @@ func (f *fakeAppDeployer) ResumeApp(_ context.Context, projectID, appID, actor s
 func (f *fakeAppDeployer) DeleteApp(_ context.Context, projectID, appID string, _ bool) error {
 	_, err := f.lifecycle("delete", projectID, appID, "")
 	return err
+}
+
+func (f *fakeAppDeployer) KeepAppPaused(_ context.Context, projectID, appID string) (*apphost.App, error) {
+	f.kept = append(f.kept, projectID+"/"+appID)
+	return &apphost.App{ID: appID, ProjectID: projectID, Status: apphost.StatusStopped}, f.keepErr
 }
 
 func (f *fakeAppDeployer) PauseAppInBackground(_ context.Context, projectID, appID string) (*apphost.App, error) {
@@ -546,9 +553,29 @@ func TestAppDeployHandler_Resume_NamesTheCallerAndSaysWhatThePlanAllows(t *testi
 		t.Fatalf("code %d resumed by %q", rec.Code, deployer.resumedBy)
 	}
 
-	deployer.lifecycleErr = fmt.Errorf("%w: the FREE plan allows at most 1 copies and the app was paused with 3; scale it down to 1 or redeploy it", service.ErrAppOverPlan)
+	deployer.lifecycleErr = domain.Refuse(service.ErrAppOverPlan, "the FREE plan allows at most 1 copies and the app was paused with 3; scale it down to 1 or redeploy it")
 	rec = doDeployRequest(t, setupAppDeployRouter(t, deployer), http.MethodPost, "/api/projects/"+deployHandlerProject+"/apps/app-1/resume")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "allows at most 1") {
 		t.Fatalf("code %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// EXC-1373: with onlyIfPaused the pause route never reaches the pause that stops a running app.
+func TestPauseOnlyIfPausedNeverStopsAnApp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refusal error
+		want    int
+	}{
+		"paused":          {nil, http.StatusOK},
+		"started in time": {domain.Refuse(apphost.ErrAppStatusConflict, "it is ACTIVE now and was left as it is"), http.StatusConflict},
+	} {
+		f := &fakeAppDeployer{keepErr: tc.refusal}
+		rec := doDeployRequest(t, setupAppDeployRouter(t, f), http.MethodPost, "/api/projects/"+deployHandlerProject+"/apps/app_1/pause?onlyIfPaused=true")
+		if rec.Code != tc.want || len(f.kept) != 1 {
+			t.Errorf("%s: %d %s, kept %v", name, rec.Code, rec.Body, f.kept)
+		}
+		if tc.refusal != nil && !strings.Contains(rec.Body.String(), "left as it is") {
+			t.Errorf("%s: %s does not say so", name, rec.Body)
+		}
 	}
 }

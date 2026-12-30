@@ -124,7 +124,8 @@ func changePrincipalInTx(ctx context.Context, tx *sql.Tx, change principalChange
 	if err != nil {
 		return err
 	}
-	if !locked.actor.may(change.needs) {
+	// Giving up what one holds oneself needs no right over members.
+	if leaving := change.removing && change.who.ActorID == change.who.UserID; !leaving && !locked.actor.may(change.needs) {
 		return storage.ErrActorNotAllowed
 	}
 	if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {
@@ -143,6 +144,12 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 	have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
 	if err != nil {
 		return err
+	}
+	// Someone who holds nothing is no member, which derive says.
+	if have.rowRole != "" || len(have.stored) > 0 {
+		if err := storage.SeenRoleRefusal(have.rowRole, managedIDOf(have.access.role), change.who.SeenRole); err != nil {
+			return err
+		}
 	}
 	if attaching.policy != nil {
 		have.policies[change.policy.CustomID] = attaching.policy

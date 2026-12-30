@@ -12,8 +12,8 @@ import type { DatabaseInstance } from '../types';
 const RANK: Record<string, number> = { viewer: 1, developer: 2, admin: 3, owner: 4 };
 
 // The lowest role a write needs, the same rung the server's route asks for.
-export type Rung = 'developer' | 'admin' | 'owner';
-const RUNG_NAME: Record<Rung, string> = { developer: 'Developer', admin: 'Admin', owner: 'Owner' };
+export type Rung = 'viewer' | 'developer' | 'admin' | 'owner';
+const RUNG_NAME: Record<Rung, string> = { viewer: 'Viewer', developer: 'Developer', admin: 'Admin', owner: 'Owner' };
 
 export interface ProjectRole {
   role: string | null;

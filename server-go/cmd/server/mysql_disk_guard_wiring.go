@@ -40,6 +40,9 @@ type mysqlLogCare struct {
 // startMySQLLogCare starts what keeps MySQL's logs off a customer's disk: the sweep that uploads and
 // removes them, and the guard of the disk. It runs after the alert service, which both tell staff through.
 func startMySQLLogCare(cfg config.AppConfig, sqlStore storage.PlatformStore, care mysqlLogCare) {
+	if care.adapter != nil && care.provisioning != nil {
+		care.adapter.SetOperationClaimer(care.provisioning)
+	}
 	// The guard first: the sweep holds a nearly full database before it uploads anything.
 	holder := startMySQLDiskGuard(cfg, sqlStore, care.adapter, care.provisioning, care.alerts, care.mail)
 	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), care.adapter, care.host, care.store,

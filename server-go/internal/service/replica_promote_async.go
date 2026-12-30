@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -170,7 +171,10 @@ func (s *ProvisioningService) ReadReplicaPromotion(ctx context.Context, sourceID
 		return nil, err
 	}
 	row, err := s.store.FindByProjectID(replicaID)
-	if err != nil || row == nil || row.OrgID != source.OrgID || replicaID == source.ProjectID {
+	if err != nil {
+		return nil, storage.ReadFailed("project "+replicaID, err)
+	}
+	if row == nil || row.OrgID != source.OrgID || replicaID == source.ProjectID {
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, replicaID)
 	}
 	status := &ReplicaPromotion{ReplicaID: replicaID}

@@ -25,9 +25,9 @@ import (
 // The limiter image is any image whose tc applet is iproute2's (alpine plus iproute2-tc).
 // A capped and an uncapped app each send for seven seconds to a receiver on their project network.
 
-func itSender(name string) *apphost.App {
+func (r *realRig) itSender(name string) *apphost.App {
 	return &apphost.App{
-		ID: "app-" + name, ProjectID: "proj-it", Name: name, Image: itBusybox, Port: 8080, Replicas: 1, Tier: domain.Free,
+		ID: r.appID(name), ProjectID: r.project, Name: name, Image: itBusybox, Port: 8080, Replicas: 1, Tier: domain.Free,
 		Args:            []string{"sh", "-c", "mkdir -p /tmp/www; echo ok > /tmp/www/index.html; (sleep 5; yes | nc recv-" + name + " 9000) & exec httpd -f -p 8080 -h /tmp/www"},
 		HealthCheckPath: "/", Status: apphost.StatusCreated,
 	}
@@ -58,7 +58,7 @@ func (r *realRig) receive(name string) func() int {
 	created, err := r.direct.ContainerCreate(ctx, &container.Config{Image: itBusybox,
 		Cmd: []string{"sh", "-c", "timeout 12 nc -l -p 9000 | wc -c"}}, &container.HostConfig{},
 		&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-			r.rt.networkName("proj-it"): {Aliases: []string{"recv-" + name}}}}, nil, recv)
+			r.rt.networkName(r.project): {Aliases: []string{"recv-" + name}}}}, nil, recv)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -96,9 +96,9 @@ func TestRealEngineCapsAnAppsEgress(t *testing.T) {
 	t.Cleanup(func() { itProxyLimiters = nil })
 	rig := newRealRigWith(t, func(o *Options) { o.EgressLimiterImage = limiter })
 
-	rig.deployLimitedApp(itSender("capped"), "dep-1", config.PlanLimits{EgressBitsPerSecond: 1_000_000})
+	rig.deployLimitedApp(rig.itSender("capped"), "dep-1", config.PlanLimits{EgressBitsPerSecond: 1_000_000})
 	capped := rig.receive("capped")
-	rig.deployLimitedApp(itSender("free"), "dep-2", config.PlanLimits{})
+	rig.deployLimitedApp(rig.itSender("free"), "dep-2", config.PlanLimits{})
 	uncapped := rig.receive("free")
 	// The senders start five seconds after the app; the receivers listen for twelve.
 	cappedBytes, uncappedBytes := capped(), uncapped()
@@ -121,12 +121,12 @@ func TestRealEngineShapesAnAppTheEngineRestarted(t *testing.T) {
 	itProxyLimiters = []string{limiter}
 	t.Cleanup(func() { itProxyLimiters = nil })
 	rig := newRealRigWith(t, func(o *Options) { o.EgressLimiterImage = limiter })
-	rig.deployLimitedApp(itSender("restarted"), "dep-1", config.PlanLimits{EgressBitsPerSecond: 1_000_000})
+	rig.deployLimitedApp(rig.itSender("restarted"), "dep-1", config.PlanLimits{EgressBitsPerSecond: 1_000_000})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go rig.rt.KeepEgressLimited(ctx, 500*time.Millisecond, func(err error) { t.Errorf("watcher: %v", err) })
 
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: labelFilter(labelApp, "app-restarted")})
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: labelFilter(labelApp, rig.appID("restarted"))})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("app containers %d (%v)", len(list), err)
 	}

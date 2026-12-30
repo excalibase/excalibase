@@ -153,7 +153,7 @@ describe('iam calls', () => {
     const change = { policy: 'Viewer', scope: '*' };
     await Promise.allSettled([
       iam.listPolicies('o1'), iam.createPolicy('o1', 'n', doc), iam.editPolicy('o1', 'p1', 'n', doc), iam.deletePolicy('o1', 'p1'),
-      iam.listHolders('o1', 'p1'), iam.listMemberPolicies('o1', 'u1'), iam.attachMemberPolicy('o1', 'u1', change), iam.detachMemberPolicy('o1', 'u1', change),
+      iam.listHolders('o1', 'p1'), iam.listMemberPolicies('o1', 'u1'), iam.attachMemberPolicy('o1', 'u1', change, 'viewer'), iam.detachMemberPolicy('o1', 'u1', change, 'viewer'),
       iam.listAccounts('o1'), iam.createAccount('o1', 'ci'), iam.disableAccount('o1', 'sa1'), iam.enableAccount('o1', 'sa1'), iam.deleteAccount('o1', 'sa1'),
       iam.listAccountKeys('o1', 'sa1'), iam.createAccountKey('o1', 'sa1', {}), iam.revokeAccountKey('o1', 'sa1', 'k1'),
       iam.listAccountPolicies('o1', 'sa1'), iam.attachAccountPolicy('o1', 'sa1', change), iam.detachAccountPolicy('o1', 'sa1', change),

@@ -270,8 +270,8 @@ func TestCopiesReconciler_StartReconcilesAtOnce(t *testing.T) {
 
 func TestTheCopiesReconcileAsksTheServicesQuestionAndHoldsItsLease(t *testing.T) {
 	svc, _, _ := setupClusterChangeTest(t)
-	if svc.PerDatabaseCopies(context.Background()) != svc.perDatabaseCopies(context.Background()) {
-		t.Error("the exported predicate differs from the service's own")
+	if !svc.PerDatabaseCopies(context.Background()) {
+		t.Error("copies are each database's own choice")
 	}
 	release, claimed, err := svc.Claim(context.Background(), testOpsDB, OperationCopiesReconcile)
 	if err != nil || !claimed {

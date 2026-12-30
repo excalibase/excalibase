@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -543,7 +543,7 @@ func (h *FunctionHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.store.List(projectID)
 	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
+		writeLookupFailed(w, projectID, err)
 		return
 	}
 	writeJSON(w, list)
@@ -575,6 +575,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fn.ProjectID, fn.Active, fn.CronJobs = projectID, true, nil // the jobs are read from the code, never from the caller
+	fn.Broken = false                                           // only the store's reads set it
 
 	if err := edgefn.ValidateID(fn.ID); err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
@@ -591,10 +592,10 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(turnCtx)
 
 	// A failed redeploy must leave the version the runtime still serves.
+	// A record that cannot be read is deployed over, with no version to go back to.
 	previous, err := h.store.Get(projectID, fn.ID)
-	if err != nil {
-		log.Printf("function %s/%s: read current version: %v", projectID, fn.ID, err)
-		httpError(w, "could not read the function", http.StatusInternalServerError)
+	if err != nil && !errors.Is(err, edgefn.ErrUnreadableRecord) {
+		writeLookupFailed(w, projectID, err)
 		return
 	}
 	// The runtime loads the new version first and the record is stored only after it said yes (EXC-31), so nothing
@@ -757,13 +758,8 @@ func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Re
 func (h *FunctionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	fnID := chi.URLParam(r, "fnId")
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.shownFunction(w, projectID, fnID)
+	if !ok {
 		return
 	}
 	writeJSON(w, fn)
@@ -781,13 +777,8 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	r = r.WithContext(turnCtx)
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.shownFunction(w, projectID, fnID)
+	if !ok {
 		return
 	}
 	if client, cerr := h.runtimeClientFor(r.Context(), projectID); cerr == nil {
@@ -810,13 +801,8 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *FunctionHandler) Logs(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	fnID := chi.URLParam(r, "fnId")
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.shownFunction(w, projectID, fnID)
+	if !ok {
 		return
 	}
 
@@ -855,15 +841,8 @@ func (h *FunctionHandler) Logs(w http.ResponseWriter, r *http.Request) {
 // but strips Authorization/Cookie headers (admin testing should not leak the
 // admin's session token to user code).
 func (h *FunctionHandler) Invoke(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	fnID := chi.URLParam(r, "fnId")
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.calledFunction(w, chi.URLParam(r, "projectId"), chi.URLParam(r, "fnId"))
+	if !ok {
 		return
 	}
 	h.forwardToRuntime(w, r, fn, authStripped)
@@ -935,7 +914,7 @@ func (h *FunctionHandler) verifyProjectClaims(tokenStr, expectedProjectID string
 	if err := h.checkAudience(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
-	if err := h.checkAPIKey(claims, expectedProjectID); err != nil {
+	if err := h.checkListed(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
 	return claims, nil
@@ -1041,8 +1020,13 @@ func (h *FunctionHandler) PublicInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil || fn == nil {
+	fn, err := h.findFunction(projectID, fnID)
+	if err != nil {
+		// Before any token is looked at, so every name reads alike.
+		writeLookupFailed(w, projectID, err)
+		return
+	}
+	if fn == nil {
 		// Don't distinguish project-missing from function-missing — both look
 		// the same to a caller who cannot pass the JWT gate.
 		h.notFoundBehindGate(w, r, projectID)
@@ -1083,6 +1067,7 @@ func (h *FunctionHandler) enforceJWT(w http.ResponseWriter, r *http.Request, pro
 	if err != nil {
 		if isVaultUnavailableError(err) {
 			log.Printf("ERROR: jwt verify unavailable for %s: %v", projectID, err)
+			w.Header().Set(headerRetryAfter, lookupRetryAfter)
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return false
 		}
@@ -1106,7 +1091,8 @@ func (h *FunctionHandler) enforceJWT(w http.ResponseWriter, r *http.Request, pro
 // cannot be fetched (temporarily, not a bad-token situation).
 func isVaultUnavailableError(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "vault not configured") ||
+	return errors.Is(err, errKeysUnavailable) ||
+		strings.Contains(msg, "vault not configured") ||
 		strings.Contains(msg, "missing 'key' field") ||
 		strings.Contains(msg, "fetch public key from vault")
 }
@@ -1166,12 +1152,8 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	// Defense-in-depth: MaxBytesReader enforces the cap for chunked
-	// transfer-encoded requests that lack Content-Length.
-	r.Body = http.MaxBytesReader(w, r.Body, maxInvokeBodyBytes)
-	bodyBytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		httpError(w, "failed to read body", http.StatusBadRequest)
+	bodyBytes, ok := readCallBody(w, r)
+	if !ok {
 		return
 	}
 
@@ -1190,6 +1172,10 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp, err := h.invokeLogged(r.Context(), client, fn, invokeReq)
+	if errors.Is(err, errLookupFailed) {
+		writeLookupFailed(w, fn.ProjectID, err)
+		return
+	}
 	if err != nil {
 		var refused *edgefn.CodeRejectedError
 		if errors.As(err, &refused) {
@@ -1357,7 +1343,7 @@ func (h *FunctionHandler) ListExportMetadata(w http.ResponseWriter, r *http.Requ
 	}
 	list, err := h.store.List(projectID)
 	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
+		writeLookupFailed(w, projectID, err)
 		return
 	}
 	out := make([]exportMetadataEntry, 0, len(list))
@@ -1435,13 +1421,8 @@ func (h *FunctionHandler) ReceiveExportMetadata(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer release()
-	fn, err := h.store.Get(body.ProjectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.calledFunction(w, body.ProjectID, fnID)
+	if !ok {
 		return
 	}
 	fn.ExportMetadata = body.Exports
@@ -1505,13 +1486,8 @@ func (h *FunctionHandler) InternalInvoke(w http.ResponseWriter, r *http.Request)
 	if !h.authorizeRuntimeToken(w, r, projectID) {
 		return
 	}
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.calledFunction(w, projectID, fnID)
+	if !ok {
 		return
 	}
 	// Internal invoke reaches both public and internal-only functions —
@@ -1551,7 +1527,7 @@ func (h *FunctionHandler) PublicHttpInvoke(w http.ResponseWriter, r *http.Reques
 
 	fns, err := h.store.List(projectID)
 	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
+		writeLookupFailed(w, projectID, err)
 		return
 	}
 
@@ -1570,6 +1546,11 @@ func (h *FunctionHandler) PublicHttpInvoke(w http.ResponseWriter, r *http.Reques
 			auth = authVerified
 		}
 		h.forwardToRuntime(w, r, fn, auth)
+		return
+	}
+	// The path may be one of a function whose record cannot be read: that is not "not found".
+	if slices.ContainsFunc(fns, func(fn *edgefn.Function) bool { return fn.Broken }) {
+		writeLookupFailed(w, projectID, edgefn.ErrUnreadableRecord)
 		return
 	}
 	h.notFoundBehindGate(w, r, projectID)

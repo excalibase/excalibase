@@ -78,23 +78,43 @@ func (s *ProvisioningService) DeclareDocumentCollections(ctx context.Context, pr
 }
 
 func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, collections string) error {
-	if s.vault == nil || s.vault.Sealed() {
-		return ErrMongoUsersUnavailable
-	}
-	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
+	inst, release, err := s.holdDocumentProject(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if !inst.DocumentDB {
-		return ErrNotDocumentDBProject
+	if err := s.refuseWhileSQLIsServed(ctx, inst, collections); err != nil {
+		return err
 	}
+	return s.fileHeld(ctx, inst, collections)
+}
+
+// fileHeld judges and files a declaration; the caller holds the project lease.
+// It closes subscriptions only when something is taken away, also from a record
+// or a close that an earlier try left behind.
+func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.DatabaseInstance, collections string) error {
+	projectID := inst.ProjectID
 	if err := s.refuseOrphans(ctx, inst, collections); err != nil {
 		return err
 	}
+	narrows, err := s.narrowsWhatIsServed(projectID, collections)
+	if err != nil {
+		return err
+	}
+	return s.takingAway(ctx, projectID, narrows, func() error {
+		return s.writeDeclaration(ctx, projectID, collections)
+	})
+}
+
+func (s *ProvisioningService) writeDeclaration(ctx context.Context, projectID, collections string) error {
 	if err := s.vault.Put(documentCollectionsVaultPath(projectID), map[string]string{collectionsKey: collections}); err != nil {
 		return fmt.Errorf("file the declared collections of %s: %w", projectID, err)
 	}
+	return s.serveRecord(ctx, projectID, collections)
+}
+
+// serveRecord puts collections into the engine record and tells the engine.
+func (s *ProvisioningService) serveRecord(ctx context.Context, projectID, collections string) error {
 	changed, err := s.putCollectionsInRecord(projectID, collections)
 	if err != nil {
 		return err
@@ -109,7 +129,7 @@ func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, co
 // something to serve, while the feature is on. The declaration stands whether
 // or not this works: a gateway that is not ready is retried by the sync.
 func (s *ProvisioningService) recordAfterDeclaring(ctx context.Context, projectID, collections string) {
-	if !s.documentEngineOn() || !domain.HasDeclaredCollections(collections) {
+	if !domain.HasDeclaredCollections(collections) {
 		return
 	}
 	budgeted, cancel := context.WithTimeout(ctx, s.recordBudget())
@@ -283,7 +303,7 @@ func validateCollection(collection map[string]json.RawMessage) (string, error) {
 	}
 	var name string
 	if json.Unmarshal(collection["name"], &name) != nil || !collectionNamePattern.MatchString(name) {
-		return "", invalidCollections("a collection name is letters, digits and underscores, starting with a letter")
+		return "", invalidCollections(collectionNameRule)
 	}
 	if raw, ok := collection["id"]; ok {
 		var idType string

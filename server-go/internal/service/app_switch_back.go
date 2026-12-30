@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -76,7 +77,7 @@ func (s *AppDeployService) switchBackOnce(ctx context.Context, projectID, appID,
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return SwitchBackResult{}, err
 	}
-	release, err := s.holdAppForDeploy(ctx, projectID, appID)
+	release, err := s.holdAppToStart(ctx, projectID, appID)
 	if err != nil {
 		return SwitchBackResult{}, err
 	}
@@ -123,7 +124,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 		return SwitchBackResult{}, err
 	}
 	if pair.stage == stageToMove && app.Version != expectedVersion {
-		return SwitchBackResult{}, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+		return SwitchBackResult{}, domain.Refuse(apphost.ErrAppVersionConflict, msgAppVersionAt, app.Version, expectedVersion)
 	}
 	if err := s.admitFollow(app, pair); err != nil {
 		return SwitchBackResult{}, err
@@ -319,7 +320,7 @@ func (s *AppDeployService) recordSwitchBack(app *apphost.App, pair standbyPair, 
 	})
 	if err != nil {
 		log.Printf("app %s: traffic moved back but the switch was not recorded: %v", app.ID, err)
-		return moved, fmt.Errorf("traffic moved back but the switch could not be recorded: switch back again to record it: %w", err)
+		return moved, UnrecordedSwitch(err)
 	}
 	moved.Deploy = entry
 	s.openSurge(context.Background(), entry, pair.serving.SlotDeployID(), entry.CreatedAt, pair.until)
@@ -378,7 +379,7 @@ func (s *AppDeployService) admitFollow(app *apphost.App, pair standbyPair) error
 	}
 	followed := followVersion(app, pair.warm)
 	if err := followed.Validate(); err != nil {
-		return fmt.Errorf(wrapWithCause, ErrSwitchBackInvalid, err)
+		return domain.Refuse(ErrSwitchBackInvalid, "%s", err.Error())
 	}
 	return s.deploys.AdmitSwitch(followed)
 }
@@ -402,4 +403,25 @@ func reportWithStrategy(deploy *apphost.Deploy, strategy apphost.StrategyReport)
 	}
 	report.Strategy = &strategy
 	return &report
+}
+
+// unrecordedSwitch is a switch whose traffic moved and whose record failed. The customer reads what to do and,
+// when the cause is a refusal of our own, its sentence; the store's own text stays in the log.
+type unrecordedSwitch struct{ cause error }
+
+// UnrecordedSwitch words the failure of a switch's record.
+func UnrecordedSwitch(cause error) error { return unrecordedSwitch{cause} }
+
+const msgSwitchUnrecorded = "traffic moved back but the switch could not be recorded: switch back again to record it"
+
+func (u unrecordedSwitch) Error() string { return msgSwitchUnrecorded + ": " + u.cause.Error() }
+
+func (u unrecordedSwitch) Unwrap() error { return u.cause }
+
+// CustomerSentence is what the customer reads of this refusal.
+func (u unrecordedSwitch) CustomerSentence() string {
+	if words, ok := CustomerWords(u.cause); ok {
+		return msgSwitchUnrecorded + ": " + words
+	}
+	return msgSwitchUnrecorded
 }

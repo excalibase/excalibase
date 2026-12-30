@@ -50,7 +50,13 @@ type realRig struct {
 	direct           *client.Client
 	rt               *Runtime
 	db, edge, prefix string
+	// tag makes this rig's project and app ids its own: the runtime finds both by label on the whole
+	// Docker host, where a stopped or a parallel run has left or holds others.
+	tag, project string
 }
+
+// appID is this rig's id for the app a test calls name.
+func (r *realRig) appID(name string) string { return "app-" + name + "-" + r.tag }
 
 func newRealRig(t *testing.T) *realRig {
 	t.Helper()
@@ -60,6 +66,7 @@ func newRealRig(t *testing.T) *realRig {
 // newRealRigWith lets a test change the runtime's options and what its database container runs.
 func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string) *realRig {
 	t.Helper()
+	takeTheHost(t)
 	direct, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		t.Skipf("no engine: %v", err)
@@ -68,8 +75,10 @@ func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string)
 	if _, err := direct.Ping(ctx); err != nil {
 		t.Skipf("no engine: %v", err)
 	}
-	prefix := "excalibase-it" + shortHash(t.Name()+time.Now().String(), 6)
-	rig := &realRig{t: t, direct: direct, prefix: prefix, db: prefix + "-postgres", edge: prefix + "-edge"}
+	tag := shortHash(t.Name()+time.Now().String(), 6)
+	prefix := "excalibase-it" + tag
+	rig := &realRig{t: t, direct: direct, prefix: prefix, db: prefix + "-postgres", edge: prefix + "-edge",
+		tag: tag, project: "proj-it" + tag}
 	pullDirect(t, direct, itBusybox)
 	rig.run(rig.db, map[string]string{labelManaged: "true"}, dbCommand...)
 	rig.run(rig.edge, nil)
@@ -77,7 +86,7 @@ func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string)
 	options := Options{
 		NetworkPrefix: prefix + "-net-", VolumePrefix: prefix + "-vol-", EdgeContainer: rig.edge,
 		EdgeTLSAddress: "127.0.0.1:1", RoutesDir: routes, ProbeBinary: buildProbe(t), ToolsImage: itBusybox,
-		Route: apphost.Route{Domain: "apps.example.com", TLS: true}, Projects: fakeScopes{rig.db: "proj-it"},
+		Route: apphost.Route{Domain: "apps.example.com", TLS: true}, Projects: fakeScopes{rig.db: rig.project},
 		PollInterval: 200 * time.Millisecond, MinReady: time.Second,
 	}
 	if configure != nil {
@@ -143,7 +152,7 @@ func (r *realRig) run(name string, labels map[string]string, command ...string) 
 func (r *realRig) cleanup() {
 	ctx := context.Background()
 	if r.rt != nil {
-		if err := r.rt.TeardownProject(ctx, "proj-it", r.db); err != nil {
+		if err := r.rt.TeardownProject(ctx, r.project, r.db); err != nil {
 			r.t.Errorf("teardown: %v", err)
 		}
 	}
@@ -202,9 +211,9 @@ func buildProbe(t *testing.T) []byte {
 	return probe
 }
 
-func itApp(body string) *apphost.App {
+func (r *realRig) itApp(body string) *apphost.App {
 	return &apphost.App{
-		ID: "app-it", ProjectID: "proj-it", Name: "web", Image: itBusybox, Port: 8080, Replicas: 1, Tier: domain.Free,
+		ID: r.appID("it"), ProjectID: r.project, Name: "web", Image: itBusybox, Port: 8080, Replicas: 1, Tier: domain.Free,
 		Args: []string{"sh", "-c", "mkdir -p /tmp/www && echo " + body + " > /tmp/www/index.html && echo serving " + body +
 			" && exec httpd -f -p 8080 -h /tmp/www"},
 		HealthCheckPath: "/", Disk: &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}, Status: apphost.StatusCreated,
@@ -240,7 +249,7 @@ func (r *realRig) fromEdge(target string) (string, error) {
 
 func (r *realRig) serving() string {
 	r.t.Helper()
-	record, err := r.rt.loadRecord("proj-it", "app-it")
+	record, err := r.rt.loadRecord(r.project, r.appID("it"))
 	if err != nil || record == nil || len(record.Serving) != 1 {
 		r.t.Fatalf("record %+v (%v)", record, err)
 	}
@@ -250,41 +259,41 @@ func (r *realRig) serving() string {
 func TestRealEngineRunsAnAppThroughTheProxy(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	if err := rig.rt.CreateAppDisk(ctx, rig.db, itApp("one"), "", k8s.DiskJobOptions{Timeout: time.Minute}); err != nil {
+	if err := rig.rt.CreateAppDisk(ctx, rig.db, rig.itApp("one"), "", k8s.DiskJobOptions{Timeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	rig.deploy(itApp("one"), "dep-1")
+	rig.deploy(rig.itApp("one"), "dep-1")
 	if body, err := rig.fromEdge(rig.serving()); err != nil || body != "one" {
 		t.Fatalf("v1 from the edge: %q (%v)", body, err)
 	}
-	rig.deploy(itApp("two"), "dep-2")
+	rig.deploy(rig.itApp("two"), "dep-2")
 	if body, err := rig.fromEdge(rig.serving()); err != nil || body != "two" {
 		t.Fatalf("v2 from the edge: %q (%v)", body, err)
 	}
-	page, err := rig.rt.AppLogs(ctx, rig.db, "app-it", k8s.AppLogOptions{TailLines: 10})
+	page, err := rig.rt.AppLogs(ctx, rig.db, rig.appID("it"), k8s.AppLogOptions{TailLines: 10})
 	if err != nil || len(page.Lines) == 0 || !strings.Contains(page.Lines[0].Text, "serving two") {
 		t.Fatalf("logs %+v (%v)", page.Lines, err)
 	}
-	if _, err := rig.rt.AppDiskUsage(ctx, rig.db, "app-it", *itApp("x").Disk, k8s.DiskJobOptions{Timeout: time.Minute}); err != nil {
+	if _, err := rig.rt.AppDiskUsage(ctx, rig.db, rig.appID("it"), *rig.itApp("x").Disk, k8s.DiskJobOptions{Timeout: time.Minute}); err != nil {
 		t.Fatalf("disk usage: %v", err)
 	}
 	serving := rig.serving()
-	if err := rig.rt.PauseAppWorkload(ctx, rig.db, "app-it"); err != nil {
+	if err := rig.rt.PauseAppWorkload(ctx, rig.db, rig.appID("it")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rig.fromEdge(serving); err == nil {
 		t.Fatal("a paused app answered")
 	}
-	if err := rig.rt.ResumeAppWorkload(ctx, rig.db, "app-it", "web", domain.Free, 2*time.Minute); err != nil {
+	if err := rig.rt.ResumeAppWorkload(ctx, rig.db, rig.appID("it"), "web", domain.Free, 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if body, err := rig.fromEdge(rig.serving()); err != nil || body != "two" {
 		t.Fatalf("after resume: %q (%v)", body, err)
 	}
-	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, "app-it", time.Minute); err != nil {
+	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, rig.appID("it"), time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: labelFilter(labelApp, "app-it")})
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: labelFilter(labelApp, rig.appID("it"))})
 	if err != nil || len(list) != 0 {
 		t.Fatalf("containers left: %d (%v)", len(list), err)
 	}
@@ -295,16 +304,16 @@ func TestRealEngineRunsAnAppThroughTheProxy(t *testing.T) {
 func TestRealEngineAppsReachEachOtherByName(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	web := itApp("unused")
+	web := rig.itApp("unused")
 	web.Disk = nil
 	web.Args = []string{"sh", "-c", "mkdir -p /tmp/www && echo $(BODY) > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"}
 	web.Env = []apphost.EnvVar{{Name: "BODY", Kind: apphost.KindLiteral, Value: literal("expanded")}}
 	rig.deploy(web, "dep-web")
 
-	caller := itApp("caller")
-	caller.ID, caller.Name, caller.Disk = "app-it2", "caller", nil
+	caller := rig.itApp("caller")
+	caller.ID, caller.Name, caller.Disk = rig.appID("it2"), "caller", nil
 	rig.deploy(caller, "dep-caller")
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: labelFilter(labelApp, "app-it2")})
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: labelFilter(labelApp, caller.ID)})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("caller containers: %d (%v)", len(list), err)
 	}
@@ -312,7 +321,7 @@ func TestRealEngineAppsReachEachOtherByName(t *testing.T) {
 	if body := strings.TrimSpace(string(output)); err != nil || body != "expanded" {
 		t.Fatalf("web by name from caller: %q (%v)", body, err)
 	}
-	for _, id := range []string{"app-it", "app-it2"} {
+	for _, id := range []string{web.ID, caller.ID} {
 		if err := rig.rt.DeleteAppWorkload(ctx, rig.db, id, time.Minute); err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +333,7 @@ func TestRealEngineAppsReachEachOtherByName(t *testing.T) {
 func TestRealEngineAnUnsandboxedAppStepsDownFromRoot(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	cache := itApp("unused")
+	cache := rig.itApp("unused")
 	cache.Name, cache.Image, cache.Port, cache.HealthCheckPath = "valkey", itValkey, 0, ""
 	cache.Internal = true
 	cache.InternalPorts = []apphost.InternalPort{{Port: 6379, Protocol: apphost.ProtocolTCP}}

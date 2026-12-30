@@ -73,6 +73,10 @@ func emptyMOCOBinlogs(t *testing.T, keys []string) map[string][]byte {
 		if strings.HasSuffix(key, k8s.MOCOBinlogFile) {
 			data[key] = mocoBinlogs(t, []byte(binlogContent("binlog.000001")))
 		}
+		// Every completed run holds its dump; this one has no events (EXC-1394).
+		if strings.HasSuffix(key, k8s.MOCODumpFile) {
+			data[key] = []byte{}
+		}
 	}
 	return data
 }

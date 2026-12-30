@@ -23,6 +23,9 @@ const (
 	// unknownAfter is how long a send may have no outcome before it is treated as lost to a crash.
 	unknownAfter = 10 * time.Minute
 	batchSize    = 50
+
+	errAudience   = "org %s: find who to tell: %w"
+	errListPaused = "org %s: list paused services: %w"
 )
 
 // Notifier sends the credit mails. Run it on the leading replica only.
@@ -58,7 +61,9 @@ func (n *Notifier) Pass(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// announce records the warning, reminder and paused events of an org in its grace period. The
+// announce records the warning, reminder and paused events of an org in its grace period. An org
+// with nothing to pause is told once that its credit is used up; if it later has something to pause,
+// that notice becomes the warning. The
 // pause date is a whole grace after the warning was recorded, since the enforcer pauses only that
 // long after it: an org first seen late (its owner was suspended, or this loop was down) is warned
 // on the day it is seen and gets a full grace from then.
@@ -72,7 +77,7 @@ func (n *Notifier) announce(ctx context.Context, org creditzero.OrgState, now ti
 		return fmt.Errorf("org %s: read the sent log: %w", org.OrgID, err)
 	}
 	if n.grace == 0 {
-		return n.announcePause(ctx, org, since, since, existing)
+		return n.announceAtOnce(ctx, org, since, existing)
 	}
 	var failures []error
 	start, warned := existing[EventGraceStarted]
@@ -86,6 +91,14 @@ func (n *Notifier) announce(ctx context.Context, org creditzero.OrgState, now ti
 	}
 	if !warned {
 		return errors.Join(failures...)
+	}
+	if start.Details.NothingToPause {
+		replaced, err := n.warnOfPause(ctx, org, since, now.Add(n.grace))
+		if !replaced {
+			return errors.Join(append(failures, err)...)
+		}
+		start = Notice{CreatedAt: now}
+		existing[EventGraceStarted] = start
 	}
 	pauseAt := start.CreatedAt.Add(n.grace)
 	if now.Before(pauseAt) {
@@ -106,23 +119,76 @@ func (n *Notifier) remind(ctx context.Context, org creditzero.OrgState, since, p
 }
 
 func (n *Notifier) recordWarning(ctx context.Context, org creditzero.OrgState, event Event, since, pauseAt time.Time) (bool, error) {
+	details, ok, err := n.warning(ctx, org, pauseAt)
+	if err != nil || !ok {
+		return false, err
+	}
+	// The reminder is of a pause; with nothing to pause there is nothing to remind of.
+	if event == EventReminder && len(details.Services) == 0 {
+		return false, nil
+	}
+	details.NothingToPause = len(details.Services) == 0 && len(details.NotDeployed) == 0
+	return n.record(ctx, org.OrgID, event, since, details)
+}
+
+// warning is what a warning of this org would say now; false when its plan has no allowance or its holdings are not settled.
+func (n *Notifier) warning(ctx context.Context, org creditzero.OrgState, pauseAt time.Time) (Details, bool, error) {
 	cpu, memory, ok := n.allowance(org.Tier)
 	if !ok {
-		return false, nil
+		return Details{}, false, nil
 	}
 	held, err := n.state.Holdings(ctx, org.OrgID)
 	if err != nil {
-		return false, fmt.Errorf("org %s: read what it reserves: %w", org.OrgID, err)
+		return Details{}, false, fmt.Errorf("org %s: read what it reserves: %w", org.OrgID, err)
+	}
+	if creditzero.Unsettled(held, cpu, memory) {
+		return Details{}, false, nil
 	}
 	details := Details{PauseAt: pauseAt, Services: refs(creditzero.WouldPause(held, cpu, memory))}
 	if held.CPUMilli > cpu || held.MemoryBytes > memory {
 		details.NotDeployed = refs(held.NotDeployed)
 	}
-	// The reminder is of a pause; with nothing to pause there is nothing to remind of.
-	if len(details.Services) == 0 && (event == EventReminder || len(details.NotDeployed) == 0) {
-		return false, nil
+	return details, true, nil
+}
+
+// warnOfPause replaces the "nothing will pause" notice once there is something to pause.
+func (n *Notifier) warnOfPause(ctx context.Context, org creditzero.OrgState, since, pauseAt time.Time) (bool, error) {
+	details, ok, err := n.warning(ctx, org, pauseAt)
+	if err != nil || !ok || len(details.Services)+len(details.NotDeployed) == 0 {
+		return false, err
 	}
-	return n.record(ctx, org.OrgID, event, since, details)
+	audience, err := n.store.Audience(ctx, org.OrgID)
+	if err != nil {
+		return false, fmt.Errorf(errAudience, org.OrgID, err)
+	}
+	details.OrgName = audience.OrgName
+	replaced, err := n.store.Replace(ctx, Notice{OrgID: org.OrgID, Event: EventGraceStarted, GraceStart: since, Details: details}, audience.Recipients)
+	if err != nil {
+		return false, fmt.Errorf("org %s: record the pause warning: %w", org.OrgID, err)
+	}
+	return replaced, nil
+}
+
+// announceAtOnce is announce with no grace: what is above the allowance pauses straight away and is
+// mailed as paused; an org with nothing to pause is still told its credit is used up.
+func (n *Notifier) announceAtOnce(ctx context.Context, org creditzero.OrgState, since time.Time, existing map[Event]Notice) error {
+	if err := n.announcePause(ctx, org, since, since, existing); err != nil {
+		return err
+	}
+	if _, told := existing[EventGraceStarted]; told {
+		return nil
+	}
+	rows, err := n.state.Paused(ctx, org.OrgID)
+	if err != nil {
+		return fmt.Errorf(errListPaused, org.OrgID, err)
+	}
+	details, ok, err := n.warning(ctx, org, since)
+	if err != nil || !ok || len(rows)+len(details.Services) > 0 {
+		return err
+	}
+	details.NothingToPause = len(details.NotDeployed) == 0
+	_, err = n.record(ctx, org.OrgID, EventGraceStarted, since, details)
+	return err
 }
 
 // announcePause records the paused mail once the pause has settled: services are paused for
@@ -133,7 +199,7 @@ func (n *Notifier) announcePause(ctx context.Context, org creditzero.OrgState, s
 	}
 	rows, err := n.state.Paused(ctx, org.OrgID)
 	if err != nil {
-		return fmt.Errorf("org %s: list paused services: %w", org.OrgID, err)
+		return fmt.Errorf(errListPaused, org.OrgID, err)
 	}
 	var services []ServiceRef
 	for _, row := range rows {
@@ -170,7 +236,7 @@ func (n *Notifier) announceResumes(ctx context.Context, orgs []creditzero.OrgSta
 		}
 		rows, err := n.state.Paused(ctx, pause.OrgID)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("org %s: list paused services: %w", pause.OrgID, err))
+			failures = append(failures, fmt.Errorf(errListPaused, pause.OrgID, err))
 			continue
 		}
 		if len(rows) > 0 {
@@ -186,7 +252,7 @@ func (n *Notifier) announceResumes(ctx context.Context, orgs []creditzero.OrgSta
 func (n *Notifier) record(ctx context.Context, orgID string, event Event, since time.Time, details Details) (bool, error) {
 	audience, err := n.store.Audience(ctx, orgID)
 	if err != nil {
-		return false, fmt.Errorf("org %s: find who to tell: %w", orgID, err)
+		return false, fmt.Errorf(errAudience, orgID, err)
 	}
 	details.OrgName = audience.OrgName
 	created, err := n.store.Create(ctx, Notice{OrgID: orgID, Event: event, GraceStart: since, Details: details}, audience.Recipients)
@@ -220,7 +286,7 @@ func (n *Notifier) fillEmpty(ctx context.Context) error {
 	for _, notice := range empty {
 		audience, err := n.store.Audience(ctx, notice.OrgID)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("org %s: find who to tell: %w", notice.OrgID, err))
+			failures = append(failures, fmt.Errorf(errAudience, notice.OrgID, err))
 			continue
 		}
 		if len(audience.Recipients) == 0 {
@@ -283,8 +349,18 @@ func (n *Notifier) deliver(ctx context.Context, d Delivery) error {
 
 // staleReason says why a mail must not go out any more, or "" when it should.
 func (n *Notifier) staleReason(ctx context.Context, d Delivery, now time.Time) (string, error) {
-	if isWarning(d.Event) && !now.Before(d.Details.PauseAt) {
+	if isWarning(d.Event) && !d.Details.NothingToPause && !now.Before(d.Details.PauseAt) {
 		return "the pause date has passed", nil
+	}
+	// The grace row outlives the balance by up to a pass of the enforcer, so the balance is read too.
+	if isWarning(d.Event) {
+		usedUp, err := n.store.UsedUp(ctx, d.OrgID)
+		if err != nil {
+			return "", fmt.Errorf("check the balance: %w", err)
+		}
+		if !usedUp {
+			return "credit came back before this was sent", nil
+		}
 	}
 	if d.Event != EventResumed {
 		on, err := n.store.GraceOn(ctx, d.OrgID, d.GraceStart)
@@ -326,7 +402,12 @@ func (n *Notifier) send(ctx context.Context, d Delivery) (err error) {
 // idempotencyKey names one mail to one person for one grace period, so a provider that honours it
 // delivers a repeated send once.
 func idempotencyKey(d Delivery) string {
-	return fmt.Sprintf("credit-notice/%s/%s/%d/%s", d.OrgID, d.Event, d.GraceStart.UnixMicro(), d.Recipient)
+	key := fmt.Sprintf("credit-notice/%s/%s/%d/%s", d.OrgID, d.Event, d.GraceStart.UnixMicro(), d.Recipient)
+	// The warning that may replace it is another mail, not a repeat of this one.
+	if d.Details.NothingToPause {
+		key += "/nothing-to-pause"
+	}
+	return key
 }
 
 func (n *Notifier) retry(ctx context.Context, d Delivery, now time.Time, cause error) error {

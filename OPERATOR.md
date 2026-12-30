@@ -130,7 +130,7 @@ Always on. The engine can serve a DocumentDB project as a document database (Gra
 
 - A **new** DocumentDB project gets, at creation, a Mongo login for the engine (`excalibase_engine`, a user of the project's own cluster with its own password, not shown anywhere) and a record `credentials/excalibase_document`: `engine: documentdb`, the gateway's address (the gateway Service on Kubernetes, the database container on a single host), port 10260, the project's database, the login, `tls: required`, the gateway's CA, and `collections`.
 - The engine login holds `documentdb_admin_role` (upstream's readWriteAnyDatabase plus clusterAdmin) and, besides the Mongo users group every Mongo login belongs to, no other grant. A narrower role does not work on the pinned extension (v0.117-0): `documentdb_readwrite_role` alone is refused on the catalog and on every collection's data table, so the engine could neither create nor write a collection. The role is scoped to the project's own cluster, which has its own gateway, CA and certificate, so it reaches no other project. A test pins the exact grants.
-- Collections are **declared**, never sampled: `PUT /api/provision/{projectId}/documentdb/collections/` with the engine's collections file as JSON (`[{"name":"orders","fields":{"owner":"string","qty":"int"}}]`; Admin+; `GET` reads it back). A project that has declared nothing keeps being served to the engine as its Postgres record, exactly as before; declaring is what switches it. Declaring `[]` switches it back.
+- Collections are **declared**, never sampled: `PUT /api/provision/{projectId}/documentdb/collections/` with the engine's collections file as JSON (`[{"name":"orders","fields":{"owner":"string","qty":"int"}}]`; Admin+; `GET` reads it back). A project that has declared nothing keeps being served to the engine as its Postgres record, exactly as before; declaring is what switches it. Declaring `[]` switches it back; rules stay and apply again if the whole list is declared again. One collection is switched with `PUT`/`DELETE .../documentdb/collections/{name}` (`PUT` answers `409` when it is on already), its fields are changed with `PATCH` on the same path (`{"add":{name:type},"remove":[name]}`), and who reads it is set with `PUT .../documentdb/collections/{name}/readers/` (`{"readers":"nobody"|"users"|"public"}`). `GET .../documentdb/live-check` says what stands in the way. Taking anything away raises the permission version, so the engine closes the open subscriptions.
 - The vault answers the engine's read of `credentials/excalibase_app` with the document record only for a service principal, only for a DocumentDB project, only while its collections are declared. Everyone and everything else (Studio, backups, a human admin) still reads the Postgres record.
 - **Existing** DocumentDB projects are filled in by a sync that runs on the leader every five minutes (and once at start): for each ACTIVE DocumentDB project that has declared collections it makes the login and record, refreshes them when the gateway's CA or address changed, and does nothing otherwise. It skips a suspended organisation's projects and gives each project three minutes. It is idempotent, logs outcomes and never a secret, refuses a project with no collections before it touches anything (on Kubernetes the gateway Service is still brought up to date before the CA is read, and a project with no readable CA is refused after that), and touches no project but its own. Projects that are not DocumentDB are never looked at.
 
@@ -169,7 +169,8 @@ A capability token carries an explicit permission list. Each entry is `<resource
 | `projects:info:read` | `GET /api/projects/{projectId}/info` |
 | `policies:read` | `GET /api/provision/{projectId}/permissions/` — the whole permission document, nothing below it |
 | `projects:wake` | `POST /api/provision/{projectId}/wake` — wakes the project's sleeping serverless database for the engine; answers `awake`, `not_asleep` or `waking` (202 with `Retry-After`); mounted only where databases can sleep |
-| `email:send` | `POST /internal/email/send` — the transactional mail relay; the only write any capability may make |
+| `email:send` | `POST /internal/email/send` — the transactional mail relay |
+| `sessions:end` | `POST /api/ended-sessions` — lists app sign-ins that are over, so functions, storage and the engine refuse their tokens |
 
 The list is **default-deny and absolute**: a token with a non-empty permission list may call only the endpoints its list names, and everything else — every write, every other route — answers `403`, regardless of the owning principal's platform role. `GET /api/auth/me` is always reachable so a service can validate its own credential. Tokens with an empty permission list (every human PAT and session) are untouched by this layer.
 
@@ -177,7 +178,7 @@ The two principals the platform ships with:
 
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
-| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
+| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send`, `sessions:end` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
 | `svc-graphql` | `projects:info:read`, `policies:read`, `projects:wake` | engine — project credentials + CORS, the permission document, waking a sleeping serverless database |
 
 ```bash
@@ -565,9 +566,10 @@ since the restore point come back as they were.
 Before the database opens, the platform deletes the sessions, refresh tokens,
 emailed links and one-time codes the backup brought back (Postgres, DocumentDB
 and MySQL). API keys are not touched by this step: a valid key still works and
-a revoked one stays revoked. An access token already issued is checked by its
-signature only, so it keeps working until it expires (one hour unless
-`ACCESS_TTL` was changed). If the step fails, the restore fails. A failed
+a revoked one stays revoked. A restore lists no ended sign-ins, so an access
+token already issued keeps working until it expires: the lifetime in
+`ACCESS_TTL`, on a single host 15 minutes unless `ACCESS_TOKEN_TTL_SECONDS`
+is set. If the step fails, the restore fails. A failed
 restore that puts the database from before it back ends no sign-ins.
 
 ### K8s mode (CNPG + Barman Cloud plugin → R2)
@@ -971,7 +973,7 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Limits that protect the platform's capacity or other customers are divided
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that register, the two-step code and provider sign-in share. Password sign-in (`/api/auth/login`) has no limit on all requests: a network may send 100 wrong passwords in 10 minutes, right ones are not counted. Sign-ins wait their turn for a password check, at most 10 seconds, networks taking turns; a full line answers `503` with `Retry-After`. Limits that protect the platform's capacity or other customers are divided
 between the replicas (`PROVISIONING_REPLICAS`, set by the chart): function calls
 per project (100 a second), and scheduled functions running at once, per project
 and in all. A limit smaller than the replica count stays 1 on each, and a rolling
@@ -1406,7 +1408,7 @@ What a `PUT` does, per mode:
 
 | Mode | Rendering | Rollout |
 |---|---|---|
-| k8s (per-project `deno-runtime` pod) | `ALLOWED_HOSTS` env on the Deployment + `excalibase.io/egress-hash` pod annotation; the `deno-runtime-egress` fence re-rendered in the same call: with `FUNCTION_EGRESS_POLICY=cilium` a CiliumNetworkPolicy admitting the allowlisted names (`toFQDNs`) on their ports, otherwise a NetworkPolicy opening public IPv4 on the allowlisted TCP ports; private ranges denied either way, nothing when the list is empty | Deployment rolls; the runtime replayer refills the pod |
+| k8s (per-project `deno-runtime` pod) | `ALLOWED_HOSTS` env on the Deployment + `excalibase.io/egress-hash` pod annotation; the `deno-runtime-egress` fence re-rendered in the same call: with `FUNCTION_EGRESS_POLICY=cilium` a CiliumNetworkPolicy admitting the allowlisted names (`toFQDNs`) on their ports, otherwise a NetworkPolicy opening public IPv4 on the allowlisted TCP ports; private ranges denied either way; an empty list opens nothing but, with `cilium` and the edge pods named (`EDGE_*`), the platform's own API host on 443 | Deployment rolls; the runtime replayer refills the pod |
 | docker (one shared runtime; the single-host bundle ships none, so functions are not available there today) | every deploy payload carries `allowedHosts`; the worker gets exactly that list | functions redeployed immediately |
 
 Verify on k8s:

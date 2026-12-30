@@ -43,6 +43,7 @@ var iamRefusals = []struct {
 	{storage.ErrAttachmentExists, http.StatusConflict},
 	{storage.ErrPolicyDenyFlagChanged, http.StatusConflict},
 	{storage.ErrMembershipRaced, http.StatusConflict},
+	{storage.ErrRoleMoved, http.StatusConflict},
 	{storage.ErrPolicyNameInvalid, http.StatusBadRequest},
 	{storage.ErrScopeInvalid, http.StatusBadRequest},
 	{errUnknownProject, http.StatusBadRequest},

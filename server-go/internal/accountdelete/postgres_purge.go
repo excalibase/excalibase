@@ -288,6 +288,9 @@ func removeAccount(ctx context.Context, tx *sql.Tx, userID string, orgIDs []stri
 const (
 	restoreKeptDatabasesSQL = `UPDATE retained_backups b SET purge_after = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.purge_after = d.requested_at + interval '20 days' AND b.purge_after > now()`
 	restoreKeptServicesSQL  = `UPDATE retained_service_backups b SET retained_until = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.retained_until = d.requested_at + interval '20 days' AND b.retained_until > now()`
+	// The same two for one org a staff hand over moves (EXC-1324).
+	restoreOrgKeptDatabasesSQL = `UPDATE retained_backups b SET purge_after = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.purge_after = d.requested_at + interval '20 days' AND b.purge_after > now() AND o.id = $3`
+	restoreOrgKeptServicesSQL  = `UPDATE retained_service_backups b SET retained_until = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.retained_until = d.requested_at + interval '20 days' AND b.retained_until > now() AND o.id = $3`
 )
 
 // restoreKeptDates runs with a cancel: what was deleted by itself keeps its own retention again (EXC-1134).

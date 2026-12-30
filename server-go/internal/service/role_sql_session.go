@@ -98,9 +98,15 @@ func superuserScript(scripts ...string) string {
 
 // serverVersionProbeCommand reads server_version_num with the connect-safe
 // options, which never name a versioned setting, so it survives both an old
-// server and an owner's poisoned preload library.
+// server and an owner's poisoned preload library. They cannot turn off
+// transaction_timeout, so it never asks in dbName, whose owner may set it
+// (EXC-1400): postgres, or template1 when the project's database is postgres.
 func serverVersionProbeCommand(dbName string) []string {
-	return []string{"psql", "-X", "-tA", "-U", "postgres", "-d", superuserConninfo(dbName, 0), "-c", "SHOW server_version_num"}
+	asked := "postgres"
+	if dbName == asked {
+		asked = "template1"
+	}
+	return []string{"psql", "-X", "-tA", "-U", "postgres", "-d", superuserConninfo(asked, 0), "-c", "SHOW server_version_num"}
 }
 
 // roleFunctionProbeList is the role-management functions as a SQL array body.

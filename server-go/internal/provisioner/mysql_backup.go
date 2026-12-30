@@ -214,7 +214,12 @@ func (p *MySQLProvisioner) ApplyRestoredCluster(ctx context.Context, opts k8s.My
 	if err != nil {
 		return err
 	}
-	return p.ApplyRestore(ctx, cluster, source, job)
+	// MOCO loads, and replays, with the customer's events off (EXC-1370).
+	held, err := k8s.HoldMySQLEvents(ctx, p.client, cluster)
+	if err != nil {
+		return err
+	}
+	return p.ApplyRestore(ctx, held, source, job)
 }
 
 // ApplyRestore creates cluster as one MOCO fills from source.
@@ -264,13 +269,19 @@ func (p *MySQLProvisioner) AwaitLoaded(ctx context.Context, poller Poller, inst 
 	})
 }
 
+// ErrRestoreJobFailed is MOCO's own load or replay having failed.
+var ErrRestoreJobFailed = errors.New("the restore job failed")
+
+// restoreJobFailedFormat adds the Job's own reason, for the log.
+const restoreJobFailedFormat = "%w: %s"
+
 func (p *MySQLProvisioner) restoreJobFailure(ctx context.Context, namespace, projectID string) error {
 	job, err := p.client.GetCRD(ctx, k8s.JobGVR, namespace, k8s.MySQLRestoreJobName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return nil
 	}
 	if state := k8s.MySQLBackupJobState(job); state.Phase == k8s.MySQLJobFailed {
-		return fmt.Errorf("the restore job failed: %s", state.Reason)
+		return fmt.Errorf(restoreJobFailedFormat, ErrRestoreJobFailed, state.Reason)
 	}
 	return nil
 }

@@ -73,7 +73,10 @@ type held struct {
 }
 
 func managedIDOf(role string) string {
-	policy, _ := iam.ManagedForRole(role)
+	policy, known := iam.ManagedForRole(role)
+	if !known {
+		return ""
+	}
 	return policy.ID()
 }
 
@@ -140,7 +143,9 @@ func refuseChange(roles map[string]string, who storage.MemberChange, accountable
 		return storage.ErrAccountableOwner
 	}
 	touchesOwner := reachesOwner(have.access, have.policies) || reachesOwner(want, have.policies)
-	if touchesOwner && roles[who.ActorID] != domain.OrgRoleOwner {
+	// A person who gives up everything they hold takes nothing from anyone.
+	givesUpOwn := who.ActorID == who.UserID && !want.holdsAnything()
+	if touchesOwner && !givesUpOwn && roles[who.ActorID] != domain.OrgRoleOwner {
 		return storage.ErrOwnerOnly
 	}
 	return nil

@@ -3,7 +3,8 @@ import { Database, Loader2 } from 'lucide-react';
 import { useInstance } from '../hooks/useProvisioning';
 import { secondaryButton } from './containers/ContainerBits';
 import { apiErrorMessage } from '../api/apps';
-import { isMySQLProject } from '../utils/engine';
+import { isAddingDatabase, isMySQLProject } from '../utils/engine';
+import { DatabaseBeingAdded } from './DatabaseBeingAdded';
 import { mysqlUnavailableReason } from './layout/navigation';
 
 // Wraps the pages that work on the project's database (EXC-426). A project
@@ -30,7 +31,17 @@ export function DatabaseRequired({ mysql = false, children }: { readonly mysql?:
       </div>
     );
   }
-  if (isMySQLProject(project)) return mysql ? content : <PostgresRequired projectId={projectId} />;
+  // MySQL has no use for some pages, added or not yet. A failed add leaves its engine on the project,
+  // so a project with no database is told that, not treated as a MySQL one.
+  const adding = isAddingDatabase(project);
+  if (isMySQLProject(project) && !mysql && (adding || !project.noDatabase)) return <PostgresRequired projectId={projectId} />;
+  if (adding) {
+    return (
+      <DatabaseBeingAdded>
+        <Link to={`/project/${projectId}`} className={secondaryButton}>Project overview</Link>
+      </DatabaseBeingAdded>
+    );
+  }
   if (!project.noDatabase) return <>{content}</>;
   return (
     <div data-testid="database-required" className="max-w-xl mx-auto py-16 text-center space-y-4">

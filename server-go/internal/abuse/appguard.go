@@ -42,6 +42,9 @@ func (e *ProxyRefusal) Error() string {
 
 func (e *ProxyRefusal) Unwrap() error { return ErrProxyApp }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e *ProxyRefusal) CustomerSentence() string { return e.Error() }
+
 // AuditWriter is the audit sink a refusal is recorded in.
 type AuditWriter interface {
 	LogAudit(ctx context.Context, entry *domain.AuditEntry) error

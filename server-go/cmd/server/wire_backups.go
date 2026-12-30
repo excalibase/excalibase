@@ -35,6 +35,7 @@ func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.Provi
 	}
 	provSvc.SetRestoreAlerter(alerter)
 	provSvc.SetRestoreWriteResumer(backupSvc.ResumeWrites)
+	provSvc.SetRestoreOpeningFinisher(backupSvc.FinishOpening, backupSvc.BackUpOpened, observers...)
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
 		Projects:  provSvc,
 		Instances: store,
@@ -173,7 +174,10 @@ const restoreSweepInterval = 30 * time.Second
 // the backup service with the request the job was started with.
 func runRestoreStep(ctx context.Context, store storage.InstanceStore, backupSvc *service.BackupService, j *domain.RestoreJob) error {
 	inst, err := store.FindByProjectID(j.SourceProjectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return fmt.Errorf("source project %s not found", j.SourceProjectID)
 	}
 	req, err := restoreStepRequest(j)

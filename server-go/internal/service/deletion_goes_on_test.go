@@ -287,7 +287,7 @@ type keptServing struct {
 	fakeSiteRouter
 	stops, restarts int
 	stopErr         error
-	resumed, forgot int
+	resumed, left   int
 	order           []string
 }
 
@@ -300,8 +300,8 @@ func (k *keptServing) ResumeAppsStoppedForDeletion(context.Context, string) erro
 	k.resumed++
 	return nil
 }
-func (k *keptServing) ForgetAppsStoppedForDeletion(context.Context, string) error {
-	k.forgot++
+func (k *keptServing) LeaveAppsToTheirOwner(context.Context, string) error {
+	k.left++
 	return nil
 }
 
@@ -331,9 +331,9 @@ func servingLab(t *testing.T) (*goesOnLab, *keptServing) {
 
 func (k *keptServing) requireBack(t *testing.T) {
 	t.Helper()
-	if k.routed != 1 || k.restarts != 1 || k.resumed != 1 || k.forgot != 0 {
-		t.Fatalf("sites routed %d times, function runtime restarted %d, apps started %d, forgotten %d, want 1, 1, 1, 0",
-			k.routed, k.restarts, k.resumed, k.forgot)
+	if k.routed != 1 || k.restarts != 1 || k.resumed != 1 || k.left != 0 {
+		t.Fatalf("sites routed %d times, function runtime restarted %d, apps started %d, left to their owner %d, want 1, 1, 1, 0",
+			k.routed, k.restarts, k.resumed, k.left)
 	}
 }
 
@@ -502,7 +502,7 @@ func TestAScheduledDeletionKeepsItsAppsPaused(t *testing.T) {
 		t.Fatalf("ScheduleDeletion: %v", err)
 	}
 
-	if kept.resumed != 0 || kept.forgot != 1 {
-		t.Fatalf("apps started %d times, record dropped %d times, want 0 and 1", kept.resumed, kept.forgot)
+	if kept.resumed != 0 || kept.left != 1 {
+		t.Fatalf("apps started %d times, left to their owner %d times, want 0 and 1", kept.resumed, kept.left)
 	}
 }

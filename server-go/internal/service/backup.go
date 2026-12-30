@@ -39,6 +39,10 @@ type BackupService struct {
 	inPlace *InPlaceRestore
 	// archives says which major a restore point was written on (EXC-668).
 	archives *MajorUpgradeArchives
+	// runsSince, scheduleOf and standingNow serve Standing (EXC-1335).
+	runsSince   ClusterRunsSince
+	scheduleOf  ScheduleOf
+	standingNow func() time.Time
 }
 
 // ErrRestorePointBeforeMajorUpgrade refuses an in-place restore to a point on
@@ -92,7 +96,10 @@ func (s *BackupService) restorePoint(ctx context.Context, inst *domain.DatabaseI
 // restore to a point the project has been upgraded past.
 func (s *BackupService) CheckInPlaceRestorePoint(ctx context.Context, projectID string, req domain.RestoreRequest) error {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -132,7 +139,10 @@ func (s *BackupService) RestoreInPlace(ctx context.Context, projectID string, re
 		return ErrInPlaceRestoreNotConfigured
 	}
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -286,7 +296,10 @@ func (s *BackupService) RegisterAdapter(mode domain.DeploymentMode, adapter Back
 
 func (s *BackupService) TriggerManualBackup(ctx context.Context, projectID string) (map[string]interface{}, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -321,7 +334,10 @@ func (s *BackupService) DockerPostgres() *DockerBackupAdapter {
 // over: a paused one wrote nothing since its pause backup (EXC-593).
 func (s *BackupService) TriggerScheduledBackup(ctx context.Context, projectID string) (map[string]interface{}, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	if inst.Status != string(domain.StatusActive) {
@@ -333,7 +349,11 @@ func (s *BackupService) TriggerScheduledBackup(ctx context.Context, projectID st
 
 func (s *BackupService) ListBackups(projectID string) ([]map[string]interface{}, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		// A project that cannot be read has not been found to have no backups.
+		return nil, fmt.Errorf(readProjectFailed, projectID, err)
+	}
+	if inst == nil {
 		return []map[string]interface{}{}, nil
 	}
 	adapter, err := s.adapterFor(inst)
@@ -364,7 +384,10 @@ func (s *BackupService) ListBackups(projectID string) ([]map[string]interface{},
 // is treated as off: nothing has claimed this project has backups.
 func (s *BackupService) BackupsConfigured(projectID string) (bool, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return false, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return false, fmt.Errorf("project not found: %s", projectID)
 	}
 	if !backupsOn(inst) {
@@ -382,7 +405,10 @@ func (s *BackupService) BackupsConfigured(projectID string) (bool, error) {
 // this episode is still the recovery point a fresh one would produce.
 func (s *BackupService) LatestBackupID(ctx context.Context, projectID string) (string, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return "", storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return "", fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -406,7 +432,10 @@ func (s *BackupService) LatestBackupID(ctx context.Context, projectID string) (s
 // NewestCompletedBackup is when the project's newest completed backup started, "" when it has none.
 func (s *BackupService) NewestCompletedBackup(ctx context.Context, projectID string) (string, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return "", storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return "", fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -431,7 +460,10 @@ func (s *BackupService) NewestCompletedBackup(ctx context.Context, projectID str
 // caller watching a backup sees it finish.
 func (s *BackupService) BackupStatus(ctx context.Context, projectID, backupID string) (string, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return "", storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return "", fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
@@ -503,7 +535,10 @@ func (s *BackupService) RestoreSubmittedCopy(ctx context.Context, projectID stri
 // restore point sees it: on the major that point was written on (EXC-668).
 func (s *BackupService) copySource(ctx context.Context, projectID string, req domain.RestoreRequest) (*domain.DatabaseInstance, BackupAdapter, domain.RestoreRequest, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, nil, req, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, nil, req, fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)

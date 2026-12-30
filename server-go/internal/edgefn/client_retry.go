@@ -1,11 +1,11 @@
 package edgefn
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"syscall"
 	"time"
@@ -40,6 +40,25 @@ var ErrFunctionNotDeployed = errors.New("function not deployed in the runtime")
 // function runs, so the caller may send the call again (EXC-1298).
 var ErrRuntimeBusy = errors.New("function runtime busy: the call was not run")
 
+// ErrNoFreeWorker is the ErrRuntimeBusy of a call that waited its turn and no worker came free, which is also how
+// a circle of calls ends (EXC-1318).
+var ErrNoFreeWorker = fmt.Errorf("%w: no worker came free", ErrRuntimeBusy)
+
+// CircleOfCalls begins what a caller reads about such a circle.
+const CircleOfCalls = "Functions that call each other in a circle end like this"
+
+// busyRefusal reads which refusal the runtime's 503 is. Only its code is read: its words name its own parts and
+// are not passed on.
+func busyRefusal(body io.Reader) error {
+	var answer struct {
+		Code string `json:"code"`
+	}
+	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&answer) == nil && answer.Code == "no_free_slot" {
+		return ErrNoFreeWorker
+	}
+	return ErrRuntimeBusy
+}
+
 // retryPolicy says which transport failures a call may be sent again after.
 type retryPolicy int
 
@@ -60,15 +79,17 @@ func (c *RuntimeClient) SetRetryBudget(budget time.Duration) {
 
 // send performs the request, retrying transport failures the policy allows
 // with a capped backoff until the client's budget or ctx runs out.
-func (c *RuntimeClient) send(ctx context.Context, method, path string, body []byte, policy retryPolicy) (*http.Response, error) {
+func (c *RuntimeClient) send(ctx context.Context, method, path string, body requestBody, policy retryPolicy) (*http.Response, error) {
 	deadline := time.Now().Add(c.retryBudget)
 	wait := c.retryBase
 	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body.open())
 		if err != nil {
 			return nil, fmt.Errorf(errCreateRequest, err)
 		}
 		c.setHeaders(req)
+		req.ContentLength = body.length
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(body.open()), nil }
 		resp, err := c.do(req)
 		if err == nil {
 			return resp, nil

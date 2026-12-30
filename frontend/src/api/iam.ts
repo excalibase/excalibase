@@ -118,12 +118,13 @@ export async function listMemberPolicies(orgId: string, userId: string): Promise
   }
 }
 
-export async function attachMemberPolicy(orgId: string, userId: string, change: AttachmentChange): Promise<void> {
-  await api.post(`${memberPath(orgId, userId)}/policies/`, change);
+// seenRole is the member's role as the list showed it: the server refuses the change when it is another by now.
+export async function attachMemberPolicy(orgId: string, userId: string, change: AttachmentChange, seenRole: string): Promise<void> {
+  await api.post(`${memberPath(orgId, userId)}/policies/`, { ...change, seenRole });
 }
 
-export async function detachMemberPolicy(orgId: string, userId: string, change: AttachmentChange): Promise<void> {
-  await api.delete(heldPath(memberPath(orgId, userId), change));
+export async function detachMemberPolicy(orgId: string, userId: string, change: AttachmentChange, seenRole: string): Promise<void> {
+  await api.delete(`${heldPath(memberPath(orgId, userId), change)}&seenRole=${encodeURIComponent(seenRole)}`);
 }
 
 export async function listAccounts(orgId: string): Promise<ServiceAccount[]> {

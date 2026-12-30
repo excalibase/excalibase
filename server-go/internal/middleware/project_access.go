@@ -75,15 +75,15 @@ func servingAllows(r *http.Request, inst *domain.DatabaseInstance) bool {
 
 // refusedWhileTearingDown says when the project or container the request names
 // is in a state that serves only a few requests, and the status that says so.
-func refusedWhileTearingDown(r *http.Request, access *ProjectAccess, instStore storage.InstanceStore) (string, bool) {
+func refusedWhileTearingDown(r *http.Request, access *ProjectAccess, instStore storage.InstanceStore) (string, bool, error) {
 	if access.Container != nil {
-		return string(access.Container.Status), !containerServingAllows(r, access.Container)
+		return string(access.Container.Status), !containerServingAllows(r, access.Container), nil
 	}
-	inst := access.instanceOrLookup(instStore)
-	if servingAllows(r, inst) {
-		return "", false
+	inst, err := access.instanceOrLookup(instStore)
+	if err != nil || servingAllows(r, inst) {
+		return "", false, err
 	}
-	return inst.Status, true
+	return inst.Status, true, nil
 }
 
 // containerServingAllows is servingAllows for a project container: one being torn
@@ -121,18 +121,16 @@ func notServableBody(status string) string {
 
 // instanceOrLookup returns the resolved project row, fetching it for platform
 // admins whose access carries no membership row.
-func (a *ProjectAccess) instanceOrLookup(instStore storage.InstanceStore) *domain.DatabaseInstance {
+func (a *ProjectAccess) instanceOrLookup(instStore storage.InstanceStore) (*domain.DatabaseInstance, error) {
 	if a.Instance != nil {
-		return a.Instance
+		return a.Instance, nil
 	}
 	if !a.PlatformAdmin || instStore == nil {
-		return nil
+		return nil, nil
 	}
-	inst, err := instStore.FindByProjectID(a.projectID)
-	if err != nil {
-		return nil
-	}
-	return inst
+	return storage.Within(context.Background(), accessLookupTimeout, func(context.Context) (*domain.DatabaseInstance, error) {
+		return instStore.FindByProjectID(a.projectID)
+	})
 }
 
 // ProjectAccess is the outcome of binding the path project to the caller.
@@ -282,9 +280,14 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	if orgID == "" || orgStore == nil {
 		return nil, nil
 	}
-	memberCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	member, err := membership.Of(memberCtx, orgStore, orgID, user.ID)
+	return withMembership(ctx, access, orgStore, orgID, user.ID)
+}
+
+// withMembership is access bound to the caller's membership of the org, nil when there is none.
+func withMembership(ctx context.Context, access *ProjectAccess, orgStore storage.OrgStore, orgID, userID string) (*ProjectAccess, error) {
+	member, err := storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*membership.Member, error) {
+		return membership.Of(ctx, orgStore, orgID, userID)
+	})
 	if membership.IsAbsent(err) || err == nil && member == nil {
 		return nil, nil
 	}
@@ -359,9 +362,9 @@ func findContainer(ctx context.Context, containers storage.ContainerFinder, cont
 	if containers == nil {
 		return nil, nil
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	container, err := containers.FindProject(lookupCtx, containerID)
+	container, err := storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*domain.Project, error) {
+		return containers.FindProject(ctx, containerID)
+	})
 	if err != nil && !errors.Is(err, storage.ErrContainerNotFound) {
 		return nil, err
 	}
@@ -382,13 +385,12 @@ type contextProjectFinder interface {
 }
 
 func findProject(ctx context.Context, instStore storage.InstanceStore, projectID string) (*domain.DatabaseInstance, error) {
-	finder, ok := instStore.(contextProjectFinder)
-	if !ok {
+	return storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		if finder, ok := instStore.(contextProjectFinder); ok {
+			return finder.FindByProjectIDContext(ctx, projectID)
+		}
 		return instStore.FindByProjectID(projectID)
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	return finder.FindByProjectIDContext(lookupCtx, projectID)
+	})
 }
 
 // RequireProjectAccess binds the {projectId} in the path to the caller before
@@ -415,7 +417,12 @@ func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgS
 			if !ok {
 				return
 			}
-			if status, refused := refusedWhileTearingDown(r, access, instStore); refused {
+			status, refused, err := refusedWhileTearingDown(r, access, instStore)
+			if err != nil {
+				writeUnavailable(w)
+				return
+			}
+			if refused {
 				http.Error(w, notServableBody(status), http.StatusConflict)
 				return
 			}
@@ -466,6 +473,13 @@ func RequireProjectRoleForWrites(minRole string, instStore storage.InstanceStore
 
 const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"unavailable"}`
 
+func writeUnavailable(w http.ResponseWriter) {
+	w.Header().Set(headerRetryAfter, "5")
+	w.Header().Set(headerContentType, jsonContentType)
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(errBodyUnavailable))
+}
+
 // gateProjectAccess resolves access (reusing a cached resolution when the
 // request already passed RequireProjectAccess) and writes 401/404 on refusal.
 func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage.InstanceStore, orgStore storage.OrgStore, containers storage.ContainerFinder) (*ProjectAccess, bool) {
@@ -483,10 +497,7 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 		var err error
 		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, projectIDParam), instStore, orgStore, containers)
 		if storage.IsUnavailable(err) {
-			w.Header().Set("Retry-After", "5")
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(errBodyUnavailable))
+			writeUnavailable(w)
 			return nil, false
 		}
 	}

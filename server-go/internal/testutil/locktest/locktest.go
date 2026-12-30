@@ -13,11 +13,11 @@ import (
 // Source hands out locks over one shared key space, like Store.LifecycleLock.
 type Source struct {
 	mu   sync.Mutex
-	held map[int64]bool
+	held map[int64]*lease
 }
 
 // NewSource starts an empty key space.
-func NewSource() *Source { return &Source{held: map[int64]bool{}} }
+func NewSource() *Source { return &Source{held: map[int64]*lease{}} }
 
 // Lock is the lock for key; it matches the signature of Store.LifecycleLock.
 func (s *Source) Lock(key int64) storage.LeaderLock { return keyLock{source: s, key: key} }
@@ -37,11 +37,12 @@ type keyLock struct {
 func (l keyLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
 	l.source.mu.Lock()
 	defer l.source.mu.Unlock()
-	if l.source.held[l.key] {
+	if l.source.held[l.key] != nil {
 		return nil, false, nil
 	}
-	l.source.held[l.key] = true
-	return &lease{source: l.source, key: l.key}, true, nil
+	mine := &lease{source: l.source, key: l.key}
+	l.source.held[l.key] = mine
+	return mine, true, nil
 }
 
 type lease struct {
@@ -62,5 +63,6 @@ func (l *lease) Release(context.Context) error {
 func (l *lease) Valid(context.Context) bool {
 	l.source.mu.Lock()
 	defer l.source.mu.Unlock()
-	return l.source.held[l.key]
+	// As the real one: whether this lease still holds the key, not whether anybody does.
+	return l.source.held[l.key] == l
 }

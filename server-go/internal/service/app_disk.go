@@ -94,14 +94,8 @@ func (s *AppDeployService) SetDiskJobs(opts k8s.DiskJobOptions) { s.diskJobs = o
 // diskJobsFor are the disk job options with the claim mode the flag asks for.
 func (s *AppDeployService) diskJobsFor(ctx context.Context) k8s.DiskJobOptions {
 	jobs := s.diskJobs
-	jobs.ReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	jobs.ReadWriteOncePod = true
 	return jobs
-}
-
-// diskReadWriteOncePod is the one place the flag is read: a new disk claim, from a deploy, a copy or a
-// render, is ReadWriteOncePod exactly when it is on.
-func (s *AppDeployService) diskReadWriteOncePod(ctx context.Context) bool {
-	return true
 }
 
 func (s *AppDeployService) planDiskBytes(ctx context.Context, projectID string) (int64, error) {
@@ -142,13 +136,13 @@ func (s *AppDeployService) fitDiskToPlan(ctx context.Context, namespace string, 
 		if !created {
 			return nil, apphost.CheckDiskWithinPlan(app.Disk, limit)
 		}
-		return nil, fmt.Errorf("%w: the plan offers no app disks and the disk holds %s", ErrAppDiskUsageAbovePlan, apphost.FormatDiskSize(used))
+		return nil, domain.Refuse(ErrAppDiskUsageAbovePlan, "the plan offers no app disks and the disk holds %s", apphost.FormatDiskSize(used))
 	}
 	if !created {
 		return s.recordDisk(app, target)
 	}
 	if !fitsOn(used, limit) {
-		return nil, fmt.Errorf("%w: it holds %s and the plan allows %s", ErrAppDiskUsageAbovePlan, apphost.FormatDiskSize(used), target.Size)
+		return nil, domain.Refuse(ErrAppDiskUsageAbovePlan, "it holds %s and the plan allows %s", apphost.FormatDiskSize(used), target.Size)
 	}
 	target.Generation++
 	return s.moveDisk(ctx, namespace, app, target)
@@ -234,7 +228,7 @@ func (s *AppDeployService) stopOverPlan(ctx context.Context, deploy *apphost.Dep
 		s.fail(ctx, deploy, errors.Join(cause, err), namespace, name)
 		return
 	}
-	reason := cause.Error() + "; the app was stopped. Free space on the disk or move the organization to a larger plan, then deploy again"
+	reason := s.failureReason(deploy, cause, namespace) + "; the app was stopped. Free space on the disk or move the organization to a larger plan, then deploy again"
 	s.finish(deploy, apphost.DeployStatusFailed, reason, apphost.StatusStopped)
 }
 
@@ -311,7 +305,7 @@ func (s *AppDeployService) lowerDisk(ctx context.Context, app *apphost.App, targ
 	}
 	want, _ := target.Bytes()
 	if !fitsOn(used, want) {
-		return nil, fmt.Errorf("%w: it holds %s, and a new volume also needs room for its filesystem", ErrAppDiskBelowUsage, apphost.FormatDiskSize(used))
+		return nil, domain.Refuse(ErrAppDiskBelowUsage, "it holds %s, and a new volume also needs room for its filesystem", apphost.FormatDiskSize(used))
 	}
 	target.Generation++
 	return s.moveDisk(ctx, namespace, app, target)

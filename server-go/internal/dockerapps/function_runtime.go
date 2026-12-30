@@ -443,11 +443,13 @@ func functionEnv(spec k8s.DenoRuntimeSpec, memoryBytes int64) []string {
 	return env
 }
 
-// functionConfigHash names everything a running runtime must match; a different one replaces it.
+// functionConfigHash names everything a running runtime must match; a different one replaces it. The plan's limits
+// are named as asked for: an engine with no memory cgroup keeps a limit of 0, which must not count as a change (EXC-1318).
 func functionConfigHash(spec k8s.DenoRuntimeSpec) string {
+	nanoCPUs, memory := k8s.DenoTierLimits(spec.Tier)
 	// "file" marks the secret as a file: a runtime made when it was in the environment is replaced.
 	sum := sha256.Sum256([]byte(fmt.Sprint("file|", spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
-		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)))))
+		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)), "|", nanoCPUs, "|", memory)))
 	return hex.EncodeToString(sum[:8])
 }
 

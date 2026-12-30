@@ -189,9 +189,11 @@ func (h *MetricsKeysHandler) create(w http.ResponseWriter, r *http.Request) {
 
 func (h *MetricsKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
-	key, err := h.tokens.FindByTokenHash(r.Context(), chi.URLParam(r, "keyId"))
+	key, err := awaited(r.Context(), func(ctx context.Context) (*domain.AccessToken, error) {
+		return h.tokens.FindByTokenHash(ctx, chi.URLParam(r, paramKeyID))
+	})
 	if err != nil || key == nil || !auth.IsMetricsKey(key) || key.ProjectID != projectID {
-		httpError(w, errMetricsKeyNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errMetricsKeyNotFound)
 		return
 	}
 	if err := h.tokens.DeleteToken(r.Context(), key.TokenHash); err != nil {

@@ -60,6 +60,7 @@ DELETE /api/projects/{projectId}/storage/tus
 DELETE /api/projects/{projectId}/storage/tus/*
 DELETE /api/provision/{projectId}/
 DELETE /api/provision/{projectId}/backup/schedule
+DELETE /api/provision/{projectId}/documentdb/collections/{collection}
 DELETE /api/provision/{projectId}/documentdb/users/{username}
 DELETE /api/provision/{projectId}/function-permissions/{function}/roles/{role}
 DELETE /api/provision/{projectId}/permissions/tables/{table}/roles/{role}/{operation}
@@ -91,6 +92,7 @@ GET /api/admin/analytics/users
 GET /api/admin/attention/exec-disks
 GET /api/admin/attention/failed-projects
 GET /api/admin/attention/stuck-account-deletions
+GET /api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over
 GET /api/admin/attention/stuck-containers
 GET /api/admin/attention/suspensions
 GET /api/admin/audit/
@@ -249,6 +251,7 @@ GET /api/provision/{projectId}/backup/wal-lag
 GET /api/provision/{projectId}/cluster
 GET /api/provision/{projectId}/credentials
 GET /api/provision/{projectId}/documentdb/collections/
+GET /api/provision/{projectId}/documentdb/live-check
 GET /api/provision/{projectId}/documentdb/users/
 GET /api/provision/{projectId}/logs
 GET /api/provision/{projectId}/maintenance-window
@@ -349,6 +352,7 @@ PATCH /api/projects/{projectId}/sites/{siteId}/
 PATCH /api/projects/{projectId}/storage/tus
 PATCH /api/projects/{projectId}/storage/tus/*
 PATCH /api/provision/{projectId}/deletion-protection
+PATCH /api/provision/{projectId}/documentdb/collections/{collection}
 PATCH /api/schema/{projectId}/tables/{tableName}
 PATCH /api/schema/{projectId}/tables/{tableName}/columns/{columnName}
 PATCH /api/schema/{projectId}/tables/{tableName}/rows
@@ -357,6 +361,7 @@ PATCH /functions/v1/{projectId}/{fnId}
 PATCH /mcp
 PATCH /storage/v1/{projectId}/buckets/{bucket}/tus
 PATCH /storage/v1/{projectId}/buckets/{bucket}/tus/*
+POST /api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over
 POST /api/admin/behaviour/reviews/dismiss
 POST /api/admin/console/credits/bulk-grants
 POST /api/admin/console/credits/bulk-grants/preview
@@ -411,6 +416,7 @@ POST /api/email/reset/send
 POST /api/email/verify/confirm
 POST /api/email/verify/resend
 POST /api/email/verify/send
+POST /api/ended-sessions
 POST /api/help/ask
 POST /api/orgs/
 POST /api/orgs/invites/accept
@@ -606,6 +612,8 @@ PUT /api/projects/{projectId}/storage/tus
 PUT /api/projects/{projectId}/storage/tus/*
 PUT /api/provision/{projectId}/copies
 PUT /api/provision/{projectId}/documentdb/collections/
+PUT /api/provision/{projectId}/documentdb/collections/{collection}
+PUT /api/provision/{projectId}/documentdb/collections/{collection}/readers/
 PUT /api/provision/{projectId}/function-permissions/{function}/roles/{role}
 PUT /api/provision/{projectId}/maintenance-window
 PUT /api/provision/{projectId}/parameters

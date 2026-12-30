@@ -444,7 +444,7 @@ func TestDeployApp_ApplyWorkloadErrorMarksDeployFailed(t *testing.T) {
 	if deploy.Status != apphost.DeployStatusFailed {
 		t.Fatalf("status: got %q want failed", deploy.Status)
 	}
-	if !strings.Contains(deploy.FailureReason, "apply refused") {
+	if !strings.Contains(deploy.FailureReason, "contact support (ref ") {
 		t.Errorf("failure reason should name it: %q", deploy.FailureReason)
 	}
 }
@@ -659,7 +659,7 @@ func TestRedeployApp_FailedApplyMarksDeployFailed(t *testing.T) {
 	if redeploy.Status != apphost.DeployStatusFailed {
 		t.Fatalf("status: got %q want failed", redeploy.Status)
 	}
-	if !strings.Contains(redeploy.FailureReason, "apply refused") {
+	if !strings.Contains(redeploy.FailureReason, "contact support (ref ") {
 		t.Errorf("failure reason should name it: %q", redeploy.FailureReason)
 	}
 }

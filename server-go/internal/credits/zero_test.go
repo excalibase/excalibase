@@ -87,3 +87,27 @@ func TestAFailureReadingTheZeroStateFailsTheOverview(t *testing.T) {
 		t.Fatal("a page that hides a failed read would say the credit is fine")
 	}
 }
+
+func TestThePauseDateCountsFromTheWarningAndSaysWhetherAnythingPauses(t *testing.T) {
+	day := 24 * time.Hour
+	since, warned, yes, no := serviceNow.Add(-20*day), serviceNow.Add(-2*day), true, false
+	for name, tc := range map[string]struct {
+		info ZeroInfo
+		ends time.Time
+		will *bool
+	}{
+		"warned late":       {ZeroInfo{AtZero: true, Since: &since, WarnedAt: &warned, WillPause: &yes}, warned.Add(7 * day), &yes},
+		"not warned yet":    {ZeroInfo{AtZero: true, Since: &since, WillPause: &yes}, serviceNow.Add(7 * day), &yes},
+		"nothing to pause":  {ZeroInfo{AtZero: true, Since: &since, WillPause: &no}, since.Add(7 * day), &no},
+		"holdings not read": {ZeroInfo{AtZero: true, Since: &since}, since.Add(7 * day), nil},
+	} {
+		overview, err := zeroService(&readLedger{trial: TrialState{State: "granted"}}, fakeZero{info: tc.info}).Overview(context.Background(), "o1", "u1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		zero := overview.Zero
+		if zero.GraceEndsAt == nil || !zero.GraceEndsAt.Equal(tc.ends) || zero.WillPause != tc.will {
+			t.Errorf("%s: ends %v will %v", name, zero.GraceEndsAt, zero.WillPause)
+		}
+	}
+}

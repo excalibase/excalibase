@@ -1,4 +1,5 @@
 import type { ProjectServices } from '../useProjectServices';
+import { isAddingDatabase } from '../../../../utils/engine';
 import { APPS_STAGE, FUNCTIONS_STAGE, type StageNote } from '../../../../utils/stage';
 
 // 'sibling' is another database beside the one the project has.
@@ -81,6 +82,9 @@ export interface Unavailable {
 // Why an old create link cannot open its dialog; null when it can.
 export function unavailableReason(kind: AddKind, services: ProjectServices): Unavailable | null {
   if (addChoices(services).some((choice) => choice.kind === kind)) return null;
+  if (kind === 'database' && isAddingDatabase(services.project)) {
+    return { testId: 'add-database-being-added', text: 'A database is already being added to this project.' };
+  }
   if (kind === 'database') {
     return services.project?.noDatabase === true
       ? { testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' }

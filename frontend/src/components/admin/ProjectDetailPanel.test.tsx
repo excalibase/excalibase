@@ -20,8 +20,8 @@ const detail = {
   audit: [{ action: 'admin.project.open', userId: 'boss', details: 'checking abuse report', timestamp: '2026-11-16T01:00:00Z' }],
 };
 
-function renderPanel(onClose = () => {}) {
-  vi.mocked(api.get).mockResolvedValue({ data: detail } as never);
+function renderPanel(onClose = () => {}, extra: Record<string, unknown> = {}) {
+  vi.mocked(api.get).mockResolvedValue({ data: { ...detail, ...extra } } as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -61,6 +61,15 @@ describe('ProjectDetailPanel', () => {
     expect(screen.getByText('landing')).toBeInTheDocument();
     expect(screen.getByText('hello')).toBeInTheDocument();
     expect(screen.getByText('admin.project.open')).toBeInTheDocument();
+  });
+
+  // EXC-1317
+  test('a database being added is not shown as none', async () => {
+    renderPanel(undefined, { noDatabase: true, databaseStatus: 'PROVISIONING' });
+    await userEvent.type(screen.getByLabelText('Reason'), 'checking the abuse report');
+    await userEvent.click(screen.getByRole('button', { name: 'Open project' }));
+    expect(await screen.findByText('being added')).toBeInTheDocument();
+    expect(screen.queryByText('none')).not.toBeInTheDocument();
   });
 
   test('cancelling the reason closes the panel without reading anything', async () => {

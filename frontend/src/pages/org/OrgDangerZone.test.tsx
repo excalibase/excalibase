@@ -11,7 +11,7 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn(), delete: vi.fn() } }));
 const ORG = { id: 'o1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u' };
 
 function renderZone(projects: unknown[]) {
-  vi.mocked(api.get).mockImplementation(async () => ({ data: projects }) as never);
+  vi.mocked(api.get).mockImplementation(async (url: string) => ({ data: url === '/orgs/o1/members' ? [{ orgId: 'o1', userId: 'u', role: 'owner', email: 'u@x.test', username: 'u' }] : projects }) as never);
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><OrgDangerZone org={ORG} /></MemoryRouter></QueryClientProvider>);
 }
 

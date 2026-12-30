@@ -214,12 +214,6 @@ func (g *restartGuard) restartsOf(id string) int64 {
 	return g.restarted[id]
 }
 
-func (g *restartGuard) anyRestarts() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.restarted) > 0
-}
-
 func (g *restartGuard) setIn(set map[string]bool, id string, on bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -64,12 +64,8 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 }
 
 // planKeepingCopies is the plan sized to the database's own copies, refused when
-// the plan allows fewer. With per-database copies off the plan is returned as
-// it is, so a plan change rescales as it always did.
+// the plan allows fewer.
 func (s *ProvisioningService) planKeepingCopies(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (config.TierConfig, error) {
-	if !s.perDatabaseCopies(ctx) {
-		return plan, nil
-	}
 	copies, err := s.copiesOf(ctx, inst)
 	if err != nil {
 		return plan, err
@@ -80,30 +76,11 @@ func (s *ProvisioningService) planKeepingCopies(ctx context.Context, inst *domai
 	return plan.WithCopies(copies), nil
 }
 
-// recordPlanCopies makes the row say what a plan change left running when
-// per-database copies are off, so the row never disagrees with the cluster.
-func (s *ProvisioningService) recordPlanCopies(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) error {
-	if s.perDatabaseCopies(ctx) {
-		return nil
-	}
-	recorder, ok := s.store.(storage.ProjectCopiesStore)
-	if !ok {
-		return nil
-	}
-	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, plan.Instances, inst.Status); err != nil {
-		return fmt.Errorf("record the %d copies the plan runs: %w", plan.Instances, err)
-	}
-	return nil
-}
-
 // SetCopies changes how many copies a database runs, one per node. It
 // refuses before anything changes: the engine's counts, the plan's maximum,
 // the nodes and their room, then the plan budget, which it holds while the
 // cluster is patched and gives back if the patch fails.
 func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int, options ...CopiesOption) error {
-	if !s.perDatabaseCopies(ctx) {
-		return ErrCopiesNotEnabled
-	}
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return err
 	}
@@ -165,7 +142,7 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	}
 	if copies > current {
 		if err := s.admitMoreCopies(ctx, inst, cluster, shape, disk, orgTier); err != nil {
-			return err
+			return s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk), err)
 		}
 	}
 	putBack, err := s.reserveResize(ctx, inst, shape, disk)
@@ -184,13 +161,16 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	what := fmt.Sprintf("changing the database to %d copies", copies)
 	if err := s.reserveClusterChange(ctx, cluster, k8s.WithCopies(cluster, copies), what, write); err != nil {
 		putBack()
-		return fmt.Errorf("change the database to %d copies: %w", copies, err)
+		return fmt.Errorf("change the database to %d copies: %w", copies, s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk), err))
 	}
 	revertCluster := func() error {
 		return s.writeCopies(ctx, inst, nil, current)
 	}
 	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
 		return err
+	}
+	if copies > current {
+		s.reportRoom(copiesAsk(orgTier, inst, shape, disk), false)
 	}
 	return s.followCopies(ctx, inst, copies)
 }
@@ -272,12 +252,8 @@ func clusterShape(cluster *unstructured.Unstructured, copies int) (config.TierCo
 	return config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}, disk.String(), nil
 }
 
-// offeredCopies is the most copies the organization's plan lets one database
-// run, or 0 while per-database copies are off.
+// offeredCopies is the most copies the organization's plan lets one database run.
 func (s *ProvisioningService) offeredCopies(ctx context.Context, orgTier domain.TierType) (int, error) {
-	if !s.perDatabaseCopies(ctx) {
-		return 0, nil
-	}
 	plan, err := s.tierConfig(ctx, orgTier)
 	if err != nil {
 		return 0, err
@@ -286,12 +262,8 @@ func (s *ProvisioningService) offeredCopies(ctx context.Context, orgTier domain.
 }
 
 // RequireOrgCopiesWithin refuses a plan that allows fewer copies than one of the
-// organization's databases runs, naming the databases in the way. With
-// per-database copies off the plan decides as it always did.
+// organization's databases runs, naming the databases in the way.
 func (s *ProvisioningService) RequireOrgCopiesWithin(ctx context.Context, orgID string, tier domain.TierType) error {
-	if !s.perDatabaseCopies(ctx) {
-		return nil
-	}
 	plan, err := s.tierConfig(ctx, tier)
 	if err != nil {
 		return err

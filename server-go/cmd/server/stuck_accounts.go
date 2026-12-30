@@ -54,6 +54,10 @@ func mountAttention(r chi.Router, d *handlerDeps) {
 		d.adminAttentionHandler.WithStuckAccounts(d.accountDelete.stuckAccounts)
 	}
 	d.adminAttentionHandler.Routes(r)
+	// Behind the card's own gate, which Routes has just put on this router.
+	if h := d.accountDelete.handler; h != nil {
+		h.StuckHandOverRoutes(r)
+	}
 }
 
 // stuckReporting wires what a deletion that cannot finish reports to (EXC-1127): the store that finds it, the mail

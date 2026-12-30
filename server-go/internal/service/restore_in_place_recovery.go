@@ -14,9 +14,10 @@ import (
 // that ended without recording how: its process stopped, or its writes failed.
 
 // RecoverInterruptedInPlaceRestores marks those projects stopped, which lets
-// the customer restore again. It never turns one ACTIVE: whether the database
-// holds what was asked for, with its passwords and replication back, was known
-// only to the run that is gone.
+// the customer restore again. Whether the database holds what was asked for,
+// with its passwords and replication back, was known only to the run that is
+// gone, so it turns none ACTIVE but one whose run had recorded that it was
+// opening the database (EXC-1370): all of that is done before the record.
 func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Context) []string {
 	all, err := s.store.FindAll()
 	if err != nil {
@@ -36,6 +37,7 @@ func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Cont
 		if open {
 			s.resumeAbandonedWrites(ctx, inst.ProjectID)
 		}
+		s.finishOpening(ctx, inst.ProjectID)
 		if captureLeftDown(inst) && s.repairCapture(ctx, inst.ProjectID) {
 			captureStillDown[inst.ProjectID] = true
 		}
@@ -70,7 +72,11 @@ func (s *ProvisioningService) stopInterruptedRestore(ctx context.Context, projec
 	if reason == "" {
 		reason = InPlaceInterruptedReason
 	}
-	reason = withLaterRows(reason)
+	if openingMayHaveHappened(inst) {
+		reason = interruptedOpeningReason(inst)
+	} else {
+		reason = withLaterRows(reason)
+	}
 	err = s.store.RecordRestoreInterrupted(projectID, domain.RestoreStepRestoreStopped, reason)
 	if err != nil && !errors.Is(err, storage.ErrProjectNotRestoring) {
 		log.Printf("recover interrupted restore of %s: mark it stopped: %v", projectID, err)

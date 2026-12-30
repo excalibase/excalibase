@@ -89,7 +89,12 @@ func TestInPlaceRestore_RollbacksAnswerEvenWhenTheirStatusCannotBeWritten(t *tes
 				safety = &safetyBackup{id: "safety-1", target: map[string]interface{}{"backupID": "safety-1"}}
 				w.replaceErrs = c.failures[1:]
 			}
-			err := restorer.rollBack(context.Background(), w, inst, safety, databaseState{}, c.failures[0], func() error { return nil })
+			// As Restore holds it.
+			ctx := watchLease(context.Background())
+			if _, _, err := w.HoldForInPlaceRestore(ctx, "proj-a"); err != nil {
+				t.Fatal(err)
+			}
+			err := restorer.rollBack(ctx, w, inst, safety, databaseState{}, c.failures[0], func() error { return nil })
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v", err)
 			}

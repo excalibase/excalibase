@@ -101,6 +101,10 @@ func TestSignupGuard_TwoReplicasShareTheNetworkBudget(t *testing.T) {
 
 type signupDownCounter struct{}
 
+func (c signupDownCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (signupDownCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errors.New("db down")
 }

@@ -171,14 +171,21 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errContainerFailed, http.StatusInternalServerError)
 			return
 		}
+		if len(projects) == 0 {
+			continue
+		}
+		held, err := h.projects.ServicesOfOrg(r.Context(), org.ID)
+		if err != nil {
+			httpError(w, errContainerFailed, http.StatusInternalServerError)
+			return
+		}
 		for i := range projects {
 			if projects[i].Status == domain.ProjectDeleted || !policyctx.ListAllows(list, org.ID, projects[i].ID, "", authz.ProjectGet) {
 				continue // a container the sweep has yet to remove answers 404 everywhere, and one the policies hide is not named
 			}
-			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)
-			if err != nil {
-				httpError(w, errContainerFailed, http.StatusInternalServerError)
-				return
+			services := held[projects[i].ID]
+			if services == nil {
+				services = []domain.ProjectService{} // a container that holds nothing lists [], never null
 			}
 			if !boundKeyNames(auth.GetToken(r.Context()), projects[i].ID, services) {
 				continue

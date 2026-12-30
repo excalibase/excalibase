@@ -123,7 +123,7 @@ func tablePermissionFromPath(w http.ResponseWriter, r *http.Request) (domain.Tab
 		Role: chi.URLParam(r, "role"), Operation: chi.URLParam(r, "operation"),
 	}
 	for _, err := range []error{
-		permissions.ValidateQualifiedName(perm.Table), permissions.ValidateRole(perm.Role),
+		validateRuledName(perm.Table), permissions.ValidateRole(perm.Role),
 		permissions.ValidateOperation(perm.Operation),
 	} {
 		if err != nil {
@@ -132,6 +132,14 @@ func tablePermissionFromPath(w http.ResponseWriter, r *http.Request) (domain.Tab
 		}
 	}
 	return perm, true
+}
+
+// validateRuledName accepts a table's name, or a document collection's.
+func validateRuledName(name string) error {
+	if permissions.IsCollectionName(name) {
+		return nil
+	}
+	return permissions.ValidateQualifiedName(name)
 }
 
 func (h *PermissionHandler) PutPermission(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +201,12 @@ func (h *PermissionHandler) checkAndSave(w http.ResponseWriter, r *http.Request,
 	liveRan, liveRefused := false, false
 	live := func() error {
 		liveRan = true
+		// Only a served collection may be ruled with capitals; an SQL table may not.
+		if permissions.ValidateQualifiedName(perm.Table) != nil {
+			httpError(w, "a table is schema.name in lower-case identifiers", http.StatusBadRequest)
+			liveRefused = true
+			return nil
+		}
 		if !h.matchesLiveSchema(w, r, perm, perm.Definition) {
 			liveRefused = true
 			return nil

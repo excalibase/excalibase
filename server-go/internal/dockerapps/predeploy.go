@@ -52,7 +52,12 @@ func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *
 		return k8s.PreDeployResult{}, err
 	}
 	if spec, err = r.imageToRun(ctx, spec); err != nil {
-		return k8s.PreDeployResult{Failure: err.Error()}, nil
+		// The service words a failure by its reason, as the cluster's kubelet names it (EXC-1386).
+		reason := "RunContainerError: "
+		if errors.Is(err, k8s.ErrAppImagePull) {
+			reason = "ErrImagePull: "
+		}
+		return k8s.PreDeployResult{Failure: reason + err.Error()}, nil
 	}
 	id, err := r.createPreDeploy(ctx, spec, timeout)
 	if err != nil {

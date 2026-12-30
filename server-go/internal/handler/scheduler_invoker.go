@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/lib/pq"
 )
 
 // schedulerInvokeTimeout bounds one scheduled dispatch; the scheduler owns
@@ -93,17 +96,31 @@ func (i *RuntimeInvoker) Invoke(
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		resp, err = i.invokeStored(ctx, client, lostFunction{projectID, moduleName, seen}, req, err, inTime)
 	}
-	if err != nil {
-		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, notServable(err))
+	return scheduledOutcome(moduleName+"."+exportName, resp, err)
+}
+
+// scheduledOutcome is what a scheduled call failed with. The scheduler writes it to the task's last_error, the log
+// of a cron call, so a circle of calls is named there too, and by no inner name (EXC-1318).
+func scheduledOutcome(task string, resp *edgefn.InvokeResponse, err error) error {
+	switch {
+	case errors.Is(err, edgefn.ErrNoFreeWorker):
+		return fmt.Errorf("invoke %s: %w. %s", task, edgefn.ErrNoFreeWorker, circleOfCalls)
+	case err != nil:
+		return fmt.Errorf("invoke %s: %w", task, notServable(err))
+	case resp.Status < 400:
+		return nil
+	// The function's own call was refused, and it handed that answer on or threw it.
+	case strings.Contains(resp.Body, edgefn.CircleOfCalls):
+		return fmt.Errorf("invoke %s: function returned %d. %s", task, resp.Status, circleOfCalls)
 	}
-	if resp.Status >= 400 {
-		return fmt.Errorf("invoke %s.%s: function returned %d", moduleName, exportName, resp.Status)
-	}
-	return nil
+	return fmt.Errorf("invoke %s: function returned %d", task, resp.Status)
 }
 
 // notServable marks an error that says the project may not be served, which closes the task instead of retrying it.
 func notServable(err error) error {
+	if errors.Is(err, errLookupFailed) || errors.Is(err, orgguard.ErrCheckUnavailable) {
+		return errors.Join(scheduler.ErrNotJudged, err)
+	}
 	if errors.Is(err, ErrProjectDeleting) || errors.Is(err, ErrProjectRestoring) || errors.Is(err, orgguard.ErrOrgSuspended) {
 		return fmt.Errorf("%w: %v", scheduler.ErrNotServable, err)
 	}
@@ -122,9 +139,9 @@ func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.Runtim
 	if i.handler.store == nil {
 		return nil, notDeployed
 	}
-	fn, err := i.handler.store.Get(lost.projectID, lost.moduleName)
+	fn, err := i.handler.findFunction(lost.projectID, lost.moduleName)
 	if err != nil {
-		return nil, fmt.Errorf("read function: %w", err)
+		return nil, err
 	}
 	if fn == nil {
 		return nil, notDeployed
@@ -155,11 +172,27 @@ func (r storeRegistry) HasFunction(projectID, moduleName string) (bool, error) {
 	if r.store == nil {
 		return false, errors.New("no function store configured")
 	}
+	if edgefn.ValidateID(moduleName) != nil {
+		return false, nil
+	}
 	fn, err := r.store.Get(projectID, moduleName)
 	if err != nil {
-		return false, err
+		return false, registryError(err)
 	}
 	return fn != nil, nil
+}
+
+// registryError marks a failed read the platform did answer as one record's own.
+// A decoding error can quote the record, so only the database's words go with it.
+func registryError(err error) error {
+	if storage.IsUnavailable(err) {
+		return err
+	}
+	var refused *pq.Error
+	if errors.As(err, &refused) {
+		return fmt.Errorf("%w, the database says: %w", scheduler.ErrRecordUnreadable, refused)
+	}
+	return scheduler.ErrRecordUnreadable
 }
 
 // SchedulerFunctions returns the registry the sweep checks a claimed row's

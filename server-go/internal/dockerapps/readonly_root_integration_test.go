@@ -22,9 +22,9 @@ import (
 func TestRealEngineAppRootIsReadOnlyWithCappedTmp(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	rig.deploy(itApp("one"), "dep-1")
+	rig.deploy(rig.itApp("one"), "dep-1")
 
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"=app-it"))})
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"="+rig.appID("it")))})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("app containers %d (%v)", len(list), err)
 	}
@@ -45,14 +45,14 @@ func TestRealEngineAppRootIsReadOnlyWithCappedTmp(t *testing.T) {
 	}
 	assertWritesInsideTheApp(t, rig, id)
 
-	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, "app-it", time.Minute); err != nil {
+	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, rig.appID("it"), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	// One probe volume serves every app, so it stays; no filler is left behind.
 	if _, err := rig.direct.VolumeInspect(ctx, probeVolume); err != nil {
 		t.Fatalf("the shared probe volume %s is gone: %v", probeVolume, err)
 	}
-	leftovers, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("name", "-fill"))})
+	leftovers, err := rig.direct.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("name", probeVolume+probeFillSuffix))})
 	if err != nil || len(leftovers) != 0 {
 		t.Fatalf("probe fillers left behind: %d (%v)", len(leftovers), err)
 	}
@@ -116,7 +116,7 @@ func TestRealEngineAnImageVolumeIsCappedAndNeverReachesTheDisk(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
 	// The project network exists once an app has been deployed.
-	rig.deploy(itApp("one"), "dep-1")
+	rig.deploy(rig.itApp("one"), "dep-1")
 	// Built here and never pulled, so it is no third-party image for the CI image list.
 	repository := "excalibase-it-volume"
 	tag := repository + ":" + shortHash(t.Name()+time.Now().String(), 6)
@@ -127,8 +127,8 @@ func TestRealEngineAnImageVolumeIsCappedAndNeverReachesTheDisk(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", tag).Run() })
 
-	app := itApp("two")
-	app.ID, app.Name, app.Image, app.Disk = "app-vol", "vol", tag, nil
+	app := rig.itApp("two")
+	app.ID, app.Name, app.Image, app.Disk = rig.appID("vol"), "vol", tag, nil
 	app.Args = []string{"sleep", "600"}
 	opts := RenderOptions("apps.example.com", "default")
 	opts.DeployID, opts.EnvRevision = "dep-vol", "1"

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 // ownerPasswordField is where the add route shows the owner password, once.
@@ -17,9 +19,9 @@ func boundRefusal(project string) error {
 
 type addProjectDatabaseArgs struct {
 	projectArg
-	Name            string `json:"name" jsonschema:"a name for the database, e.g. ledger; required once the project already holds a database, and unique in the project; the first database takes the project's name, so leave it out there"`
+	Name            string `json:"name,omitempty" jsonschema:"a name for the database, e.g. ledger. For the project's first database leave it out (list_project_services shows none, or one with status NO_DATABASE): that one takes the project's name. Required for every later one, and unique in the project"`
 	DatabaseType    string `json:"database_type" jsonschema:"POSTGRESQL or MYSQL"`
-	PostgresVersion string `json:"postgres_version,omitempty" jsonschema:"a Postgres major version the platform offers, e.g. 17; left out takes the platform's default"`
+	PostgresVersion string `json:"postgres_version,omitempty" jsonschema:"the Postgres major version, e.g. 17; required for POSTGRESQL (the platform does not choose one), leave it out for MYSQL"`
 	DatabaseName    string `json:"database_name,omitempty" jsonschema:"the name of the database inside the server; left out takes the default; for MySQL lowercase letters and digits only"`
 }
 
@@ -45,8 +47,11 @@ func projectContainerTools() []entry {
 		tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices),
 		tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
-			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it, and from the second on the database needs a name of its own (unique in the project, even beside one being deleted). "+singleHostGap+" "+
-			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase),
+			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+
+			"Give no name for the first database; from the second on it needs a name of its own (unique in the project, even beside one being deleted). "+
+			"For POSTGRESQL give postgres_version, one of "+config.SupportedPostgresMajorsMessage()+" (ask the user which). "+singleHostGap+" "+
+			"The answer comes back at once with the database provisioning; "+addDatabasePollHint+
+			" If a call gets no answer, read list_project_services before calling again.", writeTool, addProjectDatabase),
 	}
 }
 

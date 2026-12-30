@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/wakerapi"
 	"github.com/excalibase/provisioning-poc/internal/warmpool"
@@ -21,10 +23,10 @@ type tokenNodes map[string]string
 func (t tokenNodes) WakerNode(_ context.Context, token string) (string, error) {
 	node, ok := t[token]
 	if !ok {
-		return "", errors.New("not a waker token")
+		return "", k8s.ErrWakerTokenRefused
 	}
 	if token == "expired" {
-		return node, errors.New("token expired")
+		return node, fmt.Errorf("%w: expired", k8s.ErrWakerTokenRefused)
 	}
 	return node, nil
 }

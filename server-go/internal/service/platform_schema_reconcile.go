@@ -375,7 +375,6 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	logMemoryGuards(s.ReconcileMemoryGuards(ctx))
 	logHostLogLogins(s.ReconcileHostLogLogins(ctx))
 	logSmartShutdown(s.ReconcileSmartShutdown(ctx))
-	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	logPublicCertNames(s.ReconcilePublicCertNames(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {
@@ -387,6 +386,9 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	}
 	if report.Reconciled > 0 || len(report.Failed) > 0 {
 		log.Printf("platform role reconcile: %d project(s) reconciled, %d failed", report.Reconciled, len(report.Failed))
+	}
+	for _, failure := range s.ReconcileHelperDatabases(ctx) {
+		log.Printf("ERROR: helper database: %v", failure)
 	}
 	return report
 }

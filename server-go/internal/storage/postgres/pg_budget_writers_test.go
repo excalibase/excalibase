@@ -58,16 +58,19 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_budget.go:backfillOne":                             "boot backfill: records sizes already running, touches no workload",
 	"storage/postgres/pg_budget.go:MarkFunctionsRuntimes":                   "boot backfill: records runtimes already running",
 	"apphost/postgres_store.go:RecordLifecycleFailure":                      "writes a failure note into the record",
+	"apphost/postgres_deploy_store.go:recordDeployedStatus":                 "writes the status a deploy observed, and that deploy was admitted when it started; a switch back passes the status the row already holds",
 	"apphost/postgres_deploy_store.go:Finish":                               "records the status a deploy observed; the deploy was admitted when it started",
 	"apphost/postgres_deploy_store.go:FinishCanary":                         "records how a canary ended; its copies were admitted when it started and at its promote",
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
 	"apphost/postgres_store.go:RecordImageWatch":                            "writes what the image watcher saw",
+	"apphost/postgres_deletion_stop.go:KeepStopped":                         "ends the mark of an app that is paused; starts nothing",
+	"apphost/postgres_deletion_stop.go:LeaveStoppedForOwner":                "keeps the mark of a stopped app after its deletion was scheduled; starts nothing",
 	"apphost/postgres_deletion_stop.go:RecordStoppedByDeletion":             "marks an app a deletion stopped; starting it again goes through Transition, which admits it",
 }
 
 // writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
 // even though no statement appears in its own body.
-var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateInstanceHeld": true, "updateAppInTx": true}
+var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateInstanceHeld": true, "updateAppInTx": true, "recordDeployedStatus": true}
 
 var writerStatements = []string{"INSERT INTO database_instances", "UPDATE database_instances", "INSERT INTO apps", "UPDATE apps"}
 
@@ -208,7 +211,7 @@ var mustAdmit = map[string]bool{
 	"apphost/postgres_deploy_store.go:RecordResize":                       true,
 }
 
-var admissionCalls = map[string]bool{"Admit": true, "admitApp": true, "admitInsert": true, "admitStatusChange": true, "admitDiskChange": true, "admitDeploy": true, "admitResize": true, "updateAdmitted": true, "admitAddedDatabase": true}
+var admissionCalls = map[string]bool{"Admit": true, "AdmitNewDatabase": true, "admitApp": true, "admitInsert": true, "admitStatusChange": true, "admitDiskChange": true, "admitDeploy": true, "admitResize": true, "updateAdmitted": true, "admitAddedDatabase": true}
 
 // admittingHelpers are shared writers that hold the gate call for their callers. A caller counts as reaching the
 // gate through one only while the helper itself calls the gate, so removing it from the helper fails the helper and

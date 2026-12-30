@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -45,6 +44,10 @@ type AuthHandler struct {
 	ceilings   map[string][]string
 	verifier   *EmailVerifier
 	loginGuard *loginguard.Guard
+	// wrongByAddress bounds the wrong passwords one address sends.
+	wrongByAddress *ratelimit.Limiter
+	// rightByAccount bounds the sessions one account opens from one address.
+	rightByAccount *ratelimit.Limiter
 	// rateCounter holds the sign-in counts; production shares it between replicas.
 	rateCounter ratelimit.Counter
 	failureCap  int
@@ -104,6 +107,8 @@ func (h *AuthHandler) SetRateCounter(counter ratelimit.Counter) {
 	h.rateCounter = counter
 	h.loginGuard = loginguard.New(counter, defaultLoginAttempts, defaultLoginWindow)
 	h.accountSlowdown = newAccountSlowdown(counter, h.failureCap)
+	h.wrongByAddress = newWrongPasswordLimit(counter)
+	h.rightByAccount = newRightSignInLimit(counter)
 }
 
 // SetLoginGuard replaces the per-account-and-address sign-in budget.
@@ -186,7 +191,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := auth.HashPassword(req.Password)
+	hash, err := auth.HashPassword(r.Context(), req.Password)
 	if err != nil {
 		writePasswordBusy(w, err)
 		return
@@ -208,9 +213,8 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	inviteHash, status, msg := h.checkRegistrationInvite(r.Context(), req.InviteToken, req.Email, isFirstUser)
-	if status != 0 {
-		httpError(w, msg, status)
+	inviteHash, ok := h.checkRegistrationInvite(r.Context(), w, req.InviteToken, req.Email, isFirstUser)
+	if !ok {
 		return
 	}
 	// The network's budget is spent only by a sign-up nothing has refused, and
@@ -494,14 +498,11 @@ func (h *AuthHandler) beginAttempt(w http.ResponseWriter, r *http.Request, guard
 	return attempt, delay, true
 }
 
-func writeTooManySignIns(w http.ResponseWriter) {
-	w.Header().Set(headerRetryAfter, strconv.Itoa(int(defaultLoginWindow.Seconds())))
-	httpError(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
-}
-
 // refundAttempt gives back an attempt whose password was never checked, so a
 // flood cannot lock an account by crowding it out.
 func (h *AuthHandler) refundAttempt(ctx context.Context, attempt *signInAttempt) {
+	// Also for a caller that left the line: their password was never checked.
+	ctx = context.WithoutCancel(ctx)
 	if err := h.loginGuard.Refund(ctx, attempt.addressKey, attempt.guard); err != nil {
 		log.Printf("ERROR: refund sign-in attempt: %v", err)
 	}
@@ -529,23 +530,6 @@ func writeAttemptsUnavailable(w http.ResponseWriter, err error) {
 	httpError(w, "sign-in is unavailable; try again shortly", http.StatusServiceUnavailable)
 }
 
-// dummyPasswordHash is checked when no account matches, so an unknown
-// identifier costs the same hash as a wrong password. A refused or failed
-// hash is not remembered; the next sign-in tries again.
-var dummyHashCache atomic.Pointer[string]
-
-func dummyHash() (string, error) {
-	if cached := dummyHashCache.Load(); cached != nil {
-		return *cached, nil
-	}
-	hash, err := auth.HashPassword(auth.GenerateToken())
-	if err != nil {
-		return "", err
-	}
-	dummyHashCache.Store(&hash)
-	return hash, nil
-}
-
 // Login signs in with a username or an e-mail address in the username field.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -559,6 +543,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	if len(req.Username) > maxLoginNameBytes {
 		httpError(w, "invalid credentials", http.StatusUnauthorized)
+		return
+	}
+
+	address := loginAddress(clientIP(r))
+	if !h.mayGuess(w, r, address) {
 		return
 	}
 
@@ -585,22 +574,18 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// A service principal has no password and must never hold a session: its
 	// only credential is a capability token minted by a platform admin. Every
 	// refusal hashes once and reads the same, so the form confirms nothing.
-	hash, err := dummyHash()
-	if err != nil {
-		h.refundAttempt(r.Context(), attempt)
-		writePasswordBusy(w, err)
-		return
-	}
+	hash := auth.NoPasswordHash
 	if user != nil && !user.IsService() {
 		hash = user.PasswordHash
 	}
-	matched, err := verifyPassword(req.Password, hash, loginAddress(clientIP(r)))
+	matched, err := verifyPassword(r.Context(), req.Password, hash, address)
 	if err != nil {
 		h.refundAttempt(r.Context(), attempt)
 		writePasswordBusy(w, err)
 		return
 	}
 	if !matched || user == nil || user.IsService() {
+		h.countWrong(r.Context(), address)
 		httpError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -614,7 +599,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeEmailNotVerified(w)
 		return
 	}
-
+	if !h.mayOpenSession(w, r, user.ID) {
+		return
+	}
+	h.renewPasswordHash(r.Context(), user, req.Password)
 	if h.askSecondStep(w, r, user) {
 		return
 	}
@@ -789,7 +777,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash, err := auth.HashPassword(req.Password)
+	hash, err := auth.HashPassword(r.Context(), req.Password)
 	if err != nil {
 		writePasswordBusy(w, err)
 		return
@@ -848,33 +836,6 @@ func (h *AuthHandler) registrationTaken(ctx context.Context, username, email str
 	byName, _ := h.userStore.FindUserByUsername(ctx, username)
 	byEmail, _ := h.userStore.FindUserByEmail(ctx, email)
 	return byName != nil, byEmail != nil
-}
-
-// checkRegistrationInvite validates an invite token before any account is
-// created. Without one, only the first registration or open mode may proceed:
-// an email that matches a pending invite grants nothing on its own.
-func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, token, address string, firstUser bool) (string, int, string) {
-	if token == "" {
-		if h.inviteOnly && !firstUser {
-			return "", http.StatusForbidden, "registration is invite-only"
-		}
-		return "", 0, ""
-	}
-	if h.orgStore == nil {
-		return "", http.StatusBadRequest, storage.ErrInviteInvalid.Error()
-	}
-	hash := hashToken(token)
-	invite, err := h.orgStore.FindPendingInviteByToken(ctx, hash, time.Now())
-	if err != nil {
-		return "", inviteErrorStatus(err), inviteErrorMessage(err)
-	}
-	if !strings.EqualFold(invite.Email, address) {
-		return "", http.StatusForbidden, errInviteForAnotherAddress
-	}
-	if err := h.orgGuard.CheckOrg(ctx, invite.OrgID); err != nil {
-		return "", http.StatusForbidden, orgguard.Message
-	}
-	return hash, 0, ""
 }
 
 // joinInvitedOrg spends the invite for the account just created. If the token

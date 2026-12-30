@@ -23,7 +23,6 @@ var (
 	usingIndex   = regexp.MustCompile(`(?is)\busing\s+index\b`)
 	plainTable   = regexp.MustCompile(`(?is)^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(` + ident + `)\s+add\b`)
 	dropIndex    = regexp.MustCompile(`(?is)^\s*drop\s+index\s+(concurrently\s+)?`)
-	dropIfExists = regexp.MustCompile(`(?is)\bif\s+exists\b`)
 	dropCascade  = regexp.MustCompile(`(?is)\bcascade\b`)
 	reindex      = regexp.MustCompile(`(?is)^\s*reindex\s*(?:\([^()]*\))?\s*(index|table|schema|database|system)\b`)
 	vacuumFull   = regexp.MustCompile(`(?is)^\s*vacuum\s+(?:full\b|\((?:[^()]*[,\s(])?full\s*(?:,|\)|\s+(?:true|on|1)\b))`)

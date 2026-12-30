@@ -372,7 +372,7 @@ func (s *AppDeployService) failStaleRoute(ctx context.Context, deploy *apphost.D
 	log.Printf("deploy %s: %v", deploy.ID, cause)
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout,
 		Strategy: &apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseSwitched, Unavailable: run.plan.unavailable}})
-	s.fail(ctx, deploy, errors.New("traffic moved to the new version but its route (Ingress or certificate) could not be written, "+
+	s.fail(ctx, deploy, said("traffic moved to the new version but its route (Ingress or certificate) could not be written, "+
 		"so the public address may still use the old version's settings: deploy again to write it"), run.namespace, run.idleName())
 }
 
@@ -545,7 +545,7 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout,
 		Strategy: &apphost.StrategyReport{Kind: kind, Phase: apphost.PhaseAborted},
 		Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackPreviousKept, Detail: "The platform restarted before the new version was switched in; the previous version kept serving. Deploy again."}})
-	s.fail(ctx, deploy, errors.New("the platform restarted before the new version was switched in"), namespace, k8s.AppSlotDeploymentName(app.Name, state.Live))
+	s.fail(ctx, deploy, said("the platform restarted before the new version was switched in"), namespace, k8s.AppSlotDeploymentName(app.Name, state.Live))
 }
 
 // stampOldSlotAfterRestart gives the slot that stopped serving the time to stop that the restart may have

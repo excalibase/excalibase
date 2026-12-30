@@ -8,8 +8,10 @@ import "strings"
 // They never tell the customer to pick a smaller size, because that would say
 // how full the platform is.
 const (
-	// MsgNoRoom answers a refusal for lack of the platform's room, for a create or a resize.
-	MsgNoRoom = "We can't create this right now. Please try again in a few minutes or contact support."
+	// MsgNoRoom answers a refusal for lack of the platform's room. It does not ask the customer to wait a
+	// few minutes, which rarely makes room, and says who can add some (EXC-1376).
+	MsgNoRoom  = "There is no room right now" + noRoomHelp
+	noRoomHelp = ", and nothing was changed. To have it added, contact support."
 	// MsgNoRoomForCopies, MsgNoRoomForChange and MsgNoRoomToRestore answer refusals that waiting a few
 	// minutes does not lift, so they do not ask the customer to.
 	MsgNoRoomForCopies = "There is no room to run this many copies of the database. Nothing was changed. Contact support if you need them."
@@ -24,6 +26,8 @@ const (
 	MsgSpaceUncheckedForAddedDatabase = "We could not check the free space for this database. The rest of the project was not changed. Try again in a minute."
 	// MsgNoRoomToGrow answers a bigger disk its server has no room for. Waiting does not make room.
 	MsgNoRoomToGrow = "There is no room to make this disk bigger. The disk was not changed. Contact support if you need more space."
+	// MsgPlatformBusy answers a step the platform database had no connection for in time.
+	MsgPlatformBusy = "the platform is busy; retry shortly"
 	// MsgNoRoomYet answers a start or a deploy the platform has no room to run now.
 	MsgNoRoomYet = "We can't start this right now. Please try again in a few minutes or contact support."
 	// MsgTryAgain answers a failure the customer cannot act on.
@@ -40,3 +44,12 @@ func ForAddedDatabase(reason string) string {
 	}
 	return reason
 }
+
+// NoRoom is the refusal that names what the customer asked for. asked is in the customer's own terms (a
+// plan, a number of copies), never a server, a figure of ours or a total.
+func NoRoom(asked string) string {
+	return "You asked for " + asked + ". There is no room for this size right now" + noRoomHelp
+}
+
+// MsgNotJudged is what a caller reads when a read the platform needed failed (EXC-1422).
+const MsgNotJudged = "service temporarily unavailable; try again"

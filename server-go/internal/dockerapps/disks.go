@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -238,7 +239,7 @@ func (r *Runtime) RepointAppDisk(ctx context.Context, _ string, appID, claim str
 	}
 	for _, summary := range list {
 		if isUp(summary) {
-			return fmt.Errorf("%w: pause the app before moving its disk", k8s.ErrAppNotPaused)
+			return domain.Refuse(k8s.ErrAppNotPaused, "pause the app before moving its disk")
 		}
 	}
 	for _, summary := range list {

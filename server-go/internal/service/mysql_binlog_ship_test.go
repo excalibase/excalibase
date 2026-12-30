@@ -169,6 +169,9 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 	case strings.Contains(input, "super_read_only"):
 		_, err := io.WriteString(stdout, "1\n")
 		return err
+	// The backup's one-time events, made again before a replay (EXC-1394).
+	case strings.Contains(input, "SET TIMESTAMP"):
+		return nil
 	case input == mysqlIdentitySQL:
 		return p.identity(pod, stdout)
 	case input == mysqlAnswersSQL:

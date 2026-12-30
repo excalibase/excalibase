@@ -152,10 +152,20 @@ type deletionResumer interface {
 // CancelAccountsDeletion takes back a project's deletion that a cancelled account deletion asked for: a scheduled
 // one is cancelled, and one still stopping or stopped is dropped by resuming the project.
 func (s *ProvisioningService) CancelAccountsDeletion(ctx context.Context, projectID string) error {
+	return s.cancelAccountsDeletion(ctx, projectID, true)
+}
+
+// CancelAccountsDeletionUnprotected is CancelAccountsDeletion for a staff hand over (EXC-1324): protection stays
+// off until the organization has moved, so the account's deletion can still take the project if it has not.
+func (s *ProvisioningService) CancelAccountsDeletionUnprotected(ctx context.Context, projectID string) error {
+	return s.cancelAccountsDeletion(ctx, projectID, false)
+}
+
+func (s *ProvisioningService) cancelAccountsDeletion(ctx context.Context, projectID string, protect bool) error {
 	inst, err := s.store.FindByProjectID(projectID)
 	if resumer, ok := s.deletionPauser.(deletionResumer); ok && err == nil && inst != nil && deletionRecorded(inst) {
 		_, err := resumer.StartResumeDroppingDeletion(ctx, projectID, nil)
 		return err
 	}
-	return s.CancelDeletion(ctx, projectID)
+	return s.cancelDeletion(ctx, projectID, protect)
 }

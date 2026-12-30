@@ -199,8 +199,12 @@ func TestSwitchBack_ACallThatDiedBeforeRecordingIsFinishedByTheNext(t *testing.T
 	withOldVersion(deploys, first)
 	window := *deploys.getByID(second).Spec.Report.Strategy.StandbyUntil
 	deploys.switchErr = errors.New("database down")
-	if _, err := switchBack(svc, app, first); err == nil {
+	_, failed := switchBack(svc, app, first)
+	if failed == nil {
 		t.Fatal("a switch that could not be recorded said it worked")
+	}
+	if words, ok := CustomerWords(failed); !ok || words != msgSwitchUnrecorded {
+		t.Errorf("the customer reads %q: it must say to switch back again, and nothing of the store", words)
 	}
 	if live := kube.LiveSlotOf(testDeployNamespace, app.Name); live != k8s.SlotBlue {
 		t.Fatalf("live %q: traffic moved before the record failed", live)
@@ -583,8 +587,12 @@ func TestSwitchBack_ABiggerVersionWithTheBudgetUsedUpIsRefusedBeforeAnythingMove
 func TestSwitchBack_AVersionThatNoLongerValidatesIsRefusedBeforeAnythingMoves(t *testing.T) {
 	svc, deploys, kube, app, first, _ := switchedApp(t, true)
 	deploys.edit(first, func(d *apphost.Deploy) { d.Config.Image = "not an image" })
-	if _, err := switchBack(svc, app, first); !errors.Is(err, ErrSwitchBackInvalid) {
+	_, err := switchBack(svc, app, first)
+	if !errors.Is(err, ErrSwitchBackInvalid) {
 		t.Fatalf("err %v", err)
+	}
+	if words, ok := CustomerWords(err); !ok || words != err.Error() || !strings.HasPrefix(words, ErrSwitchBackInvalid.Error()+": ") {
+		t.Errorf("the customer reads %q: it must say what no longer validates", words)
 	}
 	if called(kube, "Slot:flip") {
 		t.Error("traffic moved to a version the app cannot hold")

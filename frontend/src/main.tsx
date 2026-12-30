@@ -6,9 +6,9 @@ import './index.css';
 import App from './App.tsx';
 import { AppToaster } from './components/ui/AppToaster';
 import { installChunkErrorReload } from './utils/reloadOnChunkError';
+import { reloadWouldLoseWork, setWritingProbe, watchTyping } from './utils/reloadSafety';
+import { inBackgroundLoad } from './utils/lazyPart';
 
-// A stale page asking for a renamed chunk reloads once to pick up the current build.
-installChunkErrorReload();
 
 // Default to dark mode
 document.documentElement.classList.add('dark');
@@ -22,6 +22,12 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// A stale page asking for a renamed chunk reloads once to pick up the current build, but never
+// over an upload or typed text, nor for a file that was only being fetched in the background.
+watchTyping();
+setWritingProbe(() => queryClient.isMutating() > 0);
+installChunkErrorReload({ mustNotReload: () => inBackgroundLoad() || reloadWouldLoseWork() });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

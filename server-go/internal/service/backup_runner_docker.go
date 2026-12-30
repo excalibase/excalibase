@@ -171,7 +171,7 @@ func (r *DockerBackupRunner) BasebackupTo(ctx context.Context, inst *domain.Data
 
 	// Confirm pg_basebackup exited 0 — non-zero means the tar we just
 	// wrote is incomplete and must not be marked COMPLETED upstream.
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(streamExitWait)
 	for time.Now().Before(deadline) {
 		insp, err := r.sdk.ContainerExecInspect(ctx, exec.ID)
 		if err != nil {
@@ -185,7 +185,7 @@ func (r *DockerBackupRunner) BasebackupTo(ctx context.Context, inst *domain.Data
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return fmt.Errorf("pg_basebackup exec did not exit within 30s")
+	return fmt.Errorf("pg_basebackup exec did not exit within %s", streamExitWait)
 }
 
 // RestoreFrom is the symmetric op: stream `src` (a pg_basebackup tar)

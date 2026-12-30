@@ -3,10 +3,10 @@ package main
 import (
 	"log"
 	"net/http"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 )
 
 // withStudioListener adds Studio's listener, where the install has one, to those the server opens.
@@ -29,6 +29,7 @@ func newStudioListener(cfg config.AppConfig, router http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              ":" + cfg.StudioPort,
 		Handler:           clientaddr.Middleware(nil)(router),
-		ReadHeaderTimeout: 30 * time.Second,
+		ReadHeaderTimeout: httplimit.HeaderTime,
+		MaxHeaderBytes:    httplimit.HeaderBytes,
 	}
 }

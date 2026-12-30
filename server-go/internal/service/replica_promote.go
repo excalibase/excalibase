@@ -141,9 +141,9 @@ func (s *ProvisioningService) dropStreamingSecrets(ctx context.Context, replica 
 }
 
 func (s *ProvisioningService) promotionSource(ctx context.Context, sourceID string) (*domain.DatabaseInstance, error) {
-	source, err := s.store.FindByProjectID(sourceID)
-	if err != nil || source == nil {
-		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
+	source, err := foundProject(s.store, sourceID)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.orgGuard.CheckOrg(ctx, source.OrgID); err != nil {
 		return nil, err
@@ -156,7 +156,10 @@ func (s *ProvisioningService) promotionSource(ctx context.Context, sourceID stri
 // A database of the org that is no replica any more says so, so a second promotion is told it already happened.
 func (s *ProvisioningService) promotionReplica(source *domain.DatabaseInstance, replicaID string) (*domain.DatabaseInstance, error) {
 	replica, err := s.store.FindByProjectID(replicaID)
-	if err != nil || replica == nil || replica.OrgID != source.OrgID || replicaID == source.ProjectID {
+	if err != nil {
+		return nil, storage.ReadFailed("project "+replicaID, err)
+	}
+	if replica == nil || replica.OrgID != source.OrgID || replicaID == source.ProjectID {
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, replicaID)
 	}
 	if !replica.IsReadReplica() {

@@ -42,7 +42,7 @@ func (h *PlanBudgetHandler) Report(w http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		if member, err := membership.Of(r.Context(), h.members, orgID, user.ID); err != nil || member == nil {
-			httpError(w, errOrgNotFound, http.StatusNotFound)
+			writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 			return
 		}
 	}

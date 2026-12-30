@@ -123,6 +123,12 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 		if window != nil {
 			body["restoreWindow"] = window
 		}
+		// Said only when it is overdue: a standing that cannot be read is logged, not guessed.
+		if standing, err := h.svc.Standing(r.Context(), inst); err != nil {
+			log.Printf("backup list %s: backup standing: %v", projectID, err)
+		} else if standing == service.BackupOverdue {
+			body["backupStanding"] = string(standing)
+		}
 		// What a restore with nothing chosen goes back to; null when no backup completed, absent when it could not be read.
 		if point, err := h.svc.LatestRestorePoint(r.Context(), projectID); err != nil {
 			log.Printf("backup list %s: latest restore point: %v", projectID, err)
@@ -305,7 +311,9 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 			httpError(w, err.Error(), http.StatusConflict)
 			return
 		}
-		httpError(w, safeError(err), http.StatusBadRequest)
+		if !writeIfCountFailed(w, err) {
+			httpError(w, safeError(err), http.StatusBadRequest)
+		}
 		return
 	}
 	if h.orchestrator != nil {

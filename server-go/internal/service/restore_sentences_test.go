@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -41,15 +42,27 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestoreUncopied":                {RestoreUncopied, waitsOnStaff},
 		"RestoreUnverified":              {RestoreUnverified, waitsOnStaff},
 		// These are answers of a restore; a row that held one would wait.
-		"RestorePutBackFormat":       {fmt.Sprintf(RestorePutBackFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
-		"RestorePutBackFormatBefore": {fmt.Sprintf(RestorePutBackFormatBefore, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
-		"RestorePointNotFoundFormat": {fmt.Sprintf(RestorePointNotFoundFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
-		"RestoreReplayStalledFormat": {fmt.Sprintf(RestoreReplayStalledFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
-		"RestoreUnfinishedFormat":    {fmt.Sprintf(RestoreUnfinishedFormat, "b-1"), waitsOnStaff},
-		"RestoreNotStarted":          {RestoreNotStarted, waitsOnCustomer},
-		"RestoreKeptFormat":          {fmt.Sprintf(RestoreKeptFormat, "b-1"), waitsOnStaff},
-		"RestoreCheckedCopyFormat":   {RestoreStoppedReason + fmt.Sprintf(RestoreCheckedCopyFormat, "b-2"), waitsOnCustomer},
-		"RestoreLaterRowsReason":     {fmt.Sprintf(RestoreHeldFormat, "b-1") + RestoreLaterRowsReason, waitsOnCustomer},
+		"RestorePutBackFormat":          {fmt.Sprintf(RestorePutBackFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestorePutBackFormatBefore":    {fmt.Sprintf(RestorePutBackFormatBefore, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestorePointNotFoundFormat":    {fmt.Sprintf(RestorePointNotFoundFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestoreReplayStalledFormat":    {fmt.Sprintf(RestoreReplayStalledFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestoreOnceEventFormat":        {fmt.Sprintf(putBackAnswer(&onceEventLost{event: "app.once", backupAt: "2026-10-11T00:00:00Z", cause: errors.New("x")}), "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestoreOpenedUncheckedReason":  {RestoreOpenedUncheckedReason, waitsOnCustomer},
+		"RestoreOpenedUncheckedFormat":  {fmt.Sprintf(RestoreOpenedUncheckedFormat, "b-1"), waitsOnCustomer},
+		"RestorePutBackUncheckedFormat": {fmt.Sprintf(RestorePutBackUncheckedFormat, "b-1"), waitsOnCustomer},
+		"RestoreUnfinishedFormat":       {fmt.Sprintf(RestoreUnfinishedFormat, "b-1"), waitsOnStaff},
+		"RestoreNotStarted":             {RestoreNotStarted, waitsOnCustomer},
+		"RestoreKeptFormat":             {fmt.Sprintf(RestoreKeptFormat, "b-1"), waitsOnStaff},
+		"RestoreCheckedCopyFormat":      {RestoreStoppedReason + fmt.Sprintf(RestoreCheckedCopyFormat, "b-2"), waitsOnCustomer},
+		"RestoreLaterRowsReason":        {fmt.Sprintf(RestoreHeldFormat, "b-1") + RestoreLaterRowsReason, waitsOnCustomer},
+
+		"RestoreOpenedUncheckedReasonBefore": {RestoreOpenedUncheckedReasonBefore, waitsOnCustomer},
+		"RestoreOpenedUncheckedFormatBefore": {fmt.Sprintf(RestoreOpenedUncheckedFormatBefore, "b-1"), waitsOnCustomer},
+		"RestoreOpeningUnknownReason":        {RestoreOpeningUnknownReason, waitsOnCustomer},
+		"RestoreOpeningUnknownFormat":        {fmt.Sprintf(RestoreOpeningUnknownFormat, "b-1"), waitsOnCustomer},
+		"RestoreNotOpenedReason":             {RestoreNotOpenedReason, waitsOnCustomer},
+		"RestoreNotOpenedFormat":             {fmt.Sprintf(RestoreNotOpenedFormat, "b-1"), waitsOnCustomer},
+		"RestorePutBackNotOpenedFormat":      {fmt.Sprintf(RestorePutBackNotOpenedFormat, "b-1"), waitsOnCustomer},
 	}
 }
 

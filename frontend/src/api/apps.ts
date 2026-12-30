@@ -107,6 +107,10 @@ export interface App {
   lifecycleFailure?: LifecycleFailure;
   // Why the platform stopped the app, while it stays stopped for that reason (EXC-839).
   suspension?: AppSuspension;
+  // It ran before a project deletion paused it, and nobody has started, deployed or paused it since (EXC-1373).
+  stoppedByDeletion?: boolean;
+  // That deletion was scheduled: from then on the platform never starts the app.
+  leftForOwner?: boolean;
   // The image watcher deploys the tag's new digest when it moves (EXC-542).
   autoDeploy?: boolean;
   imageWatch?: ImageWatch;
@@ -456,6 +460,11 @@ export const pauseApp = async (projectId: string, appId: string): Promise<AppLif
       RESPOND_ASYNC,
     )
   ).data;
+
+// Stops nothing: an app that is paused stays so, any other is refused and left as it is.
+export const keepAppPaused = async (projectId: string, appId: string): Promise<void> => {
+  await api.post(`${appsBase(projectId)}/${appId}/pause?onlyIfPaused=true`);
+};
 
 export const resumeApp = async (projectId: string, appId: string): Promise<AppLifecycleAccepted> =>
   (

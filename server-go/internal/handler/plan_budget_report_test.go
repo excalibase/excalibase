@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,7 +35,7 @@ func (m onlyMember) GetOrgMember(_ context.Context, orgID, userID string) (*doma
 	if orgID == m.orgID && userID == m.userID {
 		return &domain.OrgMember{OrgID: orgID, UserID: userID}, nil
 	}
-	return nil, errors.New("not a member")
+	return nil, fmt.Errorf("not a member: %w", sql.ErrNoRows)
 }
 
 func budgetRouter(h *PlanBudgetHandler) http.Handler {

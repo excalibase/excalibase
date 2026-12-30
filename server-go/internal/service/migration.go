@@ -196,7 +196,10 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		return nil, err
 	}
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	// A retry of a run that is going on is answered before the lock is asked for: the lock is the run's own.

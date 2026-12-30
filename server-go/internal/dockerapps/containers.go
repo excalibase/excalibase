@@ -16,7 +16,9 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 )
 
@@ -56,7 +58,10 @@ func isUp(summary container.Summary) bool {
 // pullImage pulls on every deploy with the project's own credential: an image
 // already on the host must never run for a project that cannot pull it.
 func (r *Runtime) pullImage(ctx context.Context, ref string, auth *registryAuth) error {
-	return pullToEnd(ctx, r.engine, ref, auth.header())
+	if err := pullToEnd(ctx, r.engine, ref, auth.header()); err != nil {
+		return fmt.Errorf("%w: %w", k8s.ErrAppImagePull, err)
+	}
+	return nil
 }
 
 // pullToEnd reads the pull's progress stream to its end and reports the first error in it.
@@ -169,10 +174,10 @@ func (r *Runtime) hostConfig(spec containerSpec, probeVolume string, imageVolume
 func (r *Runtime) serviceAlias(appName string) (string, error) {
 	alias := appName + "." + engineproxy.AppServiceDomain
 	if strings.HasPrefix(appName, managedPrefix) {
-		return "", fmt.Errorf("%w: app name %q starts with %q, which the platform keeps", ErrUnsupportedWorkload, appName, managedPrefix)
+		return "", domain.Refuse(ErrUnsupportedWorkload, "app name %q starts with %q, which the platform keeps", appName, managedPrefix)
 	}
 	if slices.ContainsFunc(r.opts.EdgeAliases, func(host string) bool { return strings.EqualFold(host, alias) }) {
-		return "", fmt.Errorf("%w: app name %q would answer for the platform host %s", ErrUnsupportedWorkload, appName, alias)
+		return "", domain.Refuse(ErrUnsupportedWorkload, "app name %q would answer for the platform host %s", appName, alias)
 	}
 	return alias, nil
 }

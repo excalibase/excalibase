@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
@@ -21,9 +23,24 @@ const (
 	errRoleChangeNotAllowed = "you may no longer change members or roles in this organization; ask an owner"
 )
 
+// querySeenRole carries, on a DELETE, the role the caller saw in the member list. Optional.
+const querySeenRole = "seenRole"
+
 // memberChange names the member in the path and the caller changing them.
 func memberChange(r *http.Request, orgID, actorID string) storage.MemberChange {
-	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID)}
+	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID),
+		SeenRole: r.URL.Query().Get(querySeenRole)}
+}
+
+// isLeaving is a person removing themself, which every member may do. A key with a policy of its own is held to
+// that policy.
+func isLeaving(r *http.Request, member storage.MemberChange) bool {
+	return member.UserID == member.ActorID && !auth.GetToken(r.Context()).HasKeyPolicy()
+}
+
+func (h *OrgHandler) isMemberOf(r *http.Request, orgID, userID string) bool {
+	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
+	return err == nil && member != nil
 }
 
 // everyMember is the member rows and, as custom, the people who hold attachments without one.
@@ -63,6 +80,31 @@ func (h *OrgHandler) removeMember(ctx context.Context, member storage.MemberChan
 	return err
 }
 
+func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	orgID := chi.URLParam(r, keyOrgID)
+
+	member := memberChange(r, orgID, user.ID)
+	leaving := isLeaving(r, member)
+	if !(leaving && h.isMemberOf(r, orgID, user.ID)) && !h.hasOrgPermission(r, orgID, user.ID, authz.IAMRemoveMember) {
+		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
+		return
+	}
+	if !h.orgAllowsChange(w, r, orgID) {
+		return
+	}
+
+	if err := h.removeMember(r.Context(), member); err != nil {
+		// The only owner is the accountable one, who is told what to do about it.
+		if leaving && errors.Is(err, storage.ErrLastOwner) {
+			err = storage.ErrAccountableOwner
+		}
+		writeOrgMemberChangeError(w, err, "failed to remove member")
+		return
+	}
+	writeJSON(w, map[string]string{statusKey: "removed"})
+}
+
 // writeOrgMemberChangeError answers a refused membership change with its
 // reason and anything else with a plain failure.
 func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string) {
@@ -75,6 +117,8 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrLastOwner):
 		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
+	case errors.Is(err, storage.ErrRoleMoved):
+		httpError(w, storage.ErrRoleMoved.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrDeniedRemoval):
 		httpError(w, storage.ErrDeniedRemoval.Error(), http.StatusForbidden)
 	case errors.Is(err, storage.ErrOwnerOnly):

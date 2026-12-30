@@ -124,8 +124,9 @@ func TestVaultSecretRouteRefusesWhenTheProjectCannotBeRead(t *testing.T) {
 	h, _ := vaultHandlerWithProject(t, "proj-1", "ACTIVE")
 	h.SetInstanceStore(&errorInstanceStore{Instances: *fakestore.NewInstances()})
 
-	if w := getVaultSecret(t, h, "projects/proj-1/credentials/excalibase_app"); w.Code != http.StatusNotFound {
-		t.Errorf("status: got %d, want 404", w.Code)
+	// EXC-1375: still no secret, and not "there is none": the engine drops a project on a 404.
+	if w := getVaultSecret(t, h, "projects/proj-1/credentials/excalibase_app"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status: got %d, want 503", w.Code)
 	}
 }
 

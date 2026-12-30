@@ -21,6 +21,10 @@ const (
 	addRejectEdit  = "1i host all all all reject # excalibase-restore"
 )
 
+// Giving up on an exec here does not stop its statement, so the edits that close
+// and open a database are waited for: one landing later undoes what came next
+// (EXC-1371). Stopping the container is what ends one that hangs.
+
 var errDockerRestoreNotConfigured = errors.New("docker restore: docker client not configured")
 
 var (
@@ -43,6 +47,19 @@ func containerSQL(dc provisioner.DockerClient, container string) superuserSQL {
 	}
 }
 
+// openingTurn holds a project's turn to open or remove its database, until done is called. One platform
+// process runs a single host, so the turn is in memory.
+func (a *DockerBackupAdapter) openingTurn(ctx context.Context, projectID string) (done func(), err error) {
+	held, _ := a.openings.LoadOrStore(projectID, make(chan struct{}, 1))
+	turn := held.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the database of %s: %w", projectID, ctx.Err())
+	}
+}
+
 // StopWrites closes the database to the network and ends the sessions that
 // were open. See DatabaseWriteStopper.
 func (a *DockerBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -54,7 +71,7 @@ func (a *DockerBackupAdapter) StopWrites(ctx context.Context, inst *domain.Datab
 	if _, err := run(ctx, answersSQL); err != nil {
 		return errors.Join(ErrNothingClosed, err)
 	}
-	if err := a.editHBA(ctx, inst.Namespace, run, closeHBASQL); err != nil {
+	if _, err := run(context.WithoutCancel(ctx), closeHBASQL); err != nil {
 		return fmt.Errorf("close pg_hba: %w", err)
 	}
 	return endNetworkSessions(ctx, run)
@@ -66,6 +83,11 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 	if err != nil {
 		return err
 	}
+	done, err := a.openingTurn(ctx, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("open the database again: %w", err)
+	}
+	defer done()
 	// By name: a rebuilt database has a new container id.
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
 	if err != nil || !state.Found {
@@ -73,13 +95,10 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 	}
 	// One that is not running fails here, and is tried again once it runs.
 	run := containerSQL(dc, state.ID)
-	if err := a.editHBA(ctx, state.ID, run, reopenHBASQL); err != nil {
-		// A full or broken disk refuses the edit of a file that was never closed. An edit not waited out proves
-		// nothing: a closing one may still be on its way.
-		if ctx.Err() == nil {
-			if open, rerr := isOpen(ctx, run); rerr == nil && open {
-				return nil
-			}
+	if _, err := run(context.WithoutCancel(ctx), reopenHBASQL); err != nil {
+		// A full or broken disk refuses the edit of a file that was never closed.
+		if open, rerr := isOpen(ctx, run); rerr == nil && open {
+			return nil
 		}
 		return fmt.Errorf("open the database again: %w", err)
 	}
@@ -87,31 +106,6 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 		return fmt.Errorf("see the database open again: %w", err)
 	}
 	return nil
-}
-
-// editHBA runs an edit of a container's pg_hba.conf, one at a time and each to its end: an edit given up halfway
-// still happens, and a closing one would then land over a later reopening. ctx ends the caller's wait, not the
-// edit, which ends when the database gets to it, or its container stops or is removed.
-func (a *DockerBackupAdapter) editHBA(ctx context.Context, container string, run superuserSQL, script string) error {
-	slot, _ := a.hbaEdits.LoadOrStore(container, make(chan struct{}, 1))
-	turn := slot.(chan struct{})
-	select {
-	case turn <- struct{}{}:
-	case <-ctx.Done():
-		return fmt.Errorf("an earlier edit of pg_hba has not ended: %w", ctx.Err())
-	}
-	done := make(chan error, 1)
-	go func() {
-		defer func() { <-turn }()
-		_, err := run(context.WithoutCancel(ctx), script)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return fmt.Errorf("the edit of pg_hba has not ended: %w", ctx.Err())
-	}
 }
 
 // isOpen loads pg_hba and reports whether it lets the network in.

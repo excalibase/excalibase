@@ -124,6 +124,11 @@ func failRestore(ctx context.Context, pc *provisioner.ProvisionContext, store st
 	if errors.Is(err, ErrRestoreTargetNotReached) {
 		return ErrRestoreTargetNotReached
 	}
+	// An event of the backup that may have stopped MOCO's replay names a time that works.
+	var lost *onceEventLost
+	if errors.As(err, &lost) {
+		return &RestoreTargetError{lost.sentence()}
+	}
 	// And a replay that stopped: a backup's own time works without one.
 	if errors.Is(err, ErrReplayStalled) {
 		return ErrReplayStalled

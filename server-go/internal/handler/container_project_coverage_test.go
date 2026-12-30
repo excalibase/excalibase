@@ -19,7 +19,7 @@ var errContainerStore = errors.New("store down")
 // brokenProjects fails the reads a test names, and serves the rest from the fake store.
 type brokenProjects struct {
 	*fakestore.Projects
-	failFind, failOrgList, failServices, failDelete bool
+	failFind, failOrgList, failServices, failOrgServices, failDelete bool
 }
 
 func (b brokenProjects) FindProject(ctx context.Context, id string) (*domain.Project, error) {
@@ -41,6 +41,13 @@ func (b brokenProjects) ServicesOfProject(ctx context.Context, id string) ([]dom
 		return nil, errContainerStore
 	}
 	return b.Projects.ServicesOfProject(ctx, id)
+}
+
+func (b brokenProjects) ServicesOfOrg(ctx context.Context, orgID string) (map[string][]domain.ProjectService, error) {
+	if b.failOrgServices {
+		return nil, errContainerStore
+	}
+	return b.Projects.ServicesOfOrg(ctx, orgID)
 }
 
 func (b brokenProjects) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
@@ -143,5 +150,16 @@ func TestAStoreThatCannotAnswerIsA500NotA404(t *testing.T) {
 		if w := f.do(tc.method, tc.path, ""); w.Code != http.StatusInternalServerError {
 			t.Errorf("%s: %d, want 500", name, w.Code)
 		}
+	}
+}
+
+func TestAProjectListWhoseServicesCannotBeReadIsAnErrorNotProjectsWithoutServices(t *testing.T) {
+	f := brokenFixture(t, domain.OrgRoleOwner, brokenProjects{failOrgServices: true})
+	ctx := context.Background()
+	_ = f.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		return w.CreateProject(ctx, &domain.Project{ID: "prj-aaaaaaaaaaaa", OrgID: containerOrg, Name: "Shop"})
+	})
+	if w := f.do(http.MethodGet, "/api/projects", ""); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "Shop") {
+		t.Fatalf("%d %s, want 500 and no project", w.Code, w.Body)
 	}
 }

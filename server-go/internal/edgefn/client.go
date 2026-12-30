@@ -159,7 +159,7 @@ func (c *RuntimeClient) deploy(ctx context.Context, deployReq DeployRequest) (Cr
 	if err != nil {
 		return CronReport{}, fmt.Errorf("marshal deploy body: %w", err)
 	}
-	resp, err := c.send(ctx, http.MethodPost, "/deploy", body, retryTransport)
+	resp, err := c.send(ctx, http.MethodPost, "/deploy", wholeBody(body), retryTransport)
 	if err != nil {
 		return CronReport{}, fmt.Errorf("deploy %s: %w", deployReq.ID, err)
 	}
@@ -202,7 +202,7 @@ func runtimeErrorText(body []byte) string {
 // Invoke calls the function with the given Request shape and returns the
 // Response shape. Caller is responsible for forwarding it to the end user.
 func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeRequest) (*InvokeResponse, error) {
-	body, err := json.Marshal(invokeReq)
+	body, err := invokeBody(invokeReq)
 	if err != nil {
 		return nil, fmt.Errorf("marshal invoke body: %w", err)
 	}
@@ -214,7 +214,7 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 
 	// The function's own status travels inside a 200 answer, so this one is the runtime's refusal.
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("invoke %s: %w", id, ErrRuntimeBusy)
+		return nil, fmt.Errorf("invoke %s: %w", id, busyRefusal(resp.Body))
 	}
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -230,6 +230,7 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 	return &result, nil
 }
 
+// Delete takes a function out of the runtime. One that is not there is removed; any other refusal is an error.
 func (c *RuntimeClient) Delete(ctx context.Context, id string) error {
 	req, err := http.NewRequestWithContext(ctx, "DELETE", c.baseURL+"/delete/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -241,6 +242,9 @@ func (c *RuntimeClient) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("delete %s: %w", id, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("delete %s: the runtime answered %d", id, resp.StatusCode)
+	}
 	return nil
 }
 

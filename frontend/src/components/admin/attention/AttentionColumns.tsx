@@ -6,6 +6,7 @@ import { serverErrorMessage } from '../../../utils/serverError';
 import { formatInstant } from '../../../utils/instant';
 import { relativeTime } from '../../../utils/relativeTime';
 import { InfiniteColumn } from './InfiniteColumn';
+import { HandOver } from './HandOver';
 import { groupRuns, type Run } from './groupRuns';
 
 type PagedQuery<T> = UseInfiniteQueryResult<InfiniteData<CursorPage<T>>, Error>;
@@ -148,6 +149,9 @@ function StuckAccountRow({ item }: { readonly item: StuckAccountBrief }) {
         <p key={`${blocker.kind}-${blocker.projectId ?? blocker.orgId}`} className="break-words text-xs text-bad-text" title={`${blockerName(blocker)}: ${blocker.reason}`}>
           Blocked by {blockerName(blocker)}: {blocker.reason}
         </p>
+      ))}
+      {item.blockers.filter((blocker) => blocker.kind === 'shared_org').map((blocker) => (
+        <HandOver key={blocker.orgId} userId={item.userId} orgId={blocker.orgId} orgName={blocker.orgName} />
       ))}
     </li>
   );

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -64,7 +65,9 @@ func targetIsReplica(r *http.Request, access *custommw.ProjectAccess, replicas s
 	if replicas == nil {
 		return false, errNoReplicaChecker
 	}
-	return replicas.ContainerHoldsReplica(r.Context(), access.Container.ID)
+	return storage.Within(r.Context(), callLookupTimeout, func(ctx context.Context) (bool, error) {
+		return replicas.ContainerHoldsReplica(ctx, access.Container.ID)
+	})
 }
 
 var errNoReplicaChecker = errors.New("nothing is wired to say whether a project holds read replicas")

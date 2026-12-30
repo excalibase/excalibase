@@ -34,7 +34,7 @@ func restGuide(urls map[string]string) map[string]any {
 		"prefer": map[string]string{
 			"count=exact":           "GET adds pagination.total and a Content-Range header. " + countNeedsAggregations,
 			"return=representation": "a write answers with the written rows in data; without it the body is empty",
-			"tx=rollback":           "runs a write and rolls it back: a safe way to try a write with test_api_request",
+			"tx=rollback":           "tries a REST write and rolls it back; a document database refuses this, and max-affected, with 400 and writes nothing",
 		},
 		"responses": map[string]string{
 			"list": `{"data":[...]} ; with Prefer: count=exact {"data":[...],"pagination":{"total":N,"limit":N,"offset":N}} ; with first/after {"data":[...],"pageInfo":{"hasNextPage":bool}}`,

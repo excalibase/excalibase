@@ -58,6 +58,7 @@ var chartPermissions = map[string][]string{
 		"vault:read:projects/*/auth/mfa",
 		"projects:info:read",
 		"email:send",
+		"sessions:end",
 	},
 	svcGraphql: {
 		"vault:read:projects/*/credentials/excalibase_app",
@@ -119,6 +120,7 @@ var platformCalls = []serviceCall{
 	{svcAuth, http.MethodGet, contractHooksSecretPath, "vault:read:projects/proj-a/auth/hooks", "auth hook signing secret (EXC-662)"},
 	{svcAuth, http.MethodGet, contractMFAKeyPath, "vault:read:projects/proj-a/auth/mfa", "auth MFA key (EXC-662)"},
 	{svcAuth, http.MethodPost, "/internal/email/send", "email:send", "auth mail relay"},
+	{svcAuth, http.MethodPost, "/api/ended-sessions", "sessions:end", "auth ends app sign-ins (EXC-1325)"},
 
 	// Every capability token may read its own identity.
 	{svcAuth, http.MethodGet, "/api/auth/me", "self:read", "service credential self-check"},
@@ -157,6 +159,7 @@ var forbiddenCalls = []serviceCall{
 	{svcAuth, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/admin", "", "the project owner's role"},
 	{svcAuth, http.MethodGet, "/api/provision/proj-a/permissions/", "", "the permission document"},
 	{svcAuth, http.MethodPost, "/api/auth/tokens", "", "minting further tokens"},
+	{svcGraphql, http.MethodPost, "/api/ended-sessions", "", "ending sign-ins is the auth service's, not the engine's"},
 	{svcAuth, http.MethodGet, "/api/admin/projects", "", "the platform admin surface"},
 }
 
@@ -187,7 +190,7 @@ func contractRouterWithTokens(t *testing.T, minted map[string][]string) (http.Ha
 	return contractRouterWith(t, "ACTIVE", lists)
 }
 
-func contractRouterWith(t *testing.T, status string, lists map[string][]string) (http.Handler, callers) {
+func contractRouterWith(t *testing.T, status string, lists map[string][]string, tweaks ...func(*handlerDeps)) (http.Handler, callers) {
 	t.Helper()
 	localVault, err := newLocalVault(vault.NewMemoryStore(), true, filepath.Join(t.TempDir(), "unseal.key"), "")
 	if err != nil {
@@ -243,6 +246,9 @@ func contractRouterWith(t *testing.T, status string, lists map[string][]string) 
 		t.Fatalf("NewProjectWakeHandler: %v", err)
 	}
 	deps.projectWakeHandler = wake
+	for _, tweak := range tweaks {
+		tweak(deps)
+	}
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	return buildRouter(cfg, platform, instances, deps), who
 }

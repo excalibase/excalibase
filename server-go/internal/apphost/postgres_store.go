@@ -27,6 +27,9 @@ const uniqueViolation = "23505"
 
 const errMarshalApp = "marshal app: %w"
 
+// statusItIs is the detail of a refused status change.
+const statusItIs = "it is %s"
+
 // PostgresAppStore persists apps in the platform store (the `apps` table).
 //
 // The whole App is stored as a JSON document, the way the edge-function record
@@ -82,7 +85,7 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 	now := time.Now().UTC()
 	app.LifecycleFailure = nil
 	app.Suspension = nil
-	app.StoppedByDeletion = false
+	app.StoppedByDeletion, app.LeftForOwner = false, false
 	app.Version = 1
 	app.CreatedAt = now
 	app.UpdatedAt = now
@@ -307,10 +310,10 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	var createdAt time.Time
 	var status string
 	var failure, suspension, held []byte
-	var stoppedByDeletion bool
+	var stoppedByDeletion, leftForOwner bool
 	err := tx.QueryRow(
-		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false) FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
-		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion)
+		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false), COALESCE((doc->>'leftForOwner')::boolean, false) FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
+		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion, &leftForOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAppNotFound
 	}
@@ -322,13 +325,13 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 		return ErrAppBusy
 	}
 	if version != expectedVersion {
-		return fmt.Errorf("%w: it is at version %d, not %d", ErrAppVersionConflict, version, expectedVersion)
+		return domain.Refuse(ErrAppVersionConflict, "it is at version %d, not %d", version, expectedVersion)
 	}
 	app.Version = version + 1
 	app.CreatedAt = createdAt
 	// Only a finished deploy moves the status; the caller's copy may predate it.
 	app.Status = status
-	app.StoppedByDeletion = stoppedByDeletion
+	app.StoppedByDeletion, app.LeftForOwner = stoppedByDeletion, leftForOwner
 	if err := keepOtherWriters(app, failure, suspension); err != nil {
 		return err
 	}
@@ -385,7 +388,7 @@ func (s *PostgresAppStore) Transition(projectID, id string, from []string, to st
 		return nil, fmt.Errorf("read app for transition: %w", err)
 	}
 	if !slices.Contains(from, status) {
-		return nil, fmt.Errorf("%w: it is %s", ErrAppStatusConflict, status)
+		return nil, domain.Refuse(ErrAppStatusConflict, statusItIs, status)
 	}
 	if err := admitApp(context.Background(), s.budget, tx, projectID, func(context.Context) (planbudget.Size, error) {
 		return growth(blob, blob, to)
@@ -457,7 +460,7 @@ func (s *PostgresAppStore) Delete(projectID, id string) error {
 	case StatusDeleting:
 		return nil
 	default:
-		return fmt.Errorf("%w: it is %s, not being deleted", ErrAppStatusConflict, status)
+		return domain.Refuse(ErrAppStatusConflict, "it is %s, not being deleted", status)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 )
 
@@ -41,7 +42,7 @@ func (s *AppDeployService) imageVolumes(ctx context.Context, projectID, image st
 	}
 	volumes, digest, err := s.volumes.Volumes(ctx, image, cred)
 	if err != nil {
-		return nil, "", fmt.Errorf("read the volumes %s declares: %w", image, err)
+		return nil, "", &imageUnreadError{err: fmt.Errorf("read the volumes %s declares: %w", image, err), own: s.internal.Names(image)}
 	}
 	return volumes, digest, nil
 }
@@ -105,7 +106,7 @@ func (s *AppDeployService) DeployCurrent(ctx context.Context, projectID, appID s
 	// must not be undone by deploying, and recording, the old one.
 	stillNames := func(current *apphost.App) error {
 		if current.Image != app.Image {
-			return fmt.Errorf("%w: its image changed while the deploy was being prepared", apphost.ErrAppVersionConflict)
+			return domain.Refuse(apphost.ErrAppVersionConflict, "its image changed while the deploy was being prepared")
 		}
 		return nil
 	}

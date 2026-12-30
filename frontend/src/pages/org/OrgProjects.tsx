@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { Org } from '../../api/orgs';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { PageHeader } from '../../components/ui/v2/PageParts';
+import { ErrorState } from '../../components/ui/v2/ErrorState';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useInstances } from '../../hooks/useProvisioning';
 import { planLabel } from '../../hooks/useMemberOrgs';
@@ -18,6 +19,7 @@ export function OrgProjects({ org, canCreate }: { readonly org: Org; readonly ca
         actions={canCreate ? <Link to="/provision" className="pri">New project</Link> : undefined}
       />
       {instances.isLoading && <SkeletonTable rows={3} cols={2} />}
+      {instances.isLoadingError && <ErrorState title="Could not load projects" onRetry={() => { void instances.refetch(); }}>Try again in a moment.</ErrorState>}
       {instances.isSuccess && projects.length === 0 && (
         <div className="rounded-[10px] border border-border-primary bg-surface-card p-6 text-[13px]"><p className="text-base font-semibold">No projects yet</p><p className="text-text-secondary">Create one to start adding services.</p></div>
       )}

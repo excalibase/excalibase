@@ -51,6 +51,8 @@ type KubeClient interface {
 	// via GetCRD (they carry a resourceVersion, which Create rejects).
 	UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 	DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error
+	// DeleteCRDUnchanged deletes read only as it was read: a write since then answers with a conflict (EXC-1395).
+	DeleteCRDUnchanged(ctx context.Context, gvr schema.GroupVersionResource, namespace string, read *unstructured.Unstructured) error
 	// DeleteJobWithPods deletes a Job and what it owns; one already gone is not an error.
 	DeleteJobWithPods(ctx context.Context, namespace, name string) error
 	// DeletePod deletes one pod and, with it, the ephemeral volumes it owns;
@@ -378,8 +380,8 @@ type DenoRuntimeSpec struct {
 	// (edgefn.ParseEgressHosts), rendered as the runtime's ALLOWED_HOSTS env
 	// and mirrored into the egress NetworkPolicy. Empty = no egress (EXC-348).
 	AllowedHosts []string
-	// PlatformHosts are the platform's own public hosts (the API), added to
-	// the worker's net permission only; the policy reaches them through Edge.
+	// PlatformHosts are the platform's own public hosts (the API), added to the worker's net permission.
+	// The policy reaches them through Edge, and with CiliumFQDN also by name on 443.
 	PlatformHosts []string
 	// Edge is the public edge's pods, where a call to a platform host lands.
 	Edge EdgePeer

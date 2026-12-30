@@ -239,9 +239,11 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| ViewerAccess | `Read` |
-| DeveloperAccess | `Write` |
-| AdminAccess | `DeclareCollections`, `ListDeclaredCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
+| ViewerAccess | `ListDeclaredCollections`, `Read` |
+| DeveloperAccess | `CheckLiveCollections`, `Write` |
+| AdminAccess | `DeclareCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
+
+The live check (`documentdb/live-check`) needs `documentdb:CheckLiveCollections`, not `documentdb:ListDeclaredCollections`: a custom policy that allows or denies it names the new action.
 
 ### schema
 
@@ -336,6 +338,12 @@ Each holds its actions on `*`. List them with `GET /api/orgs/{orgId}/iam/policie
 
 - The member role routes still work (`PATCH /api/orgs/{orgId}/members/{userId}`). A role change swaps the
   member's org-wide built-in policy.
+- A member change may name the role the caller saw in the member list (`seenRole`: `owner`, `admin`, `developer`,
+  `viewer` or `custom`): in the body of the role `PATCH` and of the policy `POST`, in the query of the two
+  `DELETE`s. A `custom` person's org-wide built-in policy can be named too: `custom`, a colon and the name of
+  the policy, or nothing after the colon for none. When the person holds another role by then, the answer is
+  409 and nothing is changed. Without it the change is made as before. Studio always sends it, except when
+  someone leaves an organization.
 - A person holds at most one org-wide built-in policy. Attaching a second one replaces the first.
 - The accountable owner of an org keeps `OwnerAccess` and never gets a deny. The last Owner cannot be removed.
 

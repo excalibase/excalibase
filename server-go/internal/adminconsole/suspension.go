@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,30 +222,80 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 	if err := s.store.Suspend(ctx, suspension, nil); err != nil {
 		return nil, fmt.Errorf("suspend account: %w", err)
 	}
-	announceFailed := s.announce(ctx, userID, "stop")
-	owned, err := s.store.OwnedApps(ctx, userID)
+	// The account is suspended from here on, so what it runs is stopped even when the admin's request has
+	// ended. Nothing below waits without end: each part has stopLimit of its own.
+	ctx = context.WithoutCancel(ctx)
+	announceFailed, owned, toStop, toReopen, err := s.listAndRecord(ctx, actor, userID, reason)
 	if err != nil {
-		return nil, fmt.Errorf("list the account's apps: %w", err)
+		return nil, err
 	}
-	toStop := appsThatMayRun(owned)
-	if err := s.store.RecordSuspendedApps(ctx, userID, toStop); err != nil {
-		return nil, fmt.Errorf("record the apps to stop: %w", err)
-	}
-	s.record(ctx, actor, AuditActionSuspend, userID, reason)
 
 	result := &Result{UserID: userID, Status: StatusSuspended, AppsStopped: []SuspendedApp{}, AppsRestored: []SuspendedApp{}, AppsFailed: []AppFailure{}}
 	for _, app := range toStop {
-		if _, err := s.apps.StopApp(ctx, app.ProjectID, app.AppID); err != nil {
+		if err := s.stopOwed(ctx, actor, userID, app); err != nil {
 			result.AppsFailed = append(result.AppsFailed, failure(app, err))
 			continue
 		}
 		result.AppsStopped = append(result.AppsStopped, app)
 	}
-	result.ServingFailed = append(announceFailed, s.runSteps(ctx, userID, "stop", func(step ServingStep, projectID string) error {
-		return step.Stop(ctx, projectID)
+	s.endDeploysOfPaused(ctx, actor, userID, owned, toReopen, result)
+	listing, stopListing := context.WithTimeout(ctx, stopLimit)
+	defer stopListing()
+	result.ServingFailed = append(announceFailed, s.runSteps(listing, userID, "stop", func(step ServingStep, projectID string) error {
+		return s.closeStep(ctx, actor, userID, projectID, step, toReopen)
 	})...)
-	s.notify(ctx, user, why, code, result.AppsFailed)
+	last, cancel := context.WithTimeout(ctx, stopLimit)
+	defer cancel()
+	s.notify(last, user, why, code, result.AppsFailed)
 	return result, nil
+}
+
+// listAndRecord is the bookkeeping before the stops: tell the gateways, list the apps, keep the ones an
+// unsuspend starts again, and audit.
+func (s *SuspensionService) listAndRecord(ctx context.Context, actor Actor, userID, reason string) ([]ServingFailure, []OwnedApp, []SuspendedApp, []SuspendedApp, error) {
+	ctx, cancel := context.WithTimeout(ctx, stopLimit)
+	defer cancel()
+	announceFailed := s.announce(ctx, userID, "stop")
+	owned, err := s.store.OwnedApps(ctx, userID)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("list the account's apps: %w", err)
+	}
+	toStop := appsThatMayRun(owned)
+	if err := s.store.RecordSuspendedApps(ctx, userID, toStop); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("record the apps to stop: %w", err)
+	}
+	// An app an earlier suspension stopped reads as paused now, but a release starts it all the same.
+	toReopen, err := s.store.SuspendedApps(ctx, userID)
+	if err != nil {
+		log.Printf("ERROR: suspension: read the apps a release of %s starts again: %v", userID, err)
+	}
+	for _, app := range toStop {
+		if !includes(toReopen, app.ProjectID, app.AppID) {
+			toReopen = append(toReopen, app)
+		}
+	}
+	s.record(ctx, actor, AuditActionSuspend, userID, reason)
+	return announceFailed, owned, toStop, toReopen, nil
+}
+
+// endDeploysOfPaused stops the paused apps too: a deploy still rolling on one
+// would end with it running. None is recorded for the unsuspend, which leaves a
+// paused app paused; only a stop that fails is reported, and a release starts none of them.
+func (s *SuspensionService) endDeploysOfPaused(ctx context.Context, actor Actor, userID string, owned []OwnedApp, toReopen []SuspendedApp, result *Result) {
+	for _, app := range owned {
+		if app.Status != apphost.StatusStopped {
+			continue
+		}
+		var err error
+		if includes(toReopen, app.ProjectID, app.AppID) {
+			err = s.stopOwed(ctx, actor, userID, SuspendedApp{ProjectID: app.ProjectID, AppID: app.AppID, AppName: app.Name, PreviousReplicas: app.Replicas, ProjectName: app.ProjectName})
+		} else {
+			err = s.stopApp(ctx, userID, app.ProjectID, app.AppID, nil)
+		}
+		if err != nil {
+			result.AppsFailed = append(result.AppsFailed, AppFailure{ProjectID: app.ProjectID, AppID: app.AppID, AppName: app.Name, Reason: err.Error()})
+		}
+	}
 }
 
 // AddServingSteps wires what a suspension stops besides apps, and an unsuspend restores.
@@ -304,7 +355,7 @@ func (s *SuspensionService) Unsuspend(ctx context.Context, actor Actor, userID, 
 	// before the guard's short cache has seen the unsuspend.
 	restoreCtx := orgguard.WithPlatformOverride(ctx)
 	result.ServingFailed = append(announceFailed, s.runSteps(restoreCtx, userID, "restore", func(step ServingStep, projectID string) error {
-		return step.Restore(restoreCtx, projectID)
+		return s.openStep(ctx, actor, userID, projectID, step)
 	})...)
 	for _, app := range stopped {
 		held, err := s.heldForCredit(ctx, app)
@@ -383,4 +434,8 @@ func (s *SuspensionService) record(ctx context.Context, actor Actor, action, use
 	if err := s.audit.LogAudit(ctx, entry); err != nil {
 		log.Printf("ERROR: audit %s %s: %v", action, userID, err)
 	}
+}
+
+func includes(apps []SuspendedApp, projectID, appID string) bool {
+	return slices.ContainsFunc(apps, func(app SuspendedApp) bool { return app.ProjectID == projectID && app.AppID == appID })
 }

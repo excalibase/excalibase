@@ -112,7 +112,7 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	w.Header().Set("Retry-After", "5")
-	httpError(w, "the platform is busy; retry shortly", http.StatusServiceUnavailable)
+	httpError(w, domain.MsgPlatformBusy, http.StatusServiceUnavailable)
 	return true
 }
 
@@ -135,6 +135,7 @@ func writeOrgGuardError(w http.ResponseWriter, err error) {
 		return
 	}
 	log.Printf("ERROR: suspended-owner check: %v", err)
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
 	httpError(w, orgguard.ErrCheckUnavailable.Error(), http.StatusServiceUnavailable)
 }
 
@@ -199,9 +200,13 @@ func safeErrorIn(err error, namespaces ...string) string {
 	return msg
 }
 
-// roomText is what a refusal for lack of room reads as: the restore's sentence for a restore, else the
-// refusal's own.
+// roomText is what a refusal for lack of room reads as: the one that names what was asked for, the
+// restore's sentence for a restore, else the refusal's own.
 func roomText(err, refusal error) string {
+	var asked *service.RoomRefusal
+	if errors.As(err, &asked) {
+		return asked.Error()
+	}
 	if errors.Is(err, service.ErrNoRoomToRestore) {
 		return service.ErrNoRoomToRestore.Error()
 	}
@@ -240,7 +245,7 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 	case errors.As(err, &limitErr):
 		httpError(w, limitErr.Error(), http.StatusConflict)
 	case errors.Is(err, storagebudget.ErrExceeded):
-		httpError(w, err.Error(), http.StatusConflict)
+		httpError(w, roomText(err, storagebudget.ErrExceeded), http.StatusConflict)
 	case errors.Is(err, service.ErrNoPodSlots):
 		httpError(w, roomText(err, service.ErrNoPodSlots), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrNotEnoughCapacity):

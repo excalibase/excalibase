@@ -1,9 +1,11 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -451,9 +453,13 @@ func TestMySQLAdapterManualBackupKeepsItsTriggerID(t *testing.T) {
 }
 
 // writablePods is a primary that does what it is told about being read-only, and keeps what it was told.
-type writablePods struct{ statements []string }
+type writablePods struct {
+	statements []string
+	// scheduler is what it answers for event_scheduler, ON when unset; offPod answers OFF whatever it says.
+	scheduler, offPod string
+}
 
-func (p *writablePods) StreamExecInPod(_ context.Context, _, _, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+func (p *writablePods) StreamExecInPod(_ context.Context, _, pod, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
 		raw, err := io.ReadAll(statements)
 		if err != nil {
@@ -463,12 +469,31 @@ func (p *writablePods) StreamExecInPod(_ context.Context, _, _, _ string, cmd []
 		// Read-only after it was turned so, writable otherwise; it has no customer sessions.
 		answer := "0\n"
 		switch {
+		case string(raw) == mysqlSchedulerSQL && pod == p.offPod:
+			answer = "OFF\n"
+		case string(raw) == mysqlSchedulerSQL:
+			answer = cmp.Or(p.scheduler, "ON") + "\n"
 		case strings.Contains(string(raw), "PROCESSLIST"):
 			answer = ""
 		case strings.Contains(string(raw), "SET GLOBAL super_read_only = ON"):
+			answer = "1\n"
+		case string(raw) == mysqlHeldClosedSQL && p.readOnly():
 			answer = "1\n"
 		}
 		_, err = io.WriteString(out, answer)
 		return err
 	})
+}
+
+// readOnly is what the last switch left it.
+func (p *writablePods) readOnly() bool {
+	for _, told := range slices.Backward(p.statements) {
+		switch {
+		case strings.Contains(told, "super_read_only = ON"):
+			return true
+		case strings.Contains(told, "read_only = OFF"):
+			return false
+		}
+	}
+	return false
 }

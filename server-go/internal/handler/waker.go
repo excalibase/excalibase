@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/wakerapi"
@@ -78,10 +79,13 @@ func (h *WakerHandler) requireWaker(next http.Handler) http.Handler {
 			httpError(w, errUnauthorized, http.StatusUnauthorized)
 			return
 		}
-		node, err := h.auth.WakerNode(r.Context(), token)
+		// A waker that hung up still has its wake run to the end, so the check outlives it too.
+		node, err := awaited(context.WithoutCancel(r.Context()), func(ctx context.Context) (string, error) {
+			return h.auth.WakerNode(ctx, token)
+		})
 		if err != nil || node == "" {
 			log.Printf("waker: refused a token: %v", err)
-			httpError(w, errUnauthorized, http.StatusUnauthorized)
+			writeReadRefusal(w, err, http.StatusUnauthorized, errUnauthorized, k8s.ErrWakerTokenRefused)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), wakerNodeKey{}, node)))

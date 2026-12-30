@@ -103,6 +103,11 @@ type Delta func(ctx context.Context) (Size, error)
 // writes its own state change in the same transaction before it commits.
 // A step that only shrinks never reads the usage and always passes.
 func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta) error {
+	return g.admit(ctx, tx, orgID, nil, delta)
+}
+
+// admit is Admit; database is set when the step makes a database.
+func (g *Gate) admit(ctx context.Context, tx Querier, orgID string, database *NewDatabase, delta Delta) error {
 	if !g.Active(ctx) || orgID == "" {
 		return nil
 	}
@@ -119,6 +124,11 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 	if !growsAnything(change) {
 		return nil
 	}
+	return g.decideGrowth(ctx, tx, orgID, database, change)
+}
+
+// decideGrowth refuses a change that grows the org past the ceiling it has now.
+func (g *Gate) decideGrowth(ctx context.Context, tx Querier, orgID string, database *NewDatabase, change Size) error {
 	tier, err := orgTier(ctx, tx, orgID)
 	if err != nil {
 		return err
@@ -140,7 +150,11 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 		return err
 	}
 	if atZero {
-		refusal := decideAtZero(used, change, g.FrozenCeiling(tier, used, ceiling))
+		frozen, err := g.ceilingAtZero(ctx, tx, zeroOrg{id: orgID, tier: tier, services: services, used: used, budget: ceiling}, database)
+		if err != nil {
+			return err
+		}
+		refusal := decideAtZero(used, change, frozen)
 		if err := markNeedsTerms(ctx, tx, orgID, refusal); err != nil {
 			return err
 		}
@@ -404,7 +418,9 @@ func (g *Gate) Report(ctx context.Context, q Querier, orgID string) (Report, err
 			return Report{}, err
 		}
 		if atZero {
-			ceiling = g.FrozenCeiling(tier, report.Used, ceiling)
+			if ceiling, err = g.reportAtZero(ctx, q, zeroOrg{id: orgID, tier: tier, services: services, used: report.Used, budget: ceiling}); err != nil {
+				return Report{}, err
+			}
 		}
 		report.Budget, report.Left = ceiling, ceiling.Sub(report.Used)
 	}

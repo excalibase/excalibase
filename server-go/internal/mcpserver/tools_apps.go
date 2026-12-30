@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -62,6 +63,10 @@ type appView struct {
 	Version          int             `json:"version"`
 	URL              string          `json:"url,omitempty"`
 	Restarts         *appRestarts    `json:"restarts,omitempty"`
+	// StoppedByDeletion: the app ran before a project deletion paused it and nobody has started it since.
+	StoppedByDeletion bool `json:"stoppedByDeletion,omitempty"`
+	// LeftForOwner: that deletion was scheduled, so the platform never starts the app.
+	LeftForOwner bool `json:"leftForOwner,omitempty"`
 }
 
 // diskNote says what an app's disk does not keep (EXC-1326).
@@ -101,6 +106,9 @@ func listApps(ctx context.Context, c *call, in projectArg) (any, error) {
 	if notes := restartNotes(apps); len(notes) > 0 {
 		out["restarted"] = notes
 	}
+	if note := pausedByDeletionNote(apps); note != "" {
+		out["pausedByDeletion"] = note
+	}
 	for i := range apps {
 		// One app's history that cannot be read leaves its status as stored.
 		fresh, err := markNotDeployed(ctx, c, projectID, &apps[i])
@@ -113,6 +121,22 @@ func listApps(ctx context.Context, c *call, in projectArg) (any, error) {
 		}
 	}
 	return out, nil
+}
+
+// pausedByDeletionNote names the apps an undone project deletion left paused; there is no start tool.
+func pausedByDeletionNote(apps []appView) string {
+	var names []string
+	for _, app := range apps {
+		if app.StoppedByDeletion && app.LeftForOwner && app.Status == apphost.StatusStopped {
+			names = append(names, app.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "these apps ran before the project's deletion and are paused: " + strings.Join(names, ", ") +
+		". Nothing starts them by itself. The user presses Start them on the project page in Studio; " +
+		"deploy_app also starts one, with its settings as they are now."
 }
 
 func deployApp(ctx context.Context, c *call, in deployAppArgs) (any, error) {

@@ -22,17 +22,6 @@ export function useEdgeFunctions(projectId: string, enabled = true) {
   });
 }
 
-export function useEdgeFunction(projectId: string, fnId: string) {
-  return useQuery({
-    queryKey: ['edge-function', projectId, fnId],
-    queryFn: async () => {
-      const res = await api.get<EdgeFunction>(`${baseUrl(projectId)}/${fnId}`);
-      return res.data;
-    },
-    enabled: !!projectId && !!fnId,
-  });
-}
-
 export function useCreateEdgeFunction(projectId: string) {
   const qc = useQueryClient();
   return useMutation({

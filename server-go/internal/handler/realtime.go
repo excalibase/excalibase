@@ -147,7 +147,7 @@ func (h *RealtimeHandler) dial(r *http.Request) (*service.RealtimeService, *sql.
 	}
 	inst, err := h.store.FindByProjectID(projectID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("project not found: %w", err)
+		return nil, nil, storage.ReadFailed("the project", err)
 	}
 
 	// Vault path is project-scoped only — no org dimension to guess at.

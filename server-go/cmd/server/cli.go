@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"io"
 	"log"
 	"os"
@@ -143,14 +144,17 @@ type passwordResetStore interface {
 func runPasswordReset(ctx context.Context, store passwordResetStore, username string, out io.Writer) error {
 	user, err := store.FindUserByUsername(ctx, username)
 	if err != nil {
-		return fmt.Errorf("user %q not found: %w", username, err)
+		return storage.ReadFailed(fmt.Sprintf("user %q", username), err)
+	}
+	if user == nil {
+		return fmt.Errorf("user %q not found", username)
 	}
 	passBytes := make([]byte, 16)
 	if _, err := rand.Read(passBytes); err != nil {
 		return fmt.Errorf("generate password: %w", err)
 	}
 	newPassword := hex.EncodeToString(passBytes)
-	hash, err := auth.HashPassword(newPassword)
+	hash, err := auth.HashPassword(context.Background(), newPassword)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}

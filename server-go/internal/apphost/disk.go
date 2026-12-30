@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // AppDisk is one persistent volume an app keeps across restarts, redeploys,
@@ -60,7 +62,7 @@ var (
 func (d AppDisk) Bytes() (int64, error) {
 	bytes, ok := sizeBytes(diskSize, d.Size)
 	if !ok || bytes < MinDiskBytes {
-		return 0, fmt.Errorf("%w: size must be a whole number of mebibytes from 64Mi or of gibibytes up to 99999Gi, such as 500Mi or 10Gi", ErrInvalidDisk)
+		return 0, domain.Refuse(ErrInvalidDisk, "size must be a whole number of mebibytes from 64Mi or of gibibytes up to 99999Gi, such as 500Mi or 10Gi")
 	}
 	return bytes, nil
 }
@@ -106,10 +108,10 @@ func CheckDiskWithinPlan(disk *AppDisk, maxBytes int64) error {
 		return err
 	}
 	if maxBytes < MinDiskBytes {
-		return fmt.Errorf("%w: the plan offers no app disks", ErrDiskAbovePlan)
+		return domain.Refuse(ErrDiskAbovePlan, "the plan offers no app disks")
 	}
 	if size > maxBytes {
-		return fmt.Errorf("%w: the plan allows up to %s and the disk is %s", ErrDiskAbovePlan, FormatDiskSize(maxBytes), disk.Size)
+		return domain.Refuse(ErrDiskAbovePlan, "the plan allows up to %s and the disk is %s", FormatDiskSize(maxBytes), disk.Size)
 	}
 	return nil
 }
@@ -122,26 +124,26 @@ func validateDisk(disk *AppDisk, replicas int) error {
 		return err
 	}
 	if disk.Generation < 0 || disk.Generation > MaxDiskGeneration {
-		return fmt.Errorf("%w: generation %d is out of range", ErrInvalidDisk, disk.Generation)
+		return domain.Refuse(ErrInvalidDisk, "generation %d is out of range", disk.Generation)
 	}
 	if err := validateMountPath(disk.MountPath); err != nil {
 		return err
 	}
 	if replicas > 1 {
-		return fmt.Errorf("%w: an app with a disk runs one copy; set replicas to 0 or 1", ErrInvalidDisk)
+		return domain.Refuse(ErrInvalidDisk, "an app with a disk runs one copy; set replicas to 0 or 1")
 	}
 	return nil
 }
 
 func validateMountPath(mountPath string) error {
 	if len(mountPath) > maxMountPathLength || !validMountPath.MatchString(mountPath) || path.Clean(mountPath) != mountPath {
-		return fmt.Errorf("%w: the mount path must be a clean absolute path of letters, digits and . _ - @ +", ErrInvalidDisk)
+		return domain.Refuse(ErrInvalidDisk, "the mount path must be a clean absolute path of letters, digits and . _ - @ +")
 	}
 	if mountPath == varDirectory || atOrUnderAny(mountPath, systemDirectories) {
-		return fmt.Errorf("%w: %s is at or under a directory that holds the image's own files; mount the disk at a data directory such as /data", ErrInvalidDisk, mountPath)
+		return domain.Refuse(ErrInvalidDisk, "%s is at or under a directory that holds the image's own files; mount the disk at a data directory such as /data", mountPath)
 	}
 	if atOrUnderAny(mountPath, kernelFilesystems) {
-		return fmt.Errorf("%w: %s belongs to the container runtime", ErrInvalidDisk, mountPath)
+		return domain.Refuse(ErrInvalidDisk, "%s belongs to the container runtime", mountPath)
 	}
 	return nil
 }

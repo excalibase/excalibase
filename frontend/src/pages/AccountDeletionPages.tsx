@@ -49,7 +49,7 @@ export function CancelDeletionPage() {
           The deletion is cancelled and your projects are being brought back. Sign in again: your old sessions, tokens and keys stay revoked, so make new ones where you need them.
         </p>
         <p className="text-sm text-text-secondary">
-          Your databases and apps were paused for the deletion and do not start by themselves. After you sign in, open the project and press Resume database on the database, and Start app on each app.
+          Your databases and apps were paused for the deletion and do not start by themselves. After you sign in, open the project, press Resume database, then start the apps that were running with one button. A project without a database has only the button.
         </p>
         <SignInLink />
       </div>
