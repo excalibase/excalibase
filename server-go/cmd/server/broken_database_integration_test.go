@@ -3,8 +3,12 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,6 +18,21 @@ import (
 var driverText = regexp.MustCompile(`dial tcp|read tcp|write tcp|127\.0\.0\.1:\d|connection re|bad connection|pq: |SQLSTATE|sql: |"EOF"|broken pipe`)
 
 const tryAgain = `"service temporarily unavailable; try again"`
+
+// mayBeSaved is what a write reads: it is never invited to be sent again (EXC-1447).
+const mayBeSaved = `"the connection to the database was lost; if you were changing something, check whether the change was applied before repeating it"`
+
+// saysWhatABreakMay holds a broken answer to its method: a read may be sent again, anything else may not.
+func saysWhatABreakMay(method string, got *httptest.ResponseRecorder) bool {
+	body, after := got.Body.String(), got.Header().Get("Retry-After")
+	if got.Code != http.StatusServiceUnavailable {
+		return false
+	}
+	if method == http.MethodGet || method == http.MethodHead {
+		return strings.Contains(body, tryAgain) && after != ""
+	}
+	return strings.Contains(body, mayBeSaved) && after == ""
+}
 
 func (w *pgWorld) answerOf(token, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -25,7 +44,7 @@ func (w *pgWorld) answerOf(token, method, path, body string) *httptest.ResponseR
 }
 
 // brokenAnswer holds the answer to a request whose k-th statement was cut.
-func brokenAnswer(t *testing.T, k int64, cut bool, healthy int, got *httptest.ResponseRecorder) {
+func brokenAnswer(t *testing.T, method string, k int64, cut bool, healthy int, got *httptest.ResponseRecorder) {
 	t.Helper()
 	body := got.Body.String()
 	if driverText.MatchString(body) {
@@ -34,7 +53,7 @@ func brokenAnswer(t *testing.T, k int64, cut bool, healthy int, got *httptest.Re
 	if !cut || (got.Code == healthy && got.Code < 300) {
 		return
 	}
-	if got.Code != http.StatusServiceUnavailable || !strings.Contains(body, tryAgain) || got.Header().Get("Retry-After") == "" {
+	if !saysWhatABreakMay(method, got) {
 		t.Errorf("cut at statement %d: %d (Retry-After %q) %s", k, got.Code, got.Header().Get("Retry-After"), body)
 	}
 }
@@ -66,7 +85,7 @@ func TestADatabaseConnectionThatBreaksAnswersTryAgain(t *testing.T) {
 				got := w.answerOf(token, route.method, route.path, route.body)
 				cut := relay.Cut()
 				relay.Heal()
-				brokenAnswer(t, k, cut, healthy.Code, got)
+				brokenAnswer(t, route.method, k, cut, healthy.Code, got)
 			}
 			if after := w.answerOf(token, route.method, route.path, route.body); after.Code != healthy.Code {
 				t.Errorf("the request after: %d %s, healthy was %d", after.Code, after.Body, healthy.Code)
@@ -117,5 +136,87 @@ func TestARefusedPlatformConnectionAnswersTryAgain(t *testing.T) {
 	relay.Heal()
 	if after := w.answerOf(token, http.MethodGet, path, ""); after.Code != http.StatusOK {
 		t.Errorf("database back: %d %s", after.Code, after.Body)
+	}
+}
+
+// EXC-1447: the write reaches the database and only its answer is lost. It is saved, so the answer says
+// that it may have been and asks to look first; nothing invites a second one.
+func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
+	w, relay, token, org, first := studioWorld(t, 1)
+	rows := func(table string) (n int) {
+		if err := w.store.DB().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, route := range []struct{ name, table, path, body string }{
+		{"project", "projects", "/api/projects", `{"orgId":"` + org + `","name":"lost%d"}`},
+		{"metrics key", "access_tokens", "/api/projects/" + first.key + "/metrics-keys/", `{"name":"lost%d"}`},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			send := func(i int64) *httptest.ResponseRecorder {
+				return w.answerOf(token, http.MethodPost, route.path, fmt.Sprintf(route.body, i))
+			}
+			before := relay.Statements()
+			healthy := send(0)
+			statements := relay.Statements() - before
+			if healthy.Code != http.StatusCreated {
+				t.Fatalf("healthy: %d %s", healthy.Code, healthy.Body)
+			}
+			savedAndRefused := 0
+			// Some runs take a statement or two more than the first did.
+			for k := int64(1); k <= statements+2; k++ {
+				if _, err := w.store.DB().Exec(`DELETE FROM access_tokens WHERE name LIKE 'lost%'`); err != nil {
+					t.Fatal(err)
+				}
+				had := rows(route.table)
+				relay.LoseAnswerAt(k)
+				got := send(k)
+				relay.Heal()
+				if got.Code < 300 {
+					continue
+				}
+				if rows(route.table) > had {
+					savedAndRefused++
+				}
+				if !saysWhatABreakMay(http.MethodPost, got) {
+					t.Errorf("answer %d lost, saved=%v: %d (Retry-After %q) %s", k, rows(route.table) > had,
+						got.Code, got.Header().Get("Retry-After"), got.Body)
+				}
+			}
+			if savedAndRefused == 0 {
+				t.Error("no run saved the row and then lost its answer: the case was not reached")
+			}
+		})
+	}
+}
+
+// EXC-1447: whoever runs the platform reads which request broke and why, without its query.
+func TestTheLogNamesTheRequestAndTheCauseOfABreak(t *testing.T) {
+	w, relay, token, org, _ := studioWorld(t, 1)
+	path := "/api/orgs/" + org + "/members/"
+	cause := regexp.MustCompile(`method=GET path=` + regexp.QuoteMeta(path) + ` last_connection_error=.*(EOF|connection|pipe)`)
+	before := relay.Statements()
+	w.answerOf(token, http.MethodGet, path, "")
+	statements := relay.Statements() - before
+	for k := int64(1); k <= statements; k++ {
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		relay.CutAt(k)
+		got := w.answerOf(token, http.MethodGet, path+"?secret=hunter2", "")
+		relay.Heal()
+		log.SetOutput(os.Stderr)
+		if got.Code != http.StatusServiceUnavailable {
+			t.Fatalf("cut at %d: %d %s", k, got.Code, got.Body)
+		}
+		lines := []string{}
+		for line := range strings.Lines(logged.String()) {
+			if strings.Contains(line, "the platform database broke") {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) != 1 || !cause.MatchString(lines[0]) || strings.Contains(lines[0], "hunter2") {
+			t.Errorf("cut at %d: %q", k, lines)
+		}
 	}
 }

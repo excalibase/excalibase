@@ -121,3 +121,32 @@ func TestManyRequestsOverOneBreakAllSayTryAgain(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1447: only a read is invited to be sent again. A write may have been saved before the break.
+func TestOnlyAReadIsToldToTryAgain(t *testing.T) {
+	const lost = "the connection to the database was lost; if you were changing something, check whether the change was applied before repeating it"
+	for method, read := range map[string]bool{
+		http.MethodGet: true, http.MethodHead: true, http.MethodPost: false, http.MethodPut: false,
+		http.MethodPatch: false, http.MethodDelete: false, http.MethodOptions: false, "PURGE": false,
+	} {
+		var count atomic.Uint64
+		wrapped := TryAgainWhenDatabaseBreaks(count.Load)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			count.Add(1)
+			// A handler's own invitation must not stay on a write.
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		got := httptest.NewRecorder()
+		wrapped.ServeHTTP(got, httptest.NewRequest(method, "/x", nil))
+		after, body := got.Header().Get("Retry-After"), got.Body.String()
+		if got.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d", method, got.Code)
+		}
+		if read && (after != "5" || !strings.Contains(body, "try again")) {
+			t.Errorf("%s: Retry-After %q, %s", method, after, body)
+		}
+		if !read && (after != "" || !strings.Contains(body, lost) || strings.Contains(body, "try again")) {
+			t.Errorf("%s: Retry-After %q, %s", method, after, body)
+		}
+	}
+}

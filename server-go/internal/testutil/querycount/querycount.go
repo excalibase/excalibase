@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // The messages of the Postgres protocol that run a statement: a simple query, and an execute.
@@ -23,9 +24,26 @@ const (
 type Counter struct {
 	statements atomic.Int64
 	// cutAt is the statement at which the database goes away; 0 is never.
-	cutAt atomic.Int64
-	away  atomic.Bool
-	open  sync.Map
+	cutAt  atomic.Int64
+	away   atomic.Bool
+	open   sync.Map
+	loseAt atomic.Int64
+	mute   atomic.Bool
+}
+
+// LoseAnswerAt lets the k-th statement reach the database and throws its answer away.
+func (c *Counter) LoseAnswerAt(k int64) { c.loseAt.Store(c.statements.Load() + k) }
+
+type mutedWriter struct {
+	io.Writer
+	c *Counter
+}
+
+func (m mutedWriter) Write(b []byte) (int, error) {
+	if m.c.mute.Load() {
+		return len(b), nil
+	}
+	return m.Writer.Write(b)
 }
 
 // CutAt makes the database go away as the k-th statement from here is sent: every connection ends and
@@ -38,6 +56,8 @@ func (c *Counter) Cut() bool { return c.away.Load() }
 // Heal brings the database back.
 func (c *Counter) Heal() {
 	c.cutAt.Store(0)
+	c.loseAt.Store(0)
+	c.mute.Store(false)
 	c.away.Store(false)
 }
 
@@ -90,7 +110,7 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 			}
 			counter.open.Store(client, true)
 			counter.open.Store(upstream, true)
-			go func() { _, _ = io.Copy(client, upstream); _ = client.Close() }()
+			go func() { _, _ = io.Copy(mutedWriter{client, counter}, upstream); _ = client.Close() }()
 			go func() { _ = counter.forward(upstream, client); _ = upstream.Close() }()
 		}
 	}()
@@ -113,6 +133,9 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 			if n := c.statements.Add(1); c.cutAt.Load() != 0 && n >= c.cutAt.Load() {
 				c.drop()
 				return io.ErrClosedPipe
+			} else if at := c.loseAt.Load(); at != 0 && n == at {
+				c.mute.Store(true)
+				time.AfterFunc(200*time.Millisecond, c.drop)
 			}
 		}
 		if err := copyMessage(server, client, kind); err != nil {
