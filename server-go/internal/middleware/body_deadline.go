@@ -42,10 +42,11 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// snapshotExportPath is a long route whose answer streams, but whose request body is a few
-// small choices: it keeps the body deadline, which lifts at the end of the body anyway.
-var snapshotExportPath = regexp.MustCompile(`^/api/provision/` + seg + `/snapshot/export$`)
+// smallBodyPaths are long routes that wait or stream in their answer, but whose request body is
+// small: a few choices, or a function call's one megabyte. They keep the body deadline, which
+// lifts at the end of the body anyway.
+var smallBodyPaths = regexp.MustCompile(`^(/api/provision/` + seg + `/snapshot/export|/functions/v1/.*)$`)
 
 func smallBodyOnLongRoute(path string) bool {
-	return snapshotExportPath.MatchString(path)
+	return smallBodyPaths.MatchString(path)
 }

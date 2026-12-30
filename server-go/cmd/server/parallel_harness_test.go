@@ -15,9 +15,12 @@ import (
 )
 
 // Parallel walks sign in at the same moment, and the process's password gate is sized to the machine: a
-// walk would be told the server is busy where it must be told it is refused.
+// walk would be told the server is busy where it must be told it is refused. The binary that a flood test
+// runs as the server keeps the product's own gate.
 func init() {
-	auth.ConfigurePasswordGate(64, time.Minute)
+	if os.Getenv("FLOOD_SERVE_DSN") == "" {
+		auth.ConfigurePasswordGate(64, time.Minute)
+	}
 }
 
 // The route walks send hundreds of thousands of requests and read none of the access log: writing it took
