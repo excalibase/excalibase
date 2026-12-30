@@ -25,8 +25,13 @@ export function ProjectSwitcher() {
   const projectId = useRouteProjectId();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { data: instances = [] } = useInstances();
-  const { containers } = useProjectContainers();
+  const databases = useInstances();
+  const instances = databases.data ?? [];
+  const projects = useProjectContainers();
+  const { containers } = projects;
+  // A list that never arrived: what is shown would be empty or shorter than it is.
+  const unread = databases.isLoadingError || (!projects.loaded && projects.error !== null);
+  const retry = () => { void databases.refetch(); void projects.refetch(); };
   const siblings = useKnownSiblings(projectId);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -57,7 +62,13 @@ export function ProjectSwitcher() {
 
       {open && (
         <div className="absolute top-full left-0 mt-1 w-56 bg-surface-card border border-border-primary rounded-xl shadow-lg z-50 py-1 max-h-64 overflow-y-auto">
-          {instances.length === 0 ? (
+          {unread && (
+            <div role="alert" className="px-3 py-3 text-center text-xs text-bad-text">
+              <p>Could not load projects</p>
+              <button type="button" className="mt-1 underline" onClick={retry}>Try again</button>
+            </div>
+          )}
+          {!unread && instances.length === 0 ? (
             <div className="px-3 py-4 text-center text-xs text-text-tertiary">No projects</div>
           ) : (
             instances.map((inst) => (

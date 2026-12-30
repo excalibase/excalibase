@@ -85,10 +85,7 @@ func (h *ProvisioningHandler) SetDatabaseHomes(homes DatabaseHomes) { h.homes = 
 func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID string, read func([]string) ([]*domain.DatabaseInstance, error)) ([]*domain.DatabaseInstance, error) {
 	orgs, list, err := callerOrgs(ctx, h.orgStore, userID)
 	if err != nil {
-		if errors.Is(err, policyctx.ErrUnreadable) {
-			return nil, err
-		}
-		return []*domain.DatabaseInstance{}, nil // a failed lookup of the caller's orgs lists nothing, as it always did
+		return nil, err // a caller whose orgs cannot be read is not a caller with nothing
 	}
 	homes, err := databaseHomesFor(ctx, list, h.homes)
 	if err != nil {

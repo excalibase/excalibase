@@ -298,7 +298,7 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 	var readErr error
 	filtered, err := h.visibleInstances(r.Context(), user.ID, func(orgIDs []string) ([]*domain.DatabaseInstance, error) {
 		var all []*domain.DatabaseInstance
-		all, readErr = h.svc.InstancesOfOrgs(orgIDs)
+		all, readErr = h.svc.InstancesOfOrgs(r.Context(), orgIDs)
 		return all, readErr
 	})
 	if readErr != nil {

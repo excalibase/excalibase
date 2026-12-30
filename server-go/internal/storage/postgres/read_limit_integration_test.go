@@ -15,8 +15,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// A list a person waits for is answered within ten seconds (EXC-1412).
-const answerWithin = 10 * time.Second
+// A list a person waits for is answered within ten seconds (EXC-1412): the
+// list routes give a request nine (internal/middleware, listDeadline).
+const (
+	answerWithin     = 10 * time.Second
+	listRequestLimit = 9 * time.Second
+)
 
 // quietProxy stands between a store and Postgres and can stop passing bytes
 // while every socket stays open: a database that has gone silent.
@@ -126,7 +130,7 @@ var listReads = []struct {
 	name, table string
 	read        func(*Store) error
 }{
-	{"databases of orgs", "database_instances", func(s *Store) error { _, err := s.FindByOrgs([]string{"o1"}); return err }},
+	{"databases of orgs", "database_instances", func(s *Store) error { _, err := s.FindByOrgs(context.Background(), []string{"o1"}); return err }},
 	{"places of databases", "database_instances", func(s *Store) error { _, err := s.DatabaseHomes(context.Background()); return err }},
 	{"projects of an org", "projects", func(s *Store) error { _, err := s.ProjectsOfOrg(context.Background(), "o1"); return err }},
 	{"services of an org", "projects", func(s *Store) error { _, err := s.ServicesOfOrg(context.Background(), "o1"); return err }},
@@ -196,7 +200,9 @@ func TestFiftyListsAtOnceOfALockedTableAllEnd(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if _, err := store.FindByOrgs([]string{"o1"}); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), listRequestLimit)
+				defer cancel()
+				if _, err := store.FindByOrgs(ctx, []string{"o1"}); err == nil {
 					t.Error("a locked table was read")
 				}
 			}()
@@ -208,7 +214,7 @@ func TestFiftyListsAtOnceOfALockedTableAllEnd(t *testing.T) {
 		return
 	}
 	release()
-	if _, err := store.FindByOrgs([]string{"o1"}); err != nil {
+	if _, err := store.FindByOrgs(context.Background(), []string{"o1"}); err != nil {
 		t.Fatalf("after the lock is gone: %v", err)
 	}
 }
@@ -227,7 +233,7 @@ func proxiedStore(t *testing.T) (*Store, *quietProxy) {
 
 func TestAListReadOfASilentDatabaseEndsAndTheNextOneWorksAgain(t *testing.T) {
 	store, proxy := proxiedStore(t)
-	read := func() error { _, err := store.FindByOrgs([]string{"o1"}); return err }
+	read := func() error { _, err := store.FindByOrgs(context.Background(), []string{"o1"}); return err }
 	if err := read(); err != nil {
 		t.Fatal(err)
 	}
@@ -259,14 +265,12 @@ func TestAListThatBreaksOffInTheMiddleIsAnErrorNotAShorterList(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy.set(false, 20000)
-	got := -1
 	err := ended(t, answerWithin, func() error {
-		projects, err := store.ProjectsOfOrg(context.Background(), "o1")
-		got = len(projects)
+		_, err := store.ProjectsOfOrg(context.Background(), "o1")
 		return err
 	})
-	if !t.Failed() && (err == nil || got != 0) {
-		t.Fatalf("a list cut off answered %d projects, error %v", got, err)
+	if !t.Failed() && !storage.IsUnavailable(err) {
+		t.Fatalf("a list cut off answered with %v", err)
 	}
 }
 
@@ -278,7 +282,7 @@ func TestADatabaseThatRefusesConnectionsIsAnErrorAtOnce(t *testing.T) {
 		_ = c.Close()
 	}
 	proxy.mu.Unlock()
-	err := ended(t, answerWithin, func() error { _, err := store.FindByOrgs([]string{"o1"}); return err })
+	err := ended(t, answerWithin, func() error { _, err := store.FindByOrgs(context.Background(), []string{"o1"}); return err })
 	if !t.Failed() && err == nil {
 		t.Fatal("a refused connection listed databases")
 	}
@@ -294,7 +298,10 @@ func TestWritesAndTransactionsMayWaitLongerThanAListRead(t *testing.T) {
 	release := lockTable(t, store, "long_job")
 	jobs := []func() error{
 		func() error { _, err := store.db.Exec(`INSERT INTO long_job VALUES (1)`); return err },
-		func() error { var id int; return store.db.QueryRow(`INSERT INTO long_job VALUES (2) RETURNING id`).Scan(&id) },
+		func() error {
+			var id int
+			return store.db.QueryRow(`INSERT INTO long_job VALUES (2) RETURNING id`).Scan(&id)
+		},
 		func() error {
 			tx, err := store.db.Begin()
 			if err != nil {
@@ -338,5 +345,19 @@ func TestAHugeListReadSlowlyIsReadWhole(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil || n != 20000 {
 		t.Fatalf("read %d rows: %v", n, err)
+	}
+}
+
+// A caller who is gone, or out of time, ends the read before the limit does.
+func TestAListReadOfASilentDatabaseEndsWithItsRequest(t *testing.T) {
+	store, proxy := proxiedStore(t)
+	proxy.set(true, -1)
+	for range 2 { // the pooled connection, then a new one
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := ended(t, 3*time.Second, func() error { _, err := store.FindByOrgs(ctx, []string{"o1"}); return err })
+		cancel()
+		if !t.Failed() && !storage.IsUnavailable(err) {
+			t.Fatalf("want an unavailable database, got %v", err)
+		}
 	}
 }

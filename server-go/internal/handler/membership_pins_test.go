@@ -237,8 +237,8 @@ func TestPinContainerListFollowsTheCallersOrgs(t *testing.T) {
 	}
 }
 
-// A store error reads as no orgs here: the list is empty, never everyone's.
-func TestPinInstanceListIsEmptyWhenOrgLookupFails(t *testing.T) {
+// A store error is an error (EXC-1412): never an empty list, and never everyone's.
+func TestPinInstanceListIsRefusedWhenOrgLookupFails(t *testing.T) {
 	store, err := storage.NewFileSystemStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +254,11 @@ func TestPinInstanceListIsEmptyWhenOrgLookupFails(t *testing.T) {
 		h := NewProvisioningHandler(service.NewProvisioningService(store, provisioner.NewFactory(), nil), orgs)
 		w := httptest.NewRecorder()
 		h.ListInstances(w, pinRequest(http.MethodGet))
-		if w.Code != 200 || strings.Contains(w.Body.String(), "proj-pin") != wantListed {
+		want := http.StatusOK
+		if orgs.orgsErr != nil {
+			want = http.StatusInternalServerError
+		}
+		if w.Code != want || strings.Contains(w.Body.String(), "proj-pin") != wantListed {
 			t.Fatalf("%d %s", w.Code, w.Body.String())
 		}
 	}
