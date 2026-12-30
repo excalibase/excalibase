@@ -160,7 +160,8 @@ func queryStatsPsql(dbName string, serverVersionNum int, script string) []string
 // runStatsScript runs script on the primary exec reaches and returns its answer.
 func runStatsScript(ctx context.Context, exec roleSQLExecer, inst *domain.DatabaseInstance, script string) (string, error) {
 	database := statsTargetOf(inst).connectTo
-	version := probeServerVersionNum(ctx, exec, database)
+	// Named by the project's database, so the question never goes to that one.
+	version := probeServerVersionNum(ctx, exec, inst.DatabaseName)
 	out, err := exec(ctx, queryStatsPsql(database, version, script), "")
 	if err != nil {
 		return "", fmt.Errorf("run the query statistics script of %s: %w", inst.ProjectID, err)
