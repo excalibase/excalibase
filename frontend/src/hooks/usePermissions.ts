@@ -20,13 +20,20 @@ import {
 
 export const permissionsKey = (projectId: string) => ['permissions', projectId] as const;
 
-/** enabled is false for callers below Developer: the server answers them 403. */
-export function usePermissionDocument(projectId: string, enabled: boolean) {
+// How often a page that shows who reads asks again: another admin may change it.
+const REREAD_MS = 5_000;
+
+/**
+ * enabled is false for callers below Developer: the server answers them 403.
+ * reread keeps a page that stays open true to what the server holds.
+ */
+export function usePermissionDocument(projectId: string, enabled: boolean, reread = false) {
   return useQuery({
     queryKey: permissionsKey(projectId),
     queryFn: () => getPermissionDocument(projectId),
     enabled: !!projectId && enabled,
     staleTime: 10_000,
+    ...(reread ? { refetchInterval: REREAD_MS, refetchOnWindowFocus: 'always' as const } : {}),
   });
 }
 

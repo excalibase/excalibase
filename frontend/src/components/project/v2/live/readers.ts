@@ -33,3 +33,15 @@ export function writeRulesOf(doc: PermissionDocument, table: string): string[] {
   return doc.tables.filter((entry) => entry.table === table)
     .flatMap((entry) => (['insert', 'update', 'delete'] as const).filter((op) => entry[op] !== undefined).map((op) => `${entry.role} ${op}`));
 }
+
+/** The roles whose read rule is for all fields, so it covers one added later. */
+export function readRolesForAllFields(doc: PermissionDocument, table: string): string[] {
+  return doc.tables.filter((entry) => entry.table === table && entry.select?.columns === '*').map((entry) => entry.role);
+}
+
+/** The write rules that cover a field added later, as "role operation". A delete rule names no field. */
+export function writeRulesForAllFields(doc: PermissionDocument, table: string): string[] {
+  const covering = doc.tables.filter((entry) => entry.table === table)
+    .flatMap((entry) => (['insert', 'update'] as const).filter((op) => entry[op]?.columns === '*').map((op) => `${entry.role} ${op}`));
+  return writeRulesOf(doc, table).filter((rule) => covering.includes(rule));
+}

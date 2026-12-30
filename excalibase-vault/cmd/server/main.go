@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/excalibase/excalibase-vault/internal/handler"
 	"github.com/excalibase/provisioning-poc/pkg/kmsseal"
@@ -64,9 +65,15 @@ func main() {
 
 	addr := fmt.Sprintf(":%s", port)
 	log.Printf("Excalibase vault starting on %s", addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
+	if err := newServer(addr, r).ListenAndServe(); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
+}
+
+// newServer bounds the size and the time of request headers, which are read
+// before anybody is identified (EXC-1449); as the platform server's httplimit.
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10}
 }
 
 func corsMiddleware(origins string) func(http.Handler) http.Handler {

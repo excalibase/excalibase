@@ -2,10 +2,10 @@ package main
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
 
@@ -16,12 +16,14 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 	public = &http.Server{
 		Addr:              ":" + cfg.PublicPort,
 		Handler:           clientaddr.Middleware(cfg.TrustedProxyCIDRs)(router),
-		ReadHeaderTimeout: 30 * time.Second,
+		ReadHeaderTimeout: httplimit.HeaderTime,
+		MaxHeaderBytes:    httplimit.HeaderBytes,
 	}
 	internal = &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           clientaddr.Middleware(nil)(custommw.MarkInternalListener(router)),
-		ReadHeaderTimeout: 30 * time.Second,
+		ReadHeaderTimeout: httplimit.HeaderTime,
+		MaxHeaderBytes:    httplimit.HeaderBytes,
 	}
 	return public, internal
 }

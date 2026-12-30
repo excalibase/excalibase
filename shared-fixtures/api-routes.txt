@@ -352,6 +352,7 @@ PATCH /api/projects/{projectId}/sites/{siteId}/
 PATCH /api/projects/{projectId}/storage/tus
 PATCH /api/projects/{projectId}/storage/tus/*
 PATCH /api/provision/{projectId}/deletion-protection
+PATCH /api/provision/{projectId}/documentdb/collections/{collection}
 PATCH /api/schema/{projectId}/tables/{tableName}
 PATCH /api/schema/{projectId}/tables/{tableName}/columns/{columnName}
 PATCH /api/schema/{projectId}/tables/{tableName}/rows

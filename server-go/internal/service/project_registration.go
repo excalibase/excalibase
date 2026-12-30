@@ -94,6 +94,7 @@ func (s *ProvisioningService) CarryRestoredSettings(ctx context.Context, pc *pro
 // satisfies it.
 type ProjectEventPublisher interface {
 	PublishPolicyChange(ctx context.Context, evt domain.PolicyChangeEvent)
+	ConfirmedPublisher
 }
 
 // RegistrationOptions tunes how a project's credentials are established.
