@@ -1,7 +1,6 @@
 package edgefn
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,15 +79,17 @@ func (c *RuntimeClient) SetRetryBudget(budget time.Duration) {
 
 // send performs the request, retrying transport failures the policy allows
 // with a capped backoff until the client's budget or ctx runs out.
-func (c *RuntimeClient) send(ctx context.Context, method, path string, body []byte, policy retryPolicy) (*http.Response, error) {
+func (c *RuntimeClient) send(ctx context.Context, method, path string, body requestBody, policy retryPolicy) (*http.Response, error) {
 	deadline := time.Now().Add(c.retryBudget)
 	wait := c.retryBase
 	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body.open())
 		if err != nil {
 			return nil, fmt.Errorf(errCreateRequest, err)
 		}
 		c.setHeaders(req)
+		req.ContentLength = body.length
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(body.open()), nil }
 		resp, err := c.do(req)
 		if err == nil {
 			return resp, nil
