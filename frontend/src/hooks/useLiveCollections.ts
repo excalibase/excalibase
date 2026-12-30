@@ -8,8 +8,12 @@ import { useProjectRead } from './useProjectGate';
 
 const liveKey = (projectId: string) => ['live-collections', projectId] as const;
 
-export function useDeclaredCollections(projectId: string, enabled: boolean) {
-  return useQuery({ queryKey: [...liveKey(projectId), 'declared'], queryFn: () => getDeclaredCollections(projectId), enabled });
+/** reread asks the server again even when the list was read a moment ago. */
+export function useDeclaredCollections(projectId: string, enabled: boolean, reread = false) {
+  return useQuery({
+    queryKey: [...liveKey(projectId), 'declared'], queryFn: () => getDeclaredCollections(projectId), enabled,
+    ...(reread ? { refetchOnMount: 'always' as const } : {}),
+  });
 }
 
 export function useLiveCheck(projectId: string, enabled: boolean) {

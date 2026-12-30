@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { DeclaredCollection, FieldChange } from '../../../../api/liveCollections';
 import { useDocumentSample } from '../../../../hooks/useDocuments';
-import { useChangeFields } from '../../../../hooks/useLiveCollections';
+import { useChangeFields, useDeclaredCollections } from '../../../../hooks/useLiveCollections';
 import { MAX_FIELDS, proposeFields, type ProposedField } from '../../../../utils/collectionFields';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { AddField, FieldRow } from './fieldRows';
@@ -63,11 +63,15 @@ function Editor({ projectId, collection, proposed, onDone }: Omit<Props, 'databa
 // only offers more fields: without one the declared ones can still be changed.
 export function FieldsForm(props: Props) {
   const sample = useDocumentSample({ projectId: props.projectId, database: props.database, collection: props.collection.name });
-  if (!sample.data && !sample.isError) return <p className="text-[13px] text-text-tertiary">Reading a sample…</p>;
+  // The page may be old: the fields are read again before they can be changed.
+  const declared = useDeclaredCollections(props.projectId, true, true);
+  const collection = declared.data?.find((c) => c.name === props.collection.name);
+  if (declared.isError) return <p role="alert" className="text-[13px] text-bad-text">{serverErrorMessage(declared.error, 'The fields could not be read')}</p>;
+  if (!declared.isFetchedAfterMount || !collection || (!sample.data && !sample.isError)) return <p className="text-[13px] text-text-tertiary">Reading the fields…</p>;
   return (
     <>
       {sample.isError && <p className="text-xs text-warn-text">No sample could be read, so only the declared fields are listed.</p>}
-      <Editor {...props} proposed={sample.data ? proposeFields(sample.data).fields : []} />
+      <Editor {...props} collection={collection} proposed={sample.data ? proposeFields(sample.data).fields : []} />
     </>
   );
 }

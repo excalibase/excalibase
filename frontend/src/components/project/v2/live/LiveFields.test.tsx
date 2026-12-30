@@ -77,6 +77,21 @@ describe('the fields of a live collection', () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith(ORDERS, { add: { mine: 'string' }, remove: [] }));
   });
 
+  test('a panel opened on an old page lists what the server holds now', async () => {
+    await open();
+    plane.routes[DECLARED] = orders({ title: 'string', total: 'int', theirs: 'string' });
+    await userEvent.click(screen.getByRole('button', { name: 'Fields of orders' }));
+    expect(await screen.findByRole('checkbox', { name: /theirs/ })).toBeChecked();
+  });
+
+  test('fields that cannot be read again are not offered for saving', async () => {
+    await open();
+    plane.failing.add(DECLARED);
+    await userEvent.click(screen.getByRole('button', { name: 'Fields of orders' }));
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Save fields' })).not.toBeInTheDocument();
+  });
+
   test('a sample that cannot be read still lets the declared fields be changed', async () => {
     plane.failing.add(SAMPLE);
     await openFields();
