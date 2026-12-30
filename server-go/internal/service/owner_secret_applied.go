@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgscram"
@@ -68,8 +69,14 @@ func (s *ProvisioningService) storedOwnerVerifier(ctx context.Context, inst *dom
 		return "", err
 	}
 	query := "SELECT rolpassword FROM pg_authid WHERE rolname = ANY (" + textArraySQL([]string{username}) + ")"
-	out, err := askProjectDatabase(ctx, s.roleSQLExecer(inst.Namespace, primary), inst.DatabaseName,
-		superuserProbeCommand(inst.DatabaseName, query))
+	command := stdinProbeCommand(inst.DatabaseName)
+	// psql exits 0 on half a script, so the answer counts only with the script's end.
+	out, err := dbscript.Psql(ctx, query, func(ctx context.Context, script string) (string, error) {
+		exec := s.roleSQLExecer(inst.Namespace, primary)
+		return pastOwnersTimeout(ctx, exec, inst.DatabaseName, func(versionNum int) (string, error) {
+			return exec(ctx, atVersion(command, inst.DatabaseName, versionNum), script)
+		})
+	})
 	if err != nil {
 		return "", fmt.Errorf("read the stored password of the owner: %w", withoutVerifiers(err))
 	}

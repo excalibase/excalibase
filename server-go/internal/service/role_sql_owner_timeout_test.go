@@ -162,19 +162,27 @@ func TestReaderFenceQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 func TestStoredOwnerPasswordQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 	sim := newOwnerRoleSim(t, appBootstrap())
 	sim.h.kube.ExecAnswer = func(cmd []string) (string, error) {
-		joined := strings.Join(cmd, " ")
-		if strings.Contains(joined, "server_version_num") {
+		if isProbe(cmd) {
 			return "170004", nil
-		}
-		if strings.Contains(joined, "rolpassword") && !strings.Contains(joined, noTimeoutOption) {
-			return "", errCutOff
 		}
 		return sim.answer(cmd)
 	}
+	sim.h.svc.k8sClient = ownerCutsReads{sim.h.kube}
 	sim.reset(t)
 	if sim.rehashes != 1 {
 		t.Fatalf("the reset answered without seeing the re-hash (%d)", sim.rehashes)
 	}
+}
+
+// ownerCutsReads is a pod on 17 whose owner cuts off a read of the stored
+// password that leaves transaction_timeout on.
+type ownerCutsReads struct{ *k8s.MockClient }
+
+func (o ownerCutsReads) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
+	if strings.Contains(stdin, "rolpassword") && !strings.Contains(strings.Join(cmd, " "), noTimeoutOption) {
+		return "", errCutOff
+	}
+	return o.MockClient.ExecInPodStdin(ctx, namespace, pod, container, cmd, stdin)
 }
 
 // The question fails: nothing is guessed, the repair's own failure is returned

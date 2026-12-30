@@ -203,6 +203,11 @@ func superuserProbeCommand(dbName, statement string) []string {
 	return []string{"psql", "-X", "-tA", "-U", "postgres", "-d", superuserConninfo(dbName, 0), "-c", statement}
 }
 
+// stdinProbeCommand is superuserProbeCommand for a script on stdin, which stops at its first error.
+func stdinProbeCommand(dbName string) []string {
+	return []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", "postgres", "-d", superuserConninfo(dbName, 0), "-f", "-"}
+}
+
 // Tags that start the probe's two answer lines. A stored verifier line starts
 // with a role name, which can never begin with a tilde the platform chose.
 const (

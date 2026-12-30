@@ -71,7 +71,7 @@ func (c *platformSchemaCase) repair(t *testing.T, exec roleSQLExecer) error {
 // repair, and the two questions after it.
 func (c *platformSchemaCase) askAndRepair(t *testing.T, exec roleSQLExecer) error {
 	ctx := context.Background()
-	if version := probeServerVersionNum(ctx, exec, "app"); version < transactionTimeoutMinVersion {
+	if probeServerVersionNum(ctx, exec, "app") < transactionTimeoutMinVersion {
 		return errors.New("the version question was not answered")
 	}
 	inst := &domain.DatabaseInstance{DatabaseName: "app", Username: customerOwner}
