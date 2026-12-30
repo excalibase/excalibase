@@ -51,7 +51,7 @@ var largeBodies = []largeBody{
 	// ctx.scheduler: a mutation's calls and their arguments.
 	large(ScheduleBodyLimit, `/internal/runtime/projects/`+seg+`/scheduler`, http.MethodPost),
 	// Migrations: SQL files, sent one or many at a time.
-	{longRoute: route(`/api/provision/`+seg+`/migrations/(pending)?`, http.MethodPost), limit: MigrationBodyLimit, readHere: true},
+	{longRoute: route(`/api/provision/`+seg+`/migrations(/(pending)?)?`, http.MethodPost), limit: MigrationBodyLimit, readHere: true},
 }
 
 func largeBodyFor(method, path string) (largeBody, bool) {
@@ -123,4 +123,10 @@ func BoundBody(signedIn func(*http.Request) bool) func(http.Handler) http.Handle
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// readAhead is whether a signed-in caller's body is read here, before the route's own handler.
+func readAhead(method, path string) bool {
+	rule := bodyRuleFor(method, path)
+	return rule.readHere && !rule.ownAnswer
 }
