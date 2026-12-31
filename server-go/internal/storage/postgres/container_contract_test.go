@@ -402,19 +402,16 @@ func TestEveryContainerKeyHasALeadingIndex(t *testing.T) {
 }
 
 // The seed default is made by the test harness only. After the harness lets go, a migrated database has no trigger of that name and no
-// trigger of any kind on a container table, and no migration file mentions it.
+// migration file mentions it. Nor has a container table any other trigger, so that nothing in the database fills a container for the
+// code (EXC-945). One is allowed: app_forget_stopper (EXC-1441) only takes the name of who stopped an app out of its record once the
+// app leaves the paused states, so that this also happens when the server that starts it does not know the name.
 func TestNoSeedTriggerExistsInAMigratedDatabase(t *testing.T) {
 	store := strictStore(t)
 	if got := syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = 'test_seed_container_id'`); got != 0 {
 		t.Errorf("%d seed triggers exist after the harness dropped them", got)
 	}
-	for _, table := range contractTables() {
-		if table == "database_instances" {
-			continue
-		}
-		if got := syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal`, table); got != 0 {
-			t.Errorf("%s still has %d triggers", table, got)
-		}
+	for _, other := range otherContainerTriggers(t, store) {
+		t.Errorf("a container table has a trigger that is not allowed: %s", other)
 	}
 	entries, err := migrationsFS.ReadDir("migrations")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.UserRef, error) {
@@ -95,6 +96,12 @@ func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Susp
 			suspension.UserID, suspension.Email, suspension.Reason, string(suspension.Code), suspension.At); err != nil {
 			return fmt.Errorf("record suspension: %w", err)
 		}
+		if err := noteAccountWorkTx(ctx, tx, storage.DueAccountClose, suspension.UserID, adminconsole.FinishQuiet); err != nil {
+			return err
+		}
+		if err := startOver(ctx, tx, suspension.UserID); err != nil {
+			return err
+		}
 		return recordSuspendedApps(ctx, tx, suspension.UserID, apps)
 	})
 }
@@ -102,7 +109,7 @@ func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Susp
 // RecordSuspendedApps keeps the apps a suspension is about to stop, with their replicas. On an account released
 // meanwhile a running app is not recorded: a row left behind would start it at a later release.
 func (a *AdminConsole) RecordSuspendedApps(ctx context.Context, userID string, apps []adminconsole.SuspendedApp) error {
-	return a.inTx(ctx, func(tx *sql.Tx) error {
+	return a.onAccount(ctx, userID, func(tx *sql.Tx, _ bool) error {
 		return recordSuspendedApps(ctx, tx, userID, apps)
 	})
 }
@@ -208,15 +215,19 @@ func UnsuspendInTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspensions WHERE user_id = $1`, userID); err != nil {
 		return fmt.Errorf("remove suspension: %w", err)
 	}
-	return nil
+	if err := startOver(ctx, tx, userID); err != nil {
+		return err
+	}
+	return noteAccountWorkTx(ctx, tx, storage.DueAccountOpen, userID, adminconsole.FinishQuiet)
 }
 
 func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]adminconsole.SuspendedApp, error) {
 	rows, err := a.db.QueryContext(ctx, `
-		SELECT sa.project_id, sa.app_id, sa.app_name, sa.previous_replicas, COALESCE(di.project_name, pc.name, '')
+		SELECT sa.project_id, sa.app_id, sa.app_name, sa.previous_replicas, COALESCE(di.project_name, pc.name, ''),
+			GREATEST(0, EXTRACT(EPOCH FROM sa.start_after - clock_timestamp())), sa.failed_starts, sa.refused_starts
 		FROM abuse_suspension_apps sa LEFT JOIN database_instances di ON di.project_id = sa.project_id
 		LEFT JOIN projects pc ON pc.id = COALESCE(sa.container_id, di.container_id)
-		WHERE sa.user_id = $1 ORDER BY sa.project_id, sa.app_id`, userID)
+		WHERE sa.user_id = $1 AND sa.start_after IS DISTINCT FROM 'infinity' ORDER BY sa.project_id, sa.app_id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -224,9 +235,11 @@ func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]admi
 	out := []adminconsole.SuspendedApp{}
 	for rows.Next() {
 		var app adminconsole.SuspendedApp
-		if err := rows.Scan(&app.ProjectID, &app.AppID, &app.AppName, &app.PreviousReplicas, &app.ProjectName); err != nil {
+		var rest float64
+		if err := rows.Scan(&app.ProjectID, &app.AppID, &app.AppName, &app.PreviousReplicas, &app.ProjectName, &rest, &app.Failed, &app.Refused); err != nil {
 			return nil, err
 		}
+		app.Rest = time.Duration(rest * float64(time.Second))
 		out = append(out, app)
 	}
 	return out, rows.Err()
@@ -234,9 +247,14 @@ func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]admi
 
 // ForgetSuspendedApp keeps the row while the account is suspended: a suspension made since needs it for its release.
 func (a *AdminConsole) ForgetSuspendedApp(ctx context.Context, userID, projectID, appID string) error {
-	_, err := a.db.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3
-		AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`, userID, projectID, appID)
-	return err
+	return a.onAccount(ctx, userID, func(tx *sql.Tx, suspended bool) error {
+		if suspended {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3`,
+			userID, projectID, appID)
+		return err
+	})
 }
 
 // OwnerSuspendedOrgs returns the ids of orgs whose owner is suspended, so a
