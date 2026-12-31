@@ -210,8 +210,10 @@ func hostMySQLLoadScript(load hostMySQLLoad) string {
 	if len(load.binlogs) > 0 {
 		dump, pastEvents = dump+` | once_events_kept`, hostMySQLOnceEventsShell+mysqlPastEventsShell
 	}
+	// The client has the same options as the cluster's restore, so text comes
+	// back unchanged.
 	script := `set -euo pipefail
-client=(mysql --socket=` + provisioner.MySQLSocket + ` -uroot --max-allowed-packet=1073741824)
+client=(mysql --binary-mode --socket=` + provisioner.MySQLSocket + ` -uroot --max-allowed-packet=1073741824)
 "${client[@]}" -e "RESET BINARY LOGS AND GTIDS"
 ` + pastEvents + `
 ` + hostMySQLEventsOffShell + `

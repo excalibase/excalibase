@@ -62,6 +62,10 @@ func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
 
 	db := hostMySQL(ctx, t, docker, result.Namespace, passwords.Admin)
 	execAll(ctx, t, db, "CREATE TABLE notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)", insertNotes(100))
+	execAll(ctx, t, db, "CREATE PROCEDURE count_notes()\n"+routineText)
+	if body := routineBody(ctx, t, docker, result.Namespace, passwords.Admin); body != routineText {
+		t.Fatalf("stored routine body %q, want %q", body, routineText)
+	}
 	first, err := adapter.TriggerManual(ctx, inst)
 	if err != nil {
 		t.Fatalf("first backup: %v", err)
@@ -83,6 +87,9 @@ func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
 	if rows := countNotes(ctx, t, docker, restored.Host, passwords.Admin); rows != 150 {
 		t.Fatalf("restored to %s: %d rows, want 150", point, rows)
 	}
+	if body := routineBody(ctx, t, docker, restored.Host, passwords.Admin); body != routineText {
+		t.Errorf("restored routine body %q, want %q", body, routineText)
+	}
 
 	target, err := adapter.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: first.ID})
 	if err != nil {
@@ -93,6 +100,9 @@ func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
 	}
 	if rows := countNotes(ctx, t, docker, inst.Namespace, passwords.Admin); rows != 100 {
 		t.Fatalf("in place: %d rows, want 100", rows)
+	}
+	if body := routineBody(ctx, t, docker, inst.Namespace, passwords.Admin); body != routineText {
+		t.Errorf("in place: routine body %q, want %q", body, routineText)
 	}
 	if due, err := adapter.BackupDue(ctx, inst); err != nil || !due {
 		t.Fatalf("a rebuilt server is due a backup: %v %v", due, err)
@@ -178,6 +188,20 @@ func TestHostMySQLShippedBinlogsReachPastTheLastBackup(t *testing.T) {
 	if err := adapter.CheckRestoreTarget(ctx, inst, domain.RestoreRequest{TargetTime: late}); err == nil {
 		t.Fatal("a point after the last ship was accepted")
 	}
+}
+
+// routineText is the text of a stored routine; a restore gives it back byte for byte.
+const routineText = "BEGIN\r\n  SELECT COUNT(*) FROM notes;\r\nEND"
+
+func routineBody(ctx context.Context, t *testing.T, docker *provisioner.RealDockerClient, container, password string) string {
+	t.Helper()
+	db := hostMySQL(ctx, t, docker, container, password)
+	defer db.Close()
+	var body string
+	if err := db.QueryRowContext(ctx, "SELECT ROUTINE_DEFINITION FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = 'shop' AND ROUTINE_NAME = 'count_notes'").Scan(&body); err != nil {
+		t.Fatalf("read the routine in %s: %v", container, err)
+	}
+	return body
 }
 
 func insertNotes(count int) string {
