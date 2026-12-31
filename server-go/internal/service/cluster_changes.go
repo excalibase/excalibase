@@ -476,7 +476,7 @@ func (s *ProvisioningService) databasesSize(ctx context.Context, inst *domain.Da
 		return nil
 	}
 	out, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, primary, "postgres",
-		[]string{"psql", "-U", "postgres", "-tAc", "SELECT sum(pg_database_size(datname)) FROM pg_database"})
+		[]string{"psql", "-U", "postgres", "-d", superuserConnection, "-tAc", "SELECT sum(pg_database_size(datname)) FROM pg_database"})
 	if err != nil {
 		log.Printf("WARN: read database size for %s: %v", inst.ProjectID, err)
 		return nil

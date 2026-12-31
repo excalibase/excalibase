@@ -96,7 +96,7 @@ func (s *ProvisioningService) waitForPeerLine(ctx context.Context, inst *domain.
 	deadline := time.Now().Add(wait.timeout)
 	for {
 		out, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, "postgres",
-			[]string{"psql", "-U", "postgres", "-d", "postgres", "-tA", "-v", "ON_ERROR_STOP=1", "-f", "-"},
+			[]string{"psql", "-U", "postgres", "-d", superuserConnection, "-tA", "-v", psqlStopOnError, "-f", "-"},
 			peerLineLoadedSQL(username)+"\n")
 		if err == nil && strings.TrimSpace(out) == "t" {
 			return nil

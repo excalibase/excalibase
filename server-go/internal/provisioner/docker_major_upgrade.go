@@ -82,12 +82,15 @@ fi
 `
 }
 
+// pinnedPsql gives every psql of a script a fixed search path.
+const pinnedPsql = "export PGOPTIONS='-c search_path=pg_catalog,pg_temp'\n"
+
 const showHBA = `$(psql -X -U ` + defaultPostgresSuperuser + ` -d postgres -tAc 'SHOW hba_file')`
 
 // FenceScript refuses network connections to the running server and ends
 // the ones it has, so nothing is written after the dump starts.
 func FenceScript() string {
-	return "set -eu\n" + hbaPrepend(showHBA, upgradeFenceLine) +
+	return "set -eu\n" + pinnedPsql + hbaPrepend(showHBA, upgradeFenceLine) +
 		`psql -X -U ` + defaultPostgresSuperuser + ` -d postgres -tAc 'SELECT pg_reload_conf()' >/dev/null
 psql -X -U ` + defaultPostgresSuperuser + ` -d postgres -tAc "SELECT count(pg_catalog.pg_terminate_backend(pid)) FROM pg_catalog.pg_stat_activity WHERE pid <> pg_catalog.pg_backend_pid() AND backend_type = 'client backend' AND client_addr IS NOT NULL" >/dev/null
 `
@@ -96,7 +99,7 @@ psql -X -U ` + defaultPostgresSuperuser + ` -d postgres -tAc "SELECT count(pg_ca
 // UnfenceScript lets network connections in again.
 func UnfenceScript() string {
 	return `set -eu
-hba=` + showHBA + `
+` + pinnedPsql + `hba=` + showHBA + `
 grep -vxF '` + upgradeFenceLine + `' "$hba" > "$hba.excalibase" || true
 cat "$hba.excalibase" > "$hba"
 rm -f "$hba.excalibase"
@@ -182,7 +185,7 @@ done < ` + UpgradeDatabasesFile + `
 if grep 'ERROR:' "$log" | grep -vqF 'role "` + defaultPostgresSuperuser + `" already exists'; then
   fail "the dump did not load: $(grep -c 'ERROR:' "$log") error(s)"
 fi
-psql -X -q -v ON_ERROR_STOP=1 -U ` + defaultPostgresSuperuser + ` -d postgres \
+PGOPTIONS='-c search_path=pg_catalog,pg_temp' psql -X -q -v ON_ERROR_STOP=1 -U ` + defaultPostgresSuperuser + ` -d postgres \
   -c "ALTER SYSTEM SET wal_level = 'logical'" \
   -c "ALTER SYSTEM SET archive_mode = 'on'" \
   -c "ALTER SYSTEM SET archive_command = ` + strings.ReplaceAll(quoteSQLString(walArchiveCommand), `"`, `\"`) + `" \

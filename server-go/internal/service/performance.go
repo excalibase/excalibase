@@ -211,7 +211,7 @@ func (s *PerformanceService) GetWaitEvents(ctx context.Context, projectID string
 }
 
 func (s *PerformanceService) execSQL(ctx context.Context, inst *domain.DatabaseInstance, sql string) (string, error) {
-	cmd := []string{"psql", "-U", "postgres", "-t", "-A", "-c", sql}
+	cmd := []string{"psql", "-U", "postgres", "-d", superuserConnection, "-t", "-A", "-c", sql}
 	if inst.DeploymentMode == domain.ModeDocker {
 		if s.docker == nil {
 			return "", ErrPerformanceUnavailable

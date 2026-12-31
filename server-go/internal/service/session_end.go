@@ -30,7 +30,7 @@ var walPosition = regexp.MustCompile(`^[0-9A-F]{1,8}/[0-9A-F]{1,8}$`)
 
 // sessionPsql runs a script as the superuser in the maintenance database:
 // pg_stat_activity covers every database, and the customer cannot set options on this one.
-var sessionPsql = []string{"psql", "-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres", "-f", "-"}
+var sessionPsql = []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-f", "-"}
 
 // SetFeatures gives the service the dark-feature switches it consults.
 func (s *ProvisioningService) SetFeatures(flags features.Flags) {

@@ -158,7 +158,7 @@ func isSegmentAtOrAfter(archived, segment string) bool {
 }
 
 func (g *ArchivedWALGuard) psql(ctx context.Context, namespace, pod string, statements ...string) (string, error) {
-	cmd := []string{"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tAX"}
+	cmd := []string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-v", psqlStopOnError, "-tAX"}
 	for _, statement := range statements {
 		cmd = append(cmd, "-c", statement)
 	}

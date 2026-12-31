@@ -19,7 +19,7 @@ const logLinePrefixSetting = "log_line_prefix=" + SingleHostLogLinePrefix
 // SetLogLinePrefix gives a running container made before the prefix it is now started with, by a reload, and
 // reports whether it had to.
 func (p *DockerPostgreSQLProvisioner) SetLogLinePrefix(ctx context.Context, containerID string) (bool, error) {
-	psql := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", guardDatabase, "-f", "-"}
+	psql := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", maintenanceConninfo, "-f", "-"}
 	current, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, "SELECT pg_catalog.current_setting('log_line_prefix');")
 	if err != nil {
 		return false, fmt.Errorf("read log_line_prefix: %w", err)

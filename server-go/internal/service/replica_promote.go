@@ -316,7 +316,7 @@ func (s *ProvisioningService) queryPrimary(ctx context.Context, inst *domain.Dat
 		return "", err
 	}
 	out, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, primary, postgresContainer,
-		[]string{"psql", "-U", defaultPostgresSuperuser, "-X", "-t", "-A", "-c", statement})
+		[]string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-X", "-t", "-A", "-c", statement})
 	return strings.TrimSpace(out), err
 }
 

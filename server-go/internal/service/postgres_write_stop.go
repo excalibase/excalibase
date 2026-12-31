@@ -18,7 +18,8 @@ import (
 
 // superuserConnection gives up on a database that takes a connection and never answers it, so that no psql
 // stays behind in a frozen one (EXC-1284).
-const superuserConnection = "dbname=" + defaultPostgresSuperuser + " connect_timeout=10"
+// The search_path is fixed, as in every session of ours (pgroles.TestEverySuperuserPsqlIsPinned).
+const superuserConnection = "dbname=" + defaultPostgresSuperuser + " connect_timeout=10 options='" + superuserSessionOptions + "'"
 
 // superuserSQL runs a script as the superuser, each statement on its own.
 type superuserSQL func(ctx context.Context, script string) (string, error)

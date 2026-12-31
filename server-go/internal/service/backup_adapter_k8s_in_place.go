@@ -87,7 +87,7 @@ func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.Da
 const commitNowLimit = 30 * time.Second
 
 // commitNowCommand commits without waiting for standbys, which may be down.
-var commitNowCommand = []string{"psql", "-X", "-tAq", "-U", defaultPostgresSuperuser, "-v", psqlStopOnError,
+var commitNowCommand = []string{"psql", "-X", "-tAq", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-v", psqlStopOnError,
 	"-c", "SET synchronous_commit = local", "-c", "SELECT txid_current()"}
 
 // commitNow commits a transaction on the database about to be copied: Postgres reaches a time only by

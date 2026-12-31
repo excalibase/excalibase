@@ -14,7 +14,7 @@ import (
 
 const (
 	preloadQuery  = "shared_preload_libraries"
-	createExtStmt = "CREATE EXTENSION IF NOT EXISTS pgaudit"
+	createExtStmt = "CREATE EXTENSION IF NOT EXISTS pgaudit SCHEMA public"
 )
 
 func setupAuditTest(t *testing.T) (*AuditService, *ProvisioningService, *k8s.MockClient) {

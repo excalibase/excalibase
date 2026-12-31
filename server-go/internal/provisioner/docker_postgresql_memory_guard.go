@@ -78,7 +78,7 @@ func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, c
 // somebody else set, in a file, on the command line or for a database or user,
 // is left as it is.
 func (p *DockerPostgreSQLProvisioner) SetMemoryGuard(ctx context.Context, containerID string, tier config.TierConfig) (bool, error) {
-	psql := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", guardDatabase, "-f", "-"}
+	psql := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", maintenanceConninfo, "-f", "-"}
 	read := fmt.Sprintf(guardSettingsSQL, strings.Join(k8s.MemoryGuardNames, "','"))
 	current, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, read)
 	if err != nil {

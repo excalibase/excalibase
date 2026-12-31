@@ -40,8 +40,12 @@ func TestKubeActivity_ReadsTheSampleAsPostgresOverThePodsSocket(t *testing.T) {
 	if exec.namespace != "ns" || exec.pod != "db-1" || exec.ctr != postgresContainer {
 		t.Fatalf("exec in %s/%s/%s", exec.namespace, exec.pod, exec.ctr)
 	}
-	if !slices.Contains(exec.cmd, "postgres") || !slices.Contains(exec.cmd, activitySQL) {
+	if len(exec.cmd) != 3 || exec.cmd[0] != "sh" || exec.cmd[1] != "-c" {
 		t.Fatalf("command %v", exec.cmd)
+	}
+	script := exec.cmd[2]
+	if !strings.Contains(script, "-U postgres") || !strings.Contains(script, "search_path=pg_catalog,pg_temp") || !strings.Contains(script, activitySQL) {
+		t.Fatalf("the sampler no longer runs the pinned activity query: %s", script)
 	}
 	if !sample.At.Equal(time.UnixMilli(1765587600123)) || sample.Calls != 4200 || sample.StatsReset != 0 {
 		t.Fatalf("counters %+v", sample)

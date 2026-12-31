@@ -173,7 +173,7 @@ func (s *AuditService) auditStatus(ctx context.Context, inst *domain.DatabaseIns
 
 // auditPSQL is psql as the superuser, with the given flags.
 func auditPSQL(flags ...string) []string {
-	return append([]string{"psql", "-U", "postgres"}, flags...)
+	return append([]string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection}, flags...)
 }
 
 // createExtension waits until the primary has pgaudit preloaded, then creates the extension.
@@ -181,7 +181,7 @@ func (s *AuditService) createExtension(ctx context.Context, inst *domain.Databas
 	for {
 		if primary, err := s.prov.currentPrimary(ctx, inst); err == nil && s.libraryLoaded(ctx, inst, primary) {
 			_, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, primary, postgresContainer,
-				auditPSQL("-c", "CREATE EXTENSION IF NOT EXISTS pgaudit"))
+				auditPSQL("-c", "CREATE EXTENSION IF NOT EXISTS pgaudit SCHEMA public"))
 			return err
 		}
 		select {

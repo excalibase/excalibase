@@ -35,14 +35,14 @@ const (
 		`list=$(mktemp -p "$dir" held-restore.XXXXXX) || exit 1; keep=$list.keep; ` +
 		`suffix=$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n'); login=held_restore_$suffix; ` +
 		`pw=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'); ` +
-		`trap 'psql -X -q -U postgres -d "$db" -c "REASSIGN OWNED BY \"$login\" TO \"$app\"; DROP OWNED BY \"$login\"" >/dev/null 2>&1; ` +
-		`psql -X -q -U postgres -d postgres -c "DROP ROLE IF EXISTS \"$login\"" >/dev/null 2>&1; rm -f "$spool" "$err" "$list" "$keep"' EXIT; ` +
+		`trap 'PGOPTIONS="` + superuserSessionOptions + `" psql -X -q -U postgres -d "$db" -c "REASSIGN OWNED BY \"$login\" TO \"$app\"; DROP OWNED BY \"$login\"" >/dev/null 2>&1; ` +
+		`PGOPTIONS="` + superuserSessionOptions + `" psql -X -q -U postgres -d postgres -c "DROP ROLE IF EXISTS \"$login\"" >/dev/null 2>&1; rm -f "$spool" "$err" "$list" "$keep"' EXIT; ` +
 		`cat > "$spool" || exit 1; ` +
-		"psql -X -q -v ON_ERROR_STOP=1 -v login=$login -v app=$app -U postgres -d postgres >/dev/null <<SQL || exit 1\n" +
+		`PGOPTIONS="` + superuserSessionOptions + `" ` + "psql -X -q -v ON_ERROR_STOP=1 -v login=$login -v app=$app -U postgres -d postgres >/dev/null <<SQL || exit 1\n" +
 		heldPgLoginSQL + "SQL\n" +
 		`pg_restore -l "$spool" >"$list" 2>"$err" || { head -c 4000 "$err" >&2; exit 1; }; ` +
 		`skip='` + heldPgSkippedEntries + `'; ` +
-		`ext=$(psql -X -At -U postgres -d "$db" -c "SELECT string_agg(name, '|') FROM pg_available_extension_versions WHERE superuser AND NOT trusted AND NOT installed"); ` +
+		`ext=$(PGOPTIONS="` + superuserSessionOptions + `" psql -X -At -U postgres -d "$db" -c "SELECT string_agg(name, '|') FROM pg_available_extension_versions WHERE superuser AND NOT trusted AND NOT installed"); ` +
 		`[ -z "$ext" ] || skip="$skip|^[0-9]+; [0-9]+ [0-9]+ (EXTENSION - |COMMENT - EXTENSION )($ext) "; ` +
 		`grep -Ev "$skip" "$list" >"$keep"; [ -s "$keep" ] || exit 1; ` +
 		`PGPASSWORD=$pw pg_restore -h 127.0.0.1 -U "$login" -L "$keep" "$@" "$spool" 2>"$err"; rc=$?; ` +
