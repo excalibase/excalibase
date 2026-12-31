@@ -160,7 +160,7 @@ func (r *Runtime) saveRecord(record *appRecord) error {
 	}
 	routePath := r.recordPath(record.Project, record.AppID, ".caddy")
 	if route == "" {
-		return removeIfPresent(routePath)
+		return r.endRoute(routePath)
 	}
 	return writeAtomically(routePath, []byte(route))
 }
@@ -171,8 +171,11 @@ func (r *Runtime) removeRecord(project, appID string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return errors.Join(removeIfPresent(r.recordPath(project, appID, ".caddy")),
-		removeIfPresent(r.recordPath(project, appID, ".json")))
+	// The record goes only once the route has ended: it is what repairs a live route and guards its host.
+	if err := r.endRoute(r.recordPath(project, appID, ".caddy")); err != nil {
+		return err
+	}
+	return removeIfPresent(r.recordPath(project, appID, ".json"))
 }
 
 // projectRecords lists the records of one project, or of every project for "".
@@ -327,6 +330,28 @@ func writeAtomically(path string, content []byte) error {
 		_ = os.Remove(file.Name())
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
+	return nil
+}
+
+// endedRoute is all an ended route's file holds. Not nothing: the edge warns about an empty imported file every second.
+const endedRoute = "# ended\n"
+
+// endRoute ends a route by rewriting its file, never removing it: the edge lists the *.caddy files and then reads
+// them, and one gone in between stops its watcher until it restarts, so no later change is loaded (EXC-1410).
+// Where the new file cannot be written (a full disk) the old one is truncated, which needs no room.
+func (r *Runtime) endRoute(path string) error {
+	held, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) || string(held) == endedRoute {
+		return nil
+	}
+	writeErr := r.writeRoute(path, []byte(endedRoute))
+	if writeErr == nil {
+		return nil
+	}
+	if err := os.Truncate(path, 0); err != nil {
+		return errors.Join(writeErr, fmt.Errorf("truncate %s: %w", filepath.Base(path), err))
+	}
+	r.warn("route %s was ended by truncating it, the edge warns about it until it is written: %v", filepath.Base(path), writeErr)
 	return nil
 }
 

@@ -148,7 +148,7 @@ func TestDeletingAPreviewRemovesItsContainerRouteAndNetworkButNotTheProjects(t *
 	if left := h.engine.appContainers(preview.ID); len(left) != 0 {
 		t.Fatalf("preview containers left: %+v", left)
 	}
-	if route := h.previewRoute(preview); route != "" {
+	if route := h.previewRoute(preview); route != endedRoute {
 		t.Fatalf("the preview is still routed:\n%s", route)
 	}
 	if _, left := h.engine.networks[previewNet]; left {

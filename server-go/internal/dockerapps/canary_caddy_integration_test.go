@@ -5,6 +5,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -39,10 +40,11 @@ type caddyCanaryLab struct {
 	t       *testing.T
 	network string
 	dir     string
-	configs string
-	base    string
-	prefix  string
-	made    []string
+	// appConfig is the one nginx config every copy mounts.
+	appConfig string
+	base      string
+	prefix    string
+	made      []string
 	// dropped counts connections the edge closed unanswered.
 	dropped atomic.Int32
 }
@@ -54,7 +56,7 @@ const caddyReloadDrops = 6
 func startCaddyCanaryLab(t *testing.T) *caddyCanaryLab {
 	t.Helper()
 	tag := shortHash(time.Now().String(), 8)
-	lab := &caddyCanaryLab{t: t, network: "excalibase-it-canary-" + tag, dir: t.TempDir(), configs: t.TempDir(), prefix: "excalibase-app-" + shortHash(tag, 12) + "-"}
+	lab := &caddyCanaryLab{t: t, network: "excalibase-it-canary-" + tag, dir: t.TempDir(), appConfig: writeAppConfig(t), prefix: "excalibase-app-" + shortHash(tag, 12) + "-"}
 	lab.docker("network", "create", lab.network)
 	t.Cleanup(func() {
 		for _, name := range lab.made {
@@ -74,21 +76,47 @@ func (l *caddyCanaryLab) docker(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// app starts one copy of a version, named as provisioning names app containers.
+// app starts one copy of a version, named as provisioning names app containers, and answers once it serves: the
+// product routes a copy only after its probe answered.
 func (l *caddyCanaryLab) app(version, image string, replica int) string {
+	l.t.Helper()
 	name := l.prefix + shortHash(version, 8) + "-" + string(rune('0'+replica))
-	l.docker("run", "-d", "--name", name, "--network", l.network, "-v", l.appConfig()+":/etc/nginx/conf.d/default.conf:ro,z", imagepull.Mirrored(image))
-	l.made = append(l.made, name)
+	l.run(name, image)
+	if err := l.listening(name, 30*time.Second); err != nil {
+		l.t.Fatal(err)
+	}
 	return name
 }
 
-// appConfig makes a copy drop a request for /crash unanswered, as a handler that panics does.
-func (l *caddyCanaryLab) appConfig() string {
+func (l *caddyCanaryLab) run(name, image string) {
 	l.t.Helper()
-	path := filepath.Join(l.configs, "app.conf")
+	l.docker("run", "-d", "--name", name, "--network", l.network, "-v", l.appConfig+":/etc/nginx/conf.d/default.conf:ro,z", imagepull.Mirrored(image))
+	l.made = append(l.made, name)
+}
+
+// listening waits until the copy answers on its app port.
+func (l *caddyCanaryLab) listening(name string, within time.Duration) error {
+	deadline := time.Now().Add(within)
+	for {
+		out, err := exec.Command("docker", "exec", name, "curl", "-fsS", "-o", "/dev/null", "--max-time", "2", "http://127.0.0.1:8080/").CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the copy %s never answered on its app port: %w: %s", name, err, out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// writeAppConfig makes a copy drop a request for /crash unanswered, as a handler that panics does. It is written
+// once: writing it again empties it for a moment, and an nginx that reads it then runs and listens on nothing.
+func writeAppConfig(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "app.conf")
 	config := "server {\n\tlisten 8080;\n\tlocation = /crash { return 444; }\n\tlocation / { root /usr/share/nginx/html; index index.html; }\n}\n"
 	if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
-		l.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return path
 }
@@ -265,8 +293,9 @@ func TestRealCaddyCanaryShareDrainAndCrash(t *testing.T) {
 			time.Sleep(DefaultAliasDrain / 10) // the edge reads the route on its own poll; the drain outlasts it, and the retry covers a copy gone early
 			lab.docker("rm", "-f", second)
 		})
-		after, _ = lab.during(3*time.Second, func() {})
-		t.Logf("across the close %v, %d failed; after %v", versions, len(failures), after)
+		after, late := lab.during(3*time.Second, func() {})
+		failures = append(failures, late...)
+		t.Logf("across the close %v; after %v; %d failed in both", versions, after, len(failures))
 		if len(failures) > 0 {
 			t.Errorf("closing the canary failed %d requests: %v", len(failures), failures[:min(3, len(failures))])
 		}
@@ -320,6 +349,38 @@ func crash(lab *caddyCanaryLab, client *http.Client) (int, error) {
 	}
 	defer response.Body.Close()
 	return response.StatusCode, nil
+}
+
+// A copy that runs and listens on nothing was routed once: the canary's retries hid it until the close took them
+// away, and a third of the requests then failed (EXC-1410).
+func TestCanaryLabRefusesACopyThatDoesNotListen(t *testing.T) {
+	lab := startCaddyCanaryLab(t)
+	if err := os.WriteFile(lab.appConfig, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := lab.prefix + "silent-0"
+	lab.run(name, testimages.NginxUnprivileged127)
+	if err := lab.listening(name, 3*time.Second); err == nil {
+		t.Fatal("a copy that listens on nothing was taken for one that serves")
+	}
+}
+
+// Every copy mounts the one config, so writing it again empties it under a copy that is starting.
+func TestCanaryLabWritesItsAppConfigOnce(t *testing.T) {
+	lab := startCaddyCanaryLab(t)
+	before, err := os.Stat(lab.appConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	lab.app("v1", testimages.NginxUnprivileged127, 0)
+	after, err := os.Stat(lab.appConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the config the copies mount was written again")
+	}
 }
 
 func waitForVersion(t *testing.T, lab *caddyCanaryLab, client *http.Client, version string) {
