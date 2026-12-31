@@ -65,7 +65,7 @@ var refusalSentences = []error{
 	ErrSwitchBackInvalid, ErrSwitchBackTooOften, ErrSwitchBackRestartRefused, ErrSwitchBackRouteNotWritten,
 	// What the deploy asked for.
 	appregistry.ErrInternalImage, apphost.ErrLocalRegistryNeedsDigest, ErrRollbackImageRemoved, errPullAuthChanged,
-	errNoAppNamespace, apphost.ErrNoRoute, apphost.ErrSharedReferenceInvalid, k8s.ErrUnsupportedWorkload,
+	errNoAppNamespace, ErrServingUnread, apphost.ErrNoRoute, apphost.ErrSharedReferenceInvalid, k8s.ErrUnsupportedWorkload,
 }
 
 // healthCheckSentence is the platform's own answer to a health check the app refuses (EXC-651).

@@ -362,7 +362,11 @@ func TestSwitchBack_RestoreRoutesAndTheResumeProxyCheckFollowTheSwitch(t *testin
 	if _, err := switchBack(svc, app, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.restoreRoutes(context.Background(), testDeployNamespace, app); err != nil {
+	serving, err := svc.servingDeploy(context.Background(), testDeployNamespace, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.restoreRoutes(context.Background(), testDeployNamespace, servedApp(app, serving)); err != nil {
 		t.Fatal(err)
 	}
 	if got := kube.RestoredRoutes[testDeployNamespace+"/"+app.ID]; got == nil || got.Image != proxyImage {

@@ -23,7 +23,7 @@ import (
 const appPausedReplicasAnnotation = "excalibase.io/paused-replicas"
 
 var (
-	ErrAppNotDeployed = errors.New("the app has no workload in the cluster")
+	ErrAppNotDeployed = errors.New("nothing of this app is there to start or stop; deploy it first")
 	ErrAppNotPaused   = errors.New("the app is not paused")
 	ErrAppPodsRemain  = errors.New("the app's workload is still running")
 	// ErrAppImageUnreadable is a paused workload whose image cannot be read, so it cannot be checked.

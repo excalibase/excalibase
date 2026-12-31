@@ -68,6 +68,8 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 		httpError(w, service.ErrOrgTierUnresolved.Error(), http.StatusInternalServerError)
 	case errors.Is(err, service.ErrAppCapacity):
 		httpError(w, service.ErrAppCapacity.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrServingUnread):
+		writeRefusal(w, err, http.StatusServiceUnavailable, "")
 	case errors.Is(err, service.ErrNoPodSlots):
 		httpError(w, service.ErrNoPodSlots.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrAppNoSandboxNode):

@@ -222,7 +222,7 @@ func TestEveryRefusalTheWaitingFormWordsHasASentence(t *testing.T) {
 		"appregistry.ErrInternalImage": appregistry.ErrInternalImage,
 		"k8s.ErrAppNotDeployed":        k8s.ErrAppNotDeployed, "k8s.ErrAppNotPaused": k8s.ErrAppNotPaused,
 		"k8s.ErrAppPodsRemain": k8s.ErrAppPodsRemain, "k8s.ErrAppImageUnreadable": k8s.ErrAppImageUnreadable,
-		"service.ErrAppCapacity": ErrAppCapacity, "service.ErrNoPodSlots": ErrNoPodSlots,
+		"service.ErrAppCapacity": ErrAppCapacity, "service.ErrNoPodSlots": ErrNoPodSlots, "service.ErrServingUnread": ErrServingUnread,
 		"service.ErrAppNoSandboxNode": ErrAppNoSandboxNode, "service.ErrOrgTierUnresolved": ErrOrgTierUnresolved,
 		"service.ErrAppOverPlan": ErrAppOverPlan, "service.ErrAppDiskDeleteUnconfirmed": ErrAppDiskDeleteUnconfirmed,
 		"service.ErrAppDiskUsageAbovePlan": ErrAppDiskUsageAbovePlan, "service.ErrRollbackImageRemoved": ErrRollbackImageRemoved,

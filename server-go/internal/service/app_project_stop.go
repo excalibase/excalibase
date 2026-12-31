@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -109,13 +110,9 @@ func (s *AppDeployService) RestartFunctionRuntime(ctx context.Context, projectID
 }
 
 // restoreRoutes serves a resumed app at its URL and custom domains again,
-// which a project deletion took away. The route is the one the latest deploy
-// ran, as a deploy routes it: a redeploy of an older config may differ from the record.
+// which a project deletion took away. The app given is the one its copies run (servedApp),
+// as a deploy routes it: a redeploy of an older config may differ from the record.
 func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, app *apphost.App) error {
-	app, err := s.servedApp(app)
-	if err != nil {
-		return err
-	}
 	if err := s.runtime.RestoreAppRoute(ctx, namespace, app, s.routeOptions(ctx, app.ProjectID)); err != nil {
 		return fmt.Errorf("restore the app's route: %w", err)
 	}
@@ -129,36 +126,42 @@ func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, 
 }
 
 // servedApp is the app as its running version was deployed.
-func (s *AppDeployService) servedApp(app *apphost.App) (*apphost.App, error) {
-	serving, err := s.servingDeploy(app)
-	if err != nil {
-		return nil, err
-	}
+func servedApp(app *apphost.App, serving *apphost.Deploy) *apphost.App {
 	if serving == nil {
-		return app, nil
+		return app
 	}
 	served := serving.Config.ToAppOf(app, app.Name)
 	served.Disk = app.Disk
-	return served, nil
+	return served
 }
 
-// servingDeploy is the deploy the app's copies run: the latest, unless that is a canary or a slot deploy that never
-// took all the traffic, which leaves the last one that succeeded. Nil for an app never deployed.
-func (s *AppDeployService) servingDeploy(app *apphost.App) (*apphost.Deploy, error) {
-	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
-	if err == nil && latest != nil && neverServed(latest) {
-		latest, err = s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
+// ErrServingUnread refuses a resume while nothing says which version its copies are.
+var ErrServingUnread = errors.New("which version of the app would start could not be read, so it was not started; try again in a minute")
+
+const historyUnread = "read the app's deploy history: %w"
+
+// servingDeploy is the deploy the app's copies run, as the workload itself names it: the newest entry may be a deploy
+// that failed and left the earlier copies, or a canary. A workload that names no deploy of the history runs the last
+// one that succeeded. Nil for an app of which no deploy ever succeeded.
+func (s *AppDeployService) servingDeploy(ctx context.Context, namespace string, app *apphost.App) (*apphost.Deploy, error) {
+	id, err := s.runtime.LiveAppDeploy(ctx, namespace, app)
+	if err != nil {
+		return nil, fmt.Errorf(wrappedPair, ErrServingUnread, err)
+	}
+	var deploy *apphost.Deploy
+	if id != "" {
+		deploy, err = s.deploys.Get(app.ProjectID, app.ID, id)
+	}
+	if err == nil && deploy == nil {
+		log.Printf("app %s/%s: its workload names deploy %q, which its history does not hold; its last good deploy is taken for it", app.ProjectID, app.ID, id)
+		deploy, err = s.lastSucceededDeploy(app)
+	}
+	if err == nil && deploy == nil {
+		// No deploy in the recent history: an older one, or a resize, which keeps the settings of the deploy it resized.
+		deploy, err = s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the app's deploy history: %w", err)
+		return nil, fmt.Errorf(historyUnread, err)
 	}
-	return latest, nil
-}
-
-func neverServed(deploy *apphost.Deploy) bool {
-	if deploy.Status == apphost.DeployStatusCanary || deploy.Status == apphost.DeployStatusAborted {
-		return true
-	}
-	report := deploy.Spec.Report
-	return report != nil && report.Strategy != nil && report.Strategy.Phase == apphost.PhaseAborted
+	return deploy, nil
 }

@@ -126,7 +126,11 @@ func abortedAtPort(t *testing.T, svc *AppDeployService, deploys *fakeDeployStore
 func TestResizeEntry_IsBasedOnTheDeployThatServes(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	abortedAtPort(t, svc, deploys, kube, app, 9999)
-	if err := svc.recordResize(app, resumeSize{tier: "PRO", replicas: 3}, "dev-1"); err != nil {
+	serving, err := svc.servingDeploy(context.Background(), testDeployNamespace, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.recordResize(app, serving, resumeSize{tier: "PRO", replicas: 3}, "dev-1"); err != nil {
 		t.Fatal(err)
 	}
 	recorded := newestEntry(t, deploys, app)
@@ -138,9 +142,12 @@ func TestResizeEntry_IsBasedOnTheDeployThatServes(t *testing.T) {
 func TestRestoreRoutes_FollowsTheDeployThatServesAfterAnAbort(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	abortedAtPort(t, svc, deploys, kube, app, 9999)
-	served, err := svc.servedApp(app)
-	if err != nil || served.Port == 9999 {
-		t.Errorf("a resume would route to port %d (%v), the aborted version's", served.Port, err)
+	serving, err := svc.servingDeploy(context.Background(), testDeployNamespace, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if served := servedApp(app, serving); served.Port == 9999 {
+		t.Errorf("a resume would route to port %d, the aborted version's", served.Port)
 	}
 }
 
