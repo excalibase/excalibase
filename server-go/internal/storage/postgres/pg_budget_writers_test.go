@@ -30,7 +30,7 @@ var admittedWriters = map[string]string{
 	"apphost/postgres_store.go:Update":                           "admits a replica, tier or disk change, through updateAppInTx",
 	"apphost/postgres_store.go:updateAppInTx":                    "is the app write: admits the change's growth, then writes the record",
 	"apphost/postgres_deploy_store.go:RecordSwitch":              "writes a switch back's app record through updateAppInTx, which admits it",
-	"apphost/postgres_store.go:Transition":                       "admits a status that starts the app again",
+	"apphost/postgres_store.go:transition":                       "admits a status that starts the app again",
 	"apphost/postgres_deploy_store.go:RecordResize":              "admits the size a plan change gives the app",
 }
 
@@ -204,7 +204,7 @@ var mustAdmit = map[string]bool{
 	"apphost/postgres_store.go:insert":                                    true,
 	"apphost/postgres_store.go:Update":                                    true,
 	"apphost/postgres_store.go:updateAppInTx":                             true,
-	"apphost/postgres_store.go:Transition":                                true,
+	"apphost/postgres_store.go:transition":                                true,
 	"apphost/postgres_deploy_store.go:RecordSwitch":                       true,
 	"apphost/postgres_deploy_store.go:AdmitSwitch":                        true,
 	"apphost/postgres_deploy_store.go:Create":                             true,

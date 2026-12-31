@@ -30,7 +30,8 @@ func (s *SingleHostEndpointService) Withdraw(ctx context.Context, inst *domain.D
 }
 
 // Publish starts the database again. A gateway holds the namespace of the
-// database container it started beside, so it is restarted in the new one.
+// database container it started beside, so a stale one is restarted in the new
+// one; a gateway that serves is left alone.
 func (s *SingleHostEndpointService) Publish(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if !s.servesOnThisHost(inst) {
 		return nil
@@ -56,6 +57,13 @@ func (s *SingleHostEndpointService) Publish(ctx context.Context, inst *domain.Da
 	gateway, err := s.docker.ContainerState(ctx, provisioner.DocumentDBGatewayName(inst.ProjectID))
 	if err != nil || !gateway.Found {
 		return err
+	}
+	// database is as read before the start above: one just started has a new namespace.
+	if database.Running {
+		stale, err := provisioner.DocumentDBGatewayStale(ctx, s.docker, inst.ProjectID, inst.Namespace)
+		if err != nil || !stale {
+			return err
+		}
 	}
 	return provisioner.RestartDocumentDBGateway(ctx, s.docker, inst.ProjectID)
 }

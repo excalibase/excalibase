@@ -13,7 +13,7 @@ type DeletionStopRecorder interface {
 	RecordStoppedByDeletion(projectID, id string, stopped bool) error
 	// LeaveStoppedForOwner keeps the mark of an app whose deletion was scheduled: the platform never starts it.
 	LeaveStoppedForOwner(projectID, id string) error
-	// KeepStopped ends the mark of an app that is paused and still has it. Any other app is left as it is.
+	// KeepStopped makes a paused app its owner's: the mark ends, and no release starts it. Any other app is left as it is.
 	KeepStopped(projectID, id string) error
 }
 
@@ -34,9 +34,9 @@ func (s *PostgresAppStore) LeaveStoppedForOwner(projectID, id string) error {
 // KeepStopped looks at the status in the write itself: an app somebody has started meanwhile is not touched.
 func (s *PostgresAppStore) KeepStopped(projectID, id string) error {
 	err := s.writeDeletionMark(projectID, id,
-		`UPDATE apps SET doc = jsonb_set(jsonb_set(doc, '{stoppedByDeletion}', 'false'), '{leftForOwner}', 'false')
-			WHERE project_id = $1 AND id = $2 AND status = $3 AND COALESCE((doc->>'stoppedByDeletion')::boolean, false)`,
-		projectID, id, StatusStopped)
+		`UPDATE apps SET doc = doc || jsonb_build_object('stoppedByDeletion', false, 'leftForOwner', false, 'stoppedBy', $4::text)
+			WHERE project_id = $1 AND id = $2 AND status = $3`,
+		projectID, id, StatusStopped, string(StopByOwner))
 	if errors.Is(err, ErrAppNotFound) {
 		return nil
 	}

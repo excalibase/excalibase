@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -28,13 +29,15 @@ type restoreGate struct {
 func (g restoreGate) servable(ctx context.Context, projectID string) (*domain.DatabaseInstance, bool, error) {
 	inst, err := g.instances.FindByProjectID(projectID)
 	if err != nil {
-		return nil, false, fmt.Errorf("read the project: %w", err)
+		return nil, false, fmt.Errorf(theProjectUnread, err)
 	}
-	if inst == nil || domain.IsNotServable(inst.Status) {
+	if inst == nil || (domain.IsNotServable(inst.Status) && !domain.IsBetweenStates(inst.Status)) {
 		return nil, false, nil
 	}
 	err = g.guard.CheckServingFresh(ctx, projectID)
 	switch {
+	case err == nil && inst.Status == string(domain.StatusRestoring):
+		return nil, false, apphost.ErrProjectNotYet
 	case err == nil:
 		return inst, true, nil
 	case errors.Is(err, orgguard.ErrOrgSuspended):
@@ -67,21 +70,26 @@ func (s *SuspendedSites) Restore(ctx context.Context, projectID string) error {
 	return s.router.RouteProjectSites(ctx, projectID)
 }
 
+type suspendedWorkloadStopper interface {
+	SuspendProjectWorkloads(ctx context.Context, projectID string) error
+	RestartFunctionRuntime(ctx context.Context, projectID string) error
+}
+
 // SuspendedWorkloads stops what the project runs besides its database: every
 // app route and the function runtime, so functions and cron stop with it.
 type SuspendedWorkloads struct {
-	workloads ProjectWorkloadStopper
+	workloads suspendedWorkloadStopper
 	gate      restoreGate
 }
 
-func NewSuspendedWorkloads(workloads ProjectWorkloadStopper, instances storage.InstanceStore, guard *orgguard.Guard) *SuspendedWorkloads {
+func NewSuspendedWorkloads(workloads suspendedWorkloadStopper, instances storage.InstanceStore, guard *orgguard.Guard) *SuspendedWorkloads {
 	return &SuspendedWorkloads{workloads: workloads, gate: restoreGate{instances, guard}}
 }
 
 func (*SuspendedWorkloads) Name() string { return "function runtime" }
 
 func (s *SuspendedWorkloads) Stop(ctx context.Context, projectID string) error {
-	return s.workloads.StopProjectWorkloads(ctx, projectID)
+	return s.workloads.SuspendProjectWorkloads(ctx, projectID)
 }
 
 // Restore starts the runtime again. The apps come back through their own resume.
@@ -146,6 +154,9 @@ func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) erro
 // port an unsuspend publishes. A paused project's port comes back with its resume.
 func (s *SuspendedEndpoints) running(ctx context.Context, projectID string) (*domain.DatabaseInstance, bool, error) {
 	inst, ok, err := s.gate.servable(ctx, projectID)
+	if err == nil && ok && domain.IsBetweenStates(inst.Status) {
+		return nil, false, apphost.ErrProjectNotYet
+	}
 	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
 		return nil, false, err
 	}
@@ -155,7 +166,7 @@ func (s *SuspendedEndpoints) running(ctx context.Context, projectID string) (*do
 func (s *SuspendedEndpoints) project(projectID string) (*domain.DatabaseInstance, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
-		return nil, fmt.Errorf("read the project: %w", err)
+		return nil, fmt.Errorf(theProjectUnread, err)
 	}
 	return inst, nil
 }

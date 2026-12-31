@@ -136,6 +136,16 @@ func IsNotServable(status string) bool {
 		status == string(StatusPendingDeletion)
 }
 
+// IsBetweenStates reports a project something is still working on, that will be another in a while: what cannot be
+// done to it now is asked again later, never counted as not owed.
+func IsBetweenStates(status string) bool {
+	switch status {
+	case string(StatusRestoring), string(StatusPausing), string(StatusResuming), StatusProvisioning, string(StatusUpgrading), string(StagePromoting):
+		return true
+	}
+	return false
+}
+
 // NotServableReason is the fixed sentence a caller is given for a project
 // that is not servable. It names what is happening and nothing else.
 func NotServableReason(status string) string {

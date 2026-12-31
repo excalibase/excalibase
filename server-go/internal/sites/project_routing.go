@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -19,18 +20,22 @@ func (s *Service) UnrouteProjectSites(ctx context.Context, projectID string) err
 	}
 	cdnCtx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
-	for _, site := range held {
-		if err := s.publisher.DeleteKV(cdnCtx, site.Hostname); err != nil {
-			return publishFailure(site, stepUnroute, err)
-		}
-		if err := s.unrouteSiteHostnames(cdnCtx, site); err != nil {
-			return err
-		}
-		if err := s.routeSitePreviews(cdnCtx, site, false); err != nil {
-			return err
-		}
+	return eachSite(cdnCtx, held, func(ctx context.Context, site *Site) error {
+		return errors.Join(s.unrouteSite(ctx, site), s.routeSitePreviews(ctx, site, false))
+	})
+}
+
+// eachSite does one thing to every site and joins the failures: a site that fails or hangs holds up no other.
+func eachSite(ctx context.Context, held []*Site, do func(context.Context, *Site) error) error {
+	var failures []error
+	// Another order each time: when many hang, the time of one pass is up before the last, and the next begins elsewhere.
+	for _, i := range rand.Perm(len(held)) {
+		site := held[i]
+		siteCtx, cancel := context.WithTimeout(ctx, reconcileSiteTimeout)
+		failures = append(failures, do(siteCtx, site))
+		cancel()
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // unrouteSiteHostnames forgets every proven custom hostname of the site in
@@ -66,27 +71,24 @@ func (s *Service) RouteProjectSites(ctx context.Context, projectID string) error
 	}
 	cdnCtx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
-	for _, site := range held {
-		if site.LiveDeployID == "" || !s.servable(ctx, site) {
-			continue
-		}
-		entry, err := s.routeEntryFor(cdnCtx, site)
-		if err != nil {
-			return err
-		}
-		if err := s.publisher.PutKV(cdnCtx, site.Hostname, entry); err != nil {
-			return publishFailure(site, stepRoute, err)
-		}
-		if err := s.routeSiteHostnames(cdnCtx, site); err != nil {
-			return err
-		}
+	return eachSite(cdnCtx, held, func(ctx context.Context, site *Site) error {
+		return errors.Join(s.routeLive(ctx, site), s.routeSitePreviews(ctx, site, true))
+	})
+}
+
+// routeLive routes one site with a live deploy that may be served, and its custom hostnames.
+func (s *Service) routeLive(ctx context.Context, site *Site) error {
+	if site.LiveDeployID == "" || !s.servable(ctx, site) {
+		return nil
 	}
-	for _, site := range held {
-		if err := s.routeSitePreviews(cdnCtx, site, true); err != nil {
-			return err
-		}
+	entry, err := s.routeEntryFor(ctx, site)
+	if err != nil {
+		return err
 	}
-	return nil
+	if err := s.publisher.PutKV(ctx, site.Hostname, entry); err != nil {
+		return publishFailure(site, stepRoute, err)
+	}
+	return s.routeSiteHostnames(ctx, site)
 }
 
 // projectSitesForRouting lists the project's sites; holding any without a

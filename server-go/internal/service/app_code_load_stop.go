@@ -65,7 +65,7 @@ func uniqueSorted(names []string) []string {
 func (s *AppDeployService) StopAppLoadingCode(ctx context.Context, projectID, appID string) ([]string, bool, error) {
 	var variables []string
 	from := append([]string{apphost.StatusCreated, apphost.StatusResuming}, pausableStatuses...)
-	_, err := s.pause(ctx, projectID, appID, from, func(app *apphost.App) error {
+	_, err := s.pause(ctx, projectID, appID, apphost.StopByCodeCheck, from, func(app *apphost.App) error {
 		if app.Status == apphost.StatusStopped {
 			return errNoCodeLoad
 		}

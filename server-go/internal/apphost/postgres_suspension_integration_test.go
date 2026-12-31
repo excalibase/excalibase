@@ -76,6 +76,8 @@ func TestPGAppStore_StoppedByDeletion(t *testing.T) {
 		}
 		if got, _ := store.Get(app.ProjectID, app.ID); got.StoppedByDeletion != want || got.Status != status {
 			t.Errorf("%s: marked = %v, status = %s", status, got.StoppedByDeletion, got.Status)
+		} else if kept := status == apphost.StatusStopped; kept != (got.StoppedBy == apphost.StopByOwner) || kept != got.LeftAlone() {
+			t.Errorf("%s: named %q, left alone %v", status, got.StoppedBy, got.LeftAlone())
 		}
 	}
 	if err := store.RecordStoppedByDeletion(app.ProjectID, "app_missing", true); !errors.Is(err, apphost.ErrAppNotFound) {

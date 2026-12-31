@@ -69,7 +69,7 @@ func (s *AppDeployService) lifecycleInBackground(ctx context.Context, projectID,
 // words safe to show, or none once one completes. A refusal that changed
 // nothing about an app that exists still counts: the caller may not be waiting.
 func (s *AppDeployService) settleLifecycle(projectID, appID string, op ProjectOperation, err error) {
-	if errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, ErrAppDiskDeleteUnconfirmed) || errors.Is(err, errNoCodeLoad) || errors.Is(err, errNothingToStop) {
+	if errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, ErrAppDiskDeleteUnconfirmed) || errors.Is(err, errNoCodeLoad) || errors.Is(err, errNothingToStop) || errors.Is(err, apphost.ErrStoppedByAnother) {
 		return
 	}
 	var failure *apphost.LifecycleFailure

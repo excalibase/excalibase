@@ -366,12 +366,15 @@ func (s *PostgresDeployStore) ReleaseWatch(id, owner string) error {
 }
 
 // recordDeployedStatus writes the app's status as a deploy observed it. A deploy that succeeded also drops why an
-// earlier pause, resume or deletion did not complete: it is no longer true of the app (EXC-1382).
+// earlier pause, resume or deletion did not complete: it is no longer true of the app (EXC-1382). One that succeeded
+// with no copies is its owner's pause; one we stopped because its disk is too large for the plan failed. An app that runs
+// was stopped by nobody: the database takes the name away (migration app_forget_stopper), whichever server wrote it.
 func recordDeployedStatus(tx *sql.Tx, projectID, appID, appStatus, deployStatus string) error {
 	if _, err := tx.Exec(
-		`UPDATE apps SET status = $3, doc = jsonb_set(CASE WHEN $4::boolean THEN doc - 'lifecycleFailure' ELSE doc END,
-		 '{status}', to_jsonb($3::text)) WHERE project_id = $1 AND id = $2`,
-		projectID, appID, appStatus, deployStatus == DeployStatusSucceeded); err != nil {
+		`UPDATE apps SET status = $3, doc = (CASE WHEN $4::boolean THEN doc - 'lifecycleFailure' ELSE doc END)
+		 || jsonb_build_object('status', $3::text) || CASE WHEN $4::boolean AND $3::text = $5::text
+		 THEN jsonb_build_object('stoppedBy', $6::text) ELSE '{}'::jsonb END WHERE project_id = $1 AND id = $2`,
+		projectID, appID, appStatus, deployStatus == DeployStatusSucceeded, StatusStopped, string(StopByOwner)); err != nil {
 		return fmt.Errorf("record app status: %w", err)
 	}
 	return nil

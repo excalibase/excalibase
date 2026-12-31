@@ -117,7 +117,7 @@ var silentRefusals = map[string][]string{
 		"service.TemplateRefusedError", "service.TemplateRollbackError", "trust.ErrAdminHold", "trust.ErrAlreadyVerified",
 		"trust.ErrBackfillCutoffMismatch", "trust.ErrBackfillMissing", "trust.ErrEmailNotVerified", "trust.ErrGitHubClaimed",
 		"trust.ErrInvalidRecord", "trust.ErrUnresolved", "trust.ErrVerifyOff", "trust.TooSoonError"},
-	internalUse: {"dockerapps.ErrEgressLimiterUnavailable", "dockerapps.ErrFunctionPortsUnguarded", "dockerapps.ErrNoFunctionSandbox",
+	internalUse: {"apphost.ErrNothingToStart", "apphost.ErrProjectNotServable", "apphost.ErrProjectNotYet", "apphost.ErrStoppedByAnother", "apphost.ErrStartFailed", "apphost.ErrStartRefused", "dockerapps.ErrEgressLimiterUnavailable", "dockerapps.ErrFunctionPortsUnguarded", "dockerapps.ErrNoFunctionSandbox",
 		"dockerapps.ErrUsernsPoolFull", "k8s.ErrAppDiskInUse", "k8s.ErrAppDiskJob", "k8s.ErrAppDiskNotCreated", "k8s.ErrAppImagePull",
 		"k8s.ErrAppRollout", "k8s.ErrClusterIssuerNotReady", "k8s.ErrNoCertificate", "k8s.ErrPrepareSwitch", "k8s.ErrRenderApp",
 		"k8s.ErrTrafficMovedRouteNotWritten", "planbudget.ErrUnknownKind", "planbudget.ErrUnrecordedSize", "k8s.PodRefusedError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
