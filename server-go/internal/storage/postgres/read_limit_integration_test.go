@@ -59,7 +59,8 @@ func startQuietProxy(t *testing.T, dsn string) (*quietProxy, string) {
 			p.mu.Lock()
 			p.conns = append(p.conns, client, server)
 			p.mu.Unlock()
-			go p.pass(server, client, false)
+			// A client that hangs up reaches the server, so its session ends.
+			go func() { p.pass(server, client, false); _ = server.Close() }()
 			go p.pass(client, server, true)
 		}
 	}()
