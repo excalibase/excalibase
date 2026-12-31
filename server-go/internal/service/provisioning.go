@@ -1082,7 +1082,9 @@ func (s *ProvisioningService) DeprovisionWithOptions(ctx context.Context, projec
 // request. The outcome is on the project: the row gone, or DELETING with the
 // failing step.
 func (s *ProvisioningService) DeprovisionInBackground(ctx context.Context, projectID string, opts DeprovisionOptions) error {
-	teardown, err := s.beginDeprovision(ctx, projectID, opts)
+	waitCtx, cancel := context.WithTimeout(ctx, storage.PoolWait)
+	defer cancel()
+	teardown, err := s.beginDeprovision(waitCtx, projectID, opts)
 	if err != nil {
 		return err
 	}
@@ -1102,14 +1104,12 @@ func (s *ProvisioningService) beginDeprovision(ctx context.Context, projectID st
 		return nil, err
 	}
 
-	// DELETE takes the same per-project lease as pause and resume. A delete
-	// that arrives mid-pause is told the project is busy and retried, which
-	// is what DELETE already does against a PROVISIONING project — and far
-	// better than preempting a shutdown halfway through. The lease cannot
-	// hold it off indefinitely: every lifecycle operation is bounded by its
+	// DELETE takes the same per-project lease as pause and resume: one that arrives mid-pause is told the project
+	// is busy, far better than preempting a shutdown halfway through. Every lifecycle operation is bounded by its
 	// own timeout and releases on every path, including a panic.
-	ctx = watchLease(context.WithoutCancel(ctx))
+	ctx = watchLease(ctx)
 	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationDeletion)
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("claim project for deletion: %w", err)
 	}

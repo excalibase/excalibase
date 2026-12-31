@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // countingPauser counts who stops the database at the same moment.
@@ -110,5 +111,63 @@ func TestABegunAgainDeletionIsCountedInPostgres(t *testing.T) {
 	}
 	if got := tries(); got != 0 {
 		t.Fatalf("after a failure counted %d", got)
+	}
+}
+
+// failedThreeTimes adds a project whose pause or resume failed as often as InterruptedWork tries it.
+func failedThreeTimes(t *testing.T, platform *pgstore.Store, id, status string) {
+	t.Helper()
+	row := &domain.DatabaseInstance{ProjectID: id, OrgID: "org-cut", Tier: domain.Free, StorageSize: "5Gi", DeploymentMode: domain.ModeK8s,
+		Status: status, FailureReason: "it failed", PauseReason: domain.PauseReasonManual}
+	if err := platform.Create(row); err != nil {
+		t.Fatal(err)
+	}
+	for range interruptedTries {
+		if _, err := platform.RecordPauseAttempt(id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// On the real database: one server takes the orders of projects that failed three times and stops, or finds no free
+// place; another one finishes them at its next look.
+func TestAnotherServerFinishesAnOrderAfterThreeFailures(t *testing.T) {
+	shortPoolWait(t, 600*time.Millisecond)
+	platform := startPlatformPostgres(t)
+	server := func() *PauseService {
+		p := &slowPauser{up: map[string]bool{}}
+		return NewPauseService(PauseServiceConfig{Instances: platform, Claimer: NewAdvisoryOperationClaimer(platform.LifecycleLock),
+			Pausers: map[domain.DeploymentMode]provisioner.Pauser{domain.ModeK8s: p}})
+	}
+	dies, full, other := server(), server(), server()
+	dies.SetBackgroundRunner(func(func()) {})
+	leave := fullPlaces(t, full)
+	defer leave()
+	want := map[string]string{}
+	for who, s := range map[string]*PauseService{"dies": dies, "full": full} {
+		for from, to := range map[string]string{"PAUSING": "PAUSED", "RESUMING": "ACTIVE"} {
+			id := who + "-" + to
+			want[id] = to
+			failedThreeTimes(t, platform, id, from)
+			ask := s.StartResume
+			if from == "PAUSING" {
+				ask = func(ctx context.Context, id string, done func(error)) (bool, error) {
+					return s.StartPause(ctx, id, domain.PauseReasonManual, done)
+				}
+			}
+			if started, err := ask(context.Background(), id, nil); !started || err != nil {
+				t.Fatal(id, started, err)
+			}
+		}
+	}
+	if _, err := platform.DB().ExecContext(context.Background(),
+		`SELECT pg_terminate_backend(pid, 10000) FROM pg_locks WHERE locktype = 'advisory' AND pid <> pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	passNow(platform, other).RunOnce(context.Background())
+	for id, to := range want {
+		if got := projectState(platform, id); got != to {
+			t.Errorf("%s reads %s", id, got)
+		}
 	}
 }

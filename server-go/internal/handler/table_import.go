@@ -232,7 +232,7 @@ func (h *TableImportHandler) lockAcrossReplicas(w http.ResponseWriter, r *http.R
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), importLockTimeout)
 	defer cancel()
-	lease, got, err := h.lock(importLockKey(projectID)).Acquire(ctx)
+	lease, got, err := storage.AcquireQueued(ctx, h.lock(importLockKey(projectID)))
 	if err != nil {
 		log.Printf("ERROR: import lock for %s: %v", safeLog(projectID), err)
 		httpError(w, msgImportNotStarted, http.StatusServiceUnavailable)

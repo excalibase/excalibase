@@ -408,8 +408,8 @@ func TestPauseLeavesStatesItDoesNotOwn(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 
-	if err := f.pause(t); err != nil {
-		t.Fatalf("Pause: %v", err)
+	if err := f.pause(t); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("Pause: %v, want the project busy", err)
 	}
 	if len(f.pauser.log) != 0 {
 		t.Errorf("a resuming project is not a pause's to touch: %v", f.pauser.log)

@@ -47,8 +47,8 @@ type replicaInterruptedUndoer interface {
 
 // holdReplicaBuild takes the lease of a replica about to be admitted, before its row exists.
 func (s *ProvisioningService) holdReplicaBuild(ctx context.Context, replicaID string) (func(), error) {
-	// The request that asked for the replica does not own the build or its lease.
-	release, claimed, err := s.claimer().Claim(context.WithoutCancel(ctx), replicaBuildKey(replicaID), OperationReplicaBuild)
+	// The request owns the wait, not the build or its lease.
+	release, claimed, err := s.claimer().Claim(ctx, replicaBuildKey(replicaID), OperationReplicaBuild)
 	if err != nil {
 		return nil, fmt.Errorf(banClaimFailure, OperationReplicaBuild, err)
 	}
@@ -81,6 +81,7 @@ func (s *ProvisioningService) RecoverInterruptedReplicas(ctx context.Context) []
 // recoverInterruptedReplica reports whether the replica was settled. Every step before the last write can run
 // again, so a pass cut anywhere leaves the row PROVISIONING for the next one.
 func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, replicaID string) bool {
+	ctx = watchLease(ctx)
 	releaseBuild, claimed, err := s.claimer().Claim(ctx, replicaBuildKey(replicaID), OperationReplicaBuild)
 	if err != nil {
 		log.Printf("recover interrupted replica %s: %v", replicaID, err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -56,13 +57,9 @@ func (s *PauseService) StartResumeDroppingDeletion(ctx context.Context, projectI
 }
 
 func (s *PauseService) startResume(ctx context.Context, projectID string, done func(error), dropped bool) (bool, error) {
-	ctx = context.WithoutCancel(ctx)
-	run, err := s.beginResume(ctx, projectID, nil, dropped)
-	if err != nil || run == nil {
-		return false, err
-	}
-	s.startInBackground(run, done)
-	return true, nil
+	return s.startInTurn(ctx, projectID, done, func(ctx context.Context) (begunRun, error) {
+		return s.beginResume(ctx, projectID, nil, dropped)
+	})
 }
 
 // givenBackIfRefused is what a refused resume puts back: the row as it was, without a deletion already dropped.
@@ -133,4 +130,32 @@ func (s *PauseService) finishBroughtBack(ctx context.Context, inst *domain.Datab
 		s.backUpBroughtBack(ctx, inst.ProjectID)
 	}
 	return nil
+}
+
+// finishAdmittedResume starts what an admitted resume recorded as RESUMING and writes how it ended.
+func (s *PauseService) finishAdmittedResume(ctx context.Context, pauser provisioner.Pauser, inst, asked *domain.DatabaseInstance, kept, dropped bool) error {
+	brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
+	if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
+		return errLeaseLost
+	}
+	if errors.Is(err, domain.ErrDatabaseDataGone) {
+		return s.refuseResumeAndTell(ctx, inst, asked, kept && dropped)
+	}
+	// Told once the resume is known to go on: a refused one gives the deletion back.
+	if kept {
+		s.tellDeletionDropped(ctx, inst.ProjectID)
+		if leaseLost(ctx) != nil {
+			return errLeaseLost
+		}
+	}
+	if err != nil {
+		return s.failResume(ctx, inst, step, err)
+	}
+	inst.Status = string(domain.StatusActive)
+	inst.PauseReason = ""
+	inst.CurrentStep = ""
+	inst.FailureReason = ""
+	clearPauseRetryBackoff(inst)
+	inst.LastActiveAt = &domain.FlexTime{Time: time.Now()}
+	return s.finishBroughtBack(ctx, inst, brought)
 }

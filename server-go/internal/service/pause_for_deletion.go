@@ -14,28 +14,19 @@ type appsStopper func(context.Context) error
 // PauseForDeletion is the pause a scheduled deletion starts with (EXC-946). The deletion is recorded first:
 // PAUSING, or the pause reason of a project already PAUSED, in the write the store refuses while a database
 // beside the project's own stays. stopApps runs next, before the backup, so a refused pause has stopped
-// nothing. A stopApps that fails puts the row back as it was.
+// nothing. A stopApps that fails puts the row back as it was. Without a free place it ends in errLeftToThePass.
 func (s *PauseService) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
-	ctx = context.WithoutCancel(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	run, err := s.beginPause(ctx, projectID, PauseReasonDeletion, nil, stopApps)
-	if err != nil || run == nil {
-		return err
-	}
-	return run()
+	return s.runInTurnOrLeave(ctx, projectID, func(ctx context.Context) (begunRun, error) {
+		return s.beginPause(ctx, projectID, PauseReasonDeletion, nil, stopApps)
+	})
 }
 
 // StartPauseForDeletion is PauseForDeletion answered once the apps are stopped; the rest runs as StartPause's.
 func (s *PauseService) StartPauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error,
 	done func(error)) (bool, error) {
-	ctx = context.WithoutCancel(ctx)
-	run, err := s.beginPause(ctx, projectID, PauseReasonDeletion, nil, stopApps)
-	if err != nil || run == nil {
-		return false, err
-	}
-	s.startInBackground(run, done)
-	return true, nil
+	return s.startInTurn(ctx, projectID, done, func(ctx context.Context) (begunRun, error) {
+		return s.beginPause(ctx, projectID, PauseReasonDeletion, nil, stopApps)
+	})
 }
 
 // StopOpenUpgrade stops a project whose major upgrade is left open, for its
@@ -74,6 +65,7 @@ func (s *PauseService) recordDeletionOnPaused(ctx context.Context, inst *domain.
 	}
 	before := *inst
 	inst.PauseReason = PauseReasonDeletion
+	clearAttempts(inst)
 	if err := s.persistFrom(ctx, inst, inst.Status); err != nil {
 		return err
 	}

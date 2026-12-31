@@ -66,8 +66,8 @@ type PauseService struct {
 	replication   ReplicationRestarter
 	poller        provisioner.Poller
 	// claimer serialises lifecycle operations per project across replicas.
-	// The process-local mutex below only orders the goroutines in THIS
-	// process; the lease is what stops two replicas interleaving.
+	// The process-local lock below only orders one project's goroutines in
+	// THIS process; the lease is what stops two replicas interleaving.
 	claimer ProjectOperationClaimer
 	// statusObservers are told every status this service writes, so caches
 	// keyed on "is this project's database running" can drop their entries.
@@ -86,7 +86,11 @@ type PauseService struct {
 	deletionDropped func(context.Context, string)
 	standing        StandingAnnouncer // closes the realtime sockets of a paused project (EXC-293)
 
-	mu sync.Mutex
+	// turns orders one project's operations in this process, places bounds how many run at once, room counts the
+	// pods of the resumes under way.
+	turns  sync.Map
+	places *lifecyclePlaces
+	room   podRoom
 }
 
 // PrePauseBackup is the slice of BackupService a pause depends on: whether
@@ -155,6 +159,7 @@ func NewPauseService(c PauseServiceConfig) *PauseService {
 		claimer = newInProcessOperationClaimer()
 	}
 	return &PauseService{
+		places:        newLifecyclePlaces(defaultLifecycleConns),
 		claimer:       claimer,
 		instances:     c.Instances,
 		pausers:       c.Pausers,
@@ -240,6 +245,10 @@ func pausable(status string) bool {
 	return status == "ACTIVE" || status == string(domain.StatusPausing)
 }
 
+// leftToThePass reports, under the lease, an order that is written down and still to be run by InterruptedWork. The
+// opposite order is told that the project is busy, as while it runs: a quiet "nothing to do" would be followed by the first.
+func leftToThePass(inst *domain.DatabaseInstance) bool { return inst.FailureReason == "" }
+
 // Pause takes the project to PAUSED through observed stages: replication
 // stops, the pre-pause backup completes, the workload stops, and only then
 // is PAUSED recorded. Idempotent for an already-PAUSED project; a project
@@ -267,6 +276,9 @@ type stuckRetry struct {
 	// moved is what a row with another status answers; ErrNoLongerStuck when nil.
 	moved error
 }
+
+// newOrder tells an order of its own from a further try of one that is stuck.
+func (r *stuckRetry) newOrder() bool { return r == nil || r.expect == domain.StatusActive }
 
 // confirm reads the row under the lease. A nil retry is an ordinary caller.
 func (r *stuckRetry) confirm(ctx context.Context, instances storage.InstanceStore, projectID string) error {
@@ -304,15 +316,9 @@ func (s *PauseService) PauseIdle(ctx context.Context, projectID, reason string, 
 }
 
 func (s *PauseService) pause(ctx context.Context, projectID, reason string, retry *stuckRetry) error {
-	// A caller hanging up must not leave the project half paused; the waits bound themselves.
-	ctx = context.WithoutCancel(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	run, err := s.beginPause(ctx, projectID, reason, retry, nil)
-	if err != nil || run == nil {
-		return err
-	}
-	return run()
+	return s.runInTurn(ctx, projectID, retry, func(ctx context.Context) (begunRun, error) {
+		return s.beginPause(ctx, projectID, reason, retry, nil)
+	})
 }
 
 // StartPause admits the pause and records PAUSING as Pause does, then runs
@@ -321,39 +327,40 @@ func (s *PauseService) pause(ctx context.Context, projectID, reason string, retr
 // The lease is held until the run ends; done, when given, gets its outcome,
 // which is also on the project.
 func (s *PauseService) StartPause(ctx context.Context, projectID, reason string, done func(error)) (bool, error) {
-	ctx = context.WithoutCancel(ctx)
-	run, err := s.beginPause(ctx, projectID, reason, nil, nil)
-	if err != nil || run == nil {
-		return false, err
-	}
-	s.startInBackground(run, done)
-	return true, nil
+	return s.startInTurn(ctx, projectID, done, func(ctx context.Context) (begunRun, error) {
+		return s.beginPause(ctx, projectID, reason, nil, nil)
+	})
 }
 
 // beginPause takes the lease, admits the pause and records PAUSING. The
 // returned run finishes it and releases the lease; nil means nothing to do.
-func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry, stopApps appsStopper) (func() error, error) {
+func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry, stopApps appsStopper) (begunRun, error) {
 	ctx = watchLease(ctx)
 	release, err := s.hold(ctx, projectID, OperationPause)
 	if err != nil {
 		return nil, err
 	}
+	// A caller hanging up must not leave the project half paused; the waits bound themselves.
+	ctx = context.WithoutCancel(ctx)
 	if err := retry.confirm(ctx, s.instances, projectID); err != nil {
 		release()
 		return nil, err
 	}
-	run, err := s.admitPause(ctx, projectID, reason, stopApps)
+	run, err := s.admitPause(ctx, projectID, reason, stopApps, retry.newOrder())
 	if err != nil || run == nil {
 		release()
 		return nil, err
 	}
-	return func() error {
+	return func(now bool) error {
 		defer release()
+		if !now {
+			return nil
+		}
 		return run()
 	}, nil
 }
 
-func (s *PauseService) admitPause(ctx context.Context, projectID, reason string, stopApps appsStopper) (func() error, error) {
+func (s *PauseService) admitPause(ctx context.Context, projectID, reason string, stopApps appsStopper, newOrder bool) (func() error, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
 		return nil, storage.ReadFailed(theProject, err)
@@ -377,40 +384,47 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 	if err := deletionUnderWay(inst, reason); err != nil {
 		return nil, err
 	}
+	if inst.Status == string(domain.StatusResuming) && leftToThePass(inst) {
+		return nil, fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
+	}
 	if !pausable(inst.Status) {
 		// PAUSED is already there; anything else is a state a pause has no
 		// business rewriting. A deletion is recorded on a PAUSED one before its apps stop.
 		return nil, s.recordDeletionOnPaused(ctx, inst, stopApps)
 	}
+	if newOrder {
+		clearAttempts(inst)
+	}
 	again := inst.Status == string(domain.StatusPausing)
 	if err := s.enterPausing(ctx, inst, reason, stopApps); err != nil {
 		return nil, err
 	}
-	return func() error {
-		step, err := s.runPause(ctx, pauser, inst)
-		if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
-			return errLeaseLost
+	return func() error { return s.finishAdmittedPause(ctx, pauser, inst, again) }, nil
+}
+
+// finishAdmittedPause runs what an admitted pause recorded as PAUSING and writes how it ended.
+func (s *PauseService) finishAdmittedPause(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance, again bool) error {
+	step, err := s.runPause(ctx, pauser, inst)
+	if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
+		return errLeaseLost
+	}
+	if err != nil {
+		if step == pauseStepBackup && again && s.mayBeStopped(pauser, inst) {
+			return s.failStoppedWithoutBackup(ctx, inst, err)
 		}
-		if err != nil {
-			if step == pauseStepBackup && again && s.mayBeStopped(pauser, inst) {
-				return s.failStoppedWithoutBackup(ctx, inst, err)
-			}
-			return s.failPause(ctx, inst, step, err)
-		}
-		return s.finishPause(ctx, inst)
-	}, nil
+		return s.failPause(ctx, inst, step, err)
+	}
+	return s.finishPause(ctx, inst)
 }
 
 // SetBackgroundRunner replaces how started pauses and resumes run (tests).
 func (s *PauseService) SetBackgroundRunner(run func(func())) { s.runInBackground = run }
 
-// startInBackground runs an admitted operation after the ones this process is
-// already running, as the synchronous forms are ordered.
-func (s *PauseService) startInBackground(run func() error, done func(error)) {
+// startInBackground runs an admitted operation, then gives its turn and place back.
+func (s *PauseService) startInBackground(leave func(), run begunRun, done func(error)) {
 	task := func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		err := run()
+		defer leave()
+		err := run(true)
 		if err != nil {
 			log.Printf("pause service: background operation did not complete: %v", err)
 		}
@@ -594,12 +608,17 @@ func (s *PauseService) markPaused(ctx context.Context, inst *domain.DatabaseInst
 // rather than inheriting a backoff grown by an unrelated failure. It rides
 // the ordinary Update, which already refuses a row a teardown owns.
 func clearPauseRetryBackoff(inst *domain.DatabaseInstance) {
-	inst.PauseAttempts = 0
-	inst.PauseLastAttemptAt = nil
+	clearAttempts(inst)
 	// The pause episode is over too: the next one takes its own backup
 	// rather than leaning on a recovery point from an old attempt.
 	inst.PauseBackupID = ""
 	inst.PauseBackupAt = nil
+}
+
+// clearAttempts starts the count of tries again. A new order does so in its first write: InterruptedWork takes no
+// project that failed three times, and would leave the order of a server that stopped, or found no place, lying.
+func clearAttempts(inst *domain.DatabaseInstance) {
+	inst.PauseAttempts, inst.PauseLastAttemptAt = 0, nil
 }
 
 // Resume takes a PAUSED project back to ACTIVE: the workload starts and is
@@ -616,14 +635,9 @@ func (s *PauseService) ResumeStuck(ctx context.Context, projectID string, admitt
 }
 
 func (s *PauseService) resume(ctx context.Context, projectID string, retry *stuckRetry) error {
-	ctx = context.WithoutCancel(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	run, err := s.beginResume(ctx, projectID, retry, false)
-	if err != nil || run == nil {
-		return err
-	}
-	return run()
+	return s.runInTurn(ctx, projectID, retry, func(ctx context.Context) (begunRun, error) {
+		return s.beginResume(ctx, projectID, retry, false)
+	})
 }
 
 // StartResume admits the resume and records RESUMING, then runs the rest
@@ -635,7 +649,7 @@ func (s *PauseService) StartResume(ctx context.Context, projectID string, done f
 // SetOrgGuard makes a resume refuse an organisation whose owner is suspended.
 func (s *PauseService) SetOrgGuard(guard *orgguard.Guard) { s.orgGuard = guard }
 
-func (s *PauseService) beginResume(ctx context.Context, projectID string, retry *stuckRetry, dropped bool) (func() error, error) {
+func (s *PauseService) beginResume(ctx context.Context, projectID string, retry *stuckRetry, dropped bool) (begunRun, error) {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return nil, err
 	}
@@ -644,22 +658,23 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithoutCancel(ctx)
 	if err := retry.confirm(ctx, s.instances, projectID); err != nil {
 		release()
 		return nil, err
 	}
-	run, err := s.admitResume(ctx, projectID, dropped)
+	run, err := s.admitResume(ctx, projectID, dropped, retry.newOrder())
 	if err != nil || run == nil {
 		release()
 		return nil, err
 	}
-	return func() error {
+	return func(now bool) error {
 		defer release()
-		return run()
+		return run(now)
 	}, nil
 }
 
-func (s *PauseService) admitResume(ctx context.Context, projectID string, dropped bool) (func() error, error) {
+func (s *PauseService) admitResume(ctx context.Context, projectID string, dropped, newOrder bool) (begunRun, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
 		return nil, storage.ReadFailed(theProject, err)
@@ -676,46 +691,35 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string, droppe
 		return nil, ErrPauseUnsupported
 	}
 	resumable, err := s.resumable(ctx, pauser, inst)
+	if err == nil && !resumable && inst.Status == string(domain.StatusPausing) && leftToThePass(inst) {
+		return nil, fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
+	}
 	if err != nil || !resumable {
 		return nil, err
 	}
-	if err := s.requirePodSlotsToResume(ctx, inst); err != nil {
+	leaveRoom, err := s.requirePodSlotsToResume(ctx, inst)
+	if err != nil {
 		return nil, err
 	}
 
 	asked := givenBackIfRefused(*inst, dropped)
 	kept := takeDeletionBack(inst)
+	if newOrder {
+		clearAttempts(inst)
+	}
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
 	inst.FailureReason = ""
 	if err := s.persist(ctx, inst); err != nil {
+		leaveRoom()
 		return nil, err
 	}
-	return func() error {
-		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
-		if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
-			return errLeaseLost
+	return func(now bool) error {
+		defer leaveRoom()
+		if !now {
+			return nil
 		}
-		if errors.Is(err, domain.ErrDatabaseDataGone) {
-			return s.refuseResumeAndTell(ctx, inst, &asked, kept && dropped)
-		}
-		// Told once the resume is known to go on: a refused one gives the deletion back.
-		if kept {
-			s.tellDeletionDropped(ctx, projectID)
-			if leaseLost(ctx) != nil {
-				return errLeaseLost
-			}
-		}
-		if err != nil {
-			return s.failResume(ctx, inst, step, err)
-		}
-		inst.Status = "ACTIVE"
-		inst.PauseReason = ""
-		inst.CurrentStep = ""
-		inst.FailureReason = ""
-		clearPauseRetryBackoff(inst)
-		inst.LastActiveAt = &domain.FlexTime{Time: time.Now()}
-		return s.finishBroughtBack(ctx, inst, brought)
+		return s.finishAdmittedResume(ctx, pauser, inst, &asked, kept, dropped)
 	}, nil
 }
 

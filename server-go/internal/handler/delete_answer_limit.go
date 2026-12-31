@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 // deleteAnswerLimit is how long a DELETE without Prefer: respond-async is waited for before it is answered
@@ -27,7 +28,8 @@ func withinAnswerLimit(r *http.Request, work func(context.Context) (*domain.Data
 		err  error
 	}
 	done := make(chan outcome, 1)
-	ctx := context.WithoutCancel(r.Context())
+	// A delete that only waits is told so in time: after the 202 nobody would hear that it was refused.
+	ctx := service.WaitUntil(context.WithoutCancel(r.Context()), time.Now().Add(deleteAnswerLimit*5/6))
 	go func() {
 		// The router's recovery does not reach a goroutine; without this a panic ends the server.
 		defer func() {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // A DELETE that records the deletion and then meets a failure goes on by itself (EXC-1212): the pause sweep
@@ -74,6 +75,10 @@ func deletionRecorded(inst *domain.DatabaseInstance) bool {
 func (s *ProvisioningService) orGoesOn(projectID string, err error) error {
 	inst, readErr := s.store.FindByProjectID(projectID)
 	if readErr != nil || inst == nil || !deletionRecorded(inst) {
+		return err
+	}
+	// This order never had its turn, and the one before it failed: the slow sweep may take hours.
+	if inst.FailureReason != "" && (errors.Is(err, ErrProjectOperationRunning) || errors.Is(err, storage.ErrPoolBusy)) {
 		return err
 	}
 	return fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, err)
