@@ -211,3 +211,32 @@ func TestAReadReplicaGetsItsOwnAliasesAndDropsThemOnDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseAliasesListsDbIDsUpToTheLimit(t *testing.T) {
+	store := testStore(t)
+	for _, key := range []string{"proj-list0001", "db-list0002", "db-list0003"} {
+		if err := store.Create(instanceRow(key, "org-a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliases, err := store.DatabaseAliases(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"db-list0001": "proj-list0001", "db-list0002": "db-list0002", "db-list0003": "db-list0003"}
+	got := map[string]string{}
+	for _, alias := range aliases {
+		got[alias.ID] = alias.Key
+	}
+	if len(got) != len(want) {
+		t.Errorf("listed %v, want %v", got, want)
+	}
+	for id, key := range want {
+		if got[id] != key {
+			t.Errorf("%s -> %q, want %s", id, got[id], key)
+		}
+	}
+	if aliases, err := store.DatabaseAliases(context.Background(), 2); err != nil || len(aliases) != 2 {
+		t.Errorf("with limit 2: %d ids, %v", len(aliases), err)
+	}
+}

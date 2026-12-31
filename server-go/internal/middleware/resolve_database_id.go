@@ -7,12 +7,17 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
+	"github.com/excalibase/provisioning-poc/internal/lookuplimit"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // KeyResolver turns a public database id into the internal key.
 type KeyResolver interface {
 	Resolve(ctx context.Context, alias string) (key string, found bool, err error)
+	// Held is true when alias has an answer here that needs no new lookup to be trusted.
+	Held(alias string) bool
 }
 
 // databasePathPrefixes are the routes whose next segment names a database: the
@@ -21,14 +26,18 @@ var databasePathPrefixes = []string{
 	"/api/projects/", "/projects/", "/internal/runtime/projects/", "/functions/v1/", "/storage/v1/",
 }
 
-const errDatabaseIDUnavailable = "database lookup unavailable"
+const (
+	errDatabaseIDUnavailable = "database lookup unavailable"
+	errTooManyLookups        = "too many requests, retry shortly"
+)
 
 // ResolveDatabaseID rewrites a db- id in the project segment of the path to the
 // internal key before chi routes, so every gate and handler behind it, the metrics
 // key and egress-cap checks included, sees one spelling. An unknown id is left as it
 // is and gets the same 404 an unknown proj- id gets; a failed lookup refuses the
-// request rather than serving it under an id nothing recognises.
-func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
+// request rather than serving it under an id nothing recognises. An id not held here
+// is looked up only when limits admits its caller; a found id gives that back.
+func ResolveDatabaseID(keys KeyResolver, limits *lookuplimit.Limits) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			segment, prefix, ok := databaseSegment(r)
@@ -36,7 +45,11 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			key, found, err := keys.Resolve(r.Context(), segment)
+			ticket, ok := admitLookup(w, r, keys, limits, segment)
+			if !ok {
+				return
+			}
+			key, found, err := resolveAdmitted(r.Context(), keys, segment, ticket)
 			if err != nil {
 				log.Printf("ERROR: resolve database id %s: %v", segment, err)
 				overbreak.NothingRan(w)
@@ -51,6 +64,40 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, withDatabasePath(r, prefix, segment, key))
 		})
 	}
+}
+
+// admitLookup lets the lookup of an id not held here through while its caller has
+// allowance left, and otherwise answers the request itself. A held id needs no ticket.
+func admitLookup(w http.ResponseWriter, r *http.Request, keys KeyResolver, limits *lookuplimit.Limits, segment string) (*lookuplimit.Ticket, bool) {
+	if keys.Held(segment) {
+		return nil, true
+	}
+	internal := IsInternalListener(r)
+	ticket, ok := limits.Admit(internal, clientaddr.FromRequest(r))
+	if !ok {
+		metrics.CountLookupRefusal(listenerName(internal))
+		overbreak.NothingRan(w)
+		w.Header().Set(headerRetryAfter, "1")
+		writeGateError(w, http.StatusTooManyRequests, errTooManyLookups)
+		return nil, false
+	}
+	return ticket, true
+}
+
+// resolveAdmitted looks segment up; a found id gives back what its ticket spent.
+func resolveAdmitted(ctx context.Context, keys KeyResolver, segment string, ticket *lookuplimit.Ticket) (string, bool, error) {
+	key, found, err := keys.Resolve(ctx, segment)
+	if err == nil && found {
+		ticket.Found()
+	}
+	return key, found, err
+}
+
+func listenerName(internal bool) string {
+	if internal {
+		return "internal"
+	}
+	return "public"
 }
 
 // databaseIDShape is what a database id may look like: "db-" and 1 to 61 more characters, 64 in all,

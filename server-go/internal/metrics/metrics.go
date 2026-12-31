@@ -147,6 +147,29 @@ func NatsConnected(client string) bool {
 	return sample.GetGauge().GetValue() == 1
 }
 
+// lookupRefusals counts requests refused because their caller's allowance for
+// looking up ids this server does not hold was spent. It carries neither the id
+// nor the address.
+var lookupRefusals = promauto.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "excalibase_lookup_refusals_total",
+		Help: "Requests refused because the allowance for looking up ids not held here was spent.",
+	},
+	[]string{"listener"},
+)
+
+// CountLookupRefusal records one refused lookup on the named listener.
+func CountLookupRefusal(listener string) { lookupRefusals.WithLabelValues(listener).Inc() }
+
+// LookupRefusals reads the count of refused lookups on the named listener.
+func LookupRefusals(listener string) float64 {
+	var sample dto.Metric
+	if err := lookupRefusals.WithLabelValues(listener).Write(&sample); err != nil {
+		return 0
+	}
+	return sample.GetCounter().GetValue()
+}
+
 // CountNatsPublishDropped records one event that never reached the bus.
 func CountNatsPublishDropped(publisher string) {
 	natsPublishDropped.WithLabelValues(publisher).Inc()

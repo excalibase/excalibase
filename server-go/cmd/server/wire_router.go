@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/lookuplimit"
 	"github.com/excalibase/provisioning-poc/internal/mcpserver"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
@@ -149,7 +150,7 @@ const bodyDeadline = time.Minute
 func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.InstanceStore, d *handlerDeps) *chi.Mux {
 	r := chi.NewRouter()
 	if keys := databaseKeyResolver(sqlStore); keys != nil {
-		r.Use(custommw.ResolveDatabaseID(keys))
+		r.Use(custommw.ResolveDatabaseID(keys, lookuplimit.New(time.Now)))
 	}
 	r.Use(custommw.BodyDeadline(bodyDeadline))
 	r.Use(custommw.RedactQueryParams(accessLogRedactedParams...))
