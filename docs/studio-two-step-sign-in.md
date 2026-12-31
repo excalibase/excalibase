@@ -20,8 +20,8 @@ Scripts and CI should use access tokens, not the login call: for an account with
 ## Limits
 
 - A code or recovery code counts as used once; a code cannot be replayed.
-- Every guess is counted before its code is checked, in one atomic statement, so parallel guesses cannot exceed the limit. 5 guesses burn the interim token. 5 guesses in a row without a right one on one account lock its second step for 15 minutes (the answer is `429` with `Retry-After`), from any address. The lock and the burnt token are the only visible difference; a wrong code answers the same text either way.
-- The route is also rate-limited per address. Trade-off: someone who knows the password can lock the second step for 15 minutes at a time; they still cannot sign in.
+- Every guess is counted before its code is checked, in one atomic statement, so parallel guesses cannot exceed the limit. 5 guesses burn the interim token. 5 wrong app codes in a row on one account lock its app codes for 15 minutes (the answer is `429` with `Retry-After`), from any address. The lock and the burnt token are the only visible difference; a wrong code answers the same text either way.
+- The route is also rate-limited per address. Wrong app codes from anybody lock app codes for 15 minutes; a recovery code still signs you in, and wrong recovery codes only burn the interim token they were sent with (5 per token). While app codes are locked, account changes that ask for a code again, such as a new password or new recovery codes, still wait for the lock to end.
 - Wrong codes on the account security page answer `400`, so a typo never signs the person out.
 
 ## Required for platform staff (EXC-990)

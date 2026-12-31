@@ -71,6 +71,13 @@ func RunInPasswordGate(client string, fn func()) error {
 	return runIn(context.Background(), currentGate(), client, fn)
 }
 
+// RunHashInPasswordGate runs fn, another slow hash of a secret, in a place of the
+// shared line on behalf of client, exactly as a password check does. It returns
+// ErrBusy when no turn comes or ctx ends first.
+func RunHashInPasswordGate(ctx context.Context, client string, fn func()) error {
+	return runIn(ctx, currentGate(), client, fn)
+}
+
 // ConfigurePasswordGate replaces the line (zero slots refuses everything) and
 // returns a function that puts the previous one back.
 func ConfigurePasswordGate(slots int, wait time.Duration) (restore func()) {

@@ -24,7 +24,8 @@ const (
 	studioMFAChallengeTTL = 5 * time.Minute
 	// studioMFAMaxAttempts wrong codes burn one interim token; studioMFAMaxFailures wrong
 	// codes in a row lock the account's second step for studioMFALockFor, whichever
-	// token or address they came from.
+	// token or address they came from. A recovery code at sign-in is not held to that
+	// lock; it is held to the interim token's studioMFAMaxAttempts guesses.
 	studioMFAMaxAttempts = 5
 	studioMFAMaxFailures = 5
 	studioMFALockFor     = 15 * time.Minute
@@ -153,7 +154,7 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		refuseSignInStep(w, err)
 		return
 	}
-	if err := h.checkSecondFactor(ctx, r, userID, body, secret, now); err != nil {
+	if err := h.checkSignInFactor(ctx, r, userID, body, secret, now); err != nil {
 		h.refuse(w, err)
 		return
 	}
@@ -250,6 +251,41 @@ func (h *StudioMFAHandler) checkSecondFactor(ctx context.Context, r *http.Reques
 	if !matched {
 		h.auditLock(r, factor, now)
 		return errMFACode
+	}
+	return h.store.ClearStudioMFAFailures(ctx, userID)
+}
+
+// checkSignInFactor is the second step of a sign-in. A recovery code there is held to the interim
+// token's count (ReserveStudioMFAChallengeAttempt in CompleteLogin), not to the account's lock: wrong
+// app codes from whoever has the password must not keep the account holder out. Its slow hash waits
+// its turn in the password line, and runs before the lock is read, so a lock set meanwhile is seen and
+// kept. Routes reached signed in keep checkSecondFactor.
+func (h *StudioMFAHandler) checkSignInFactor(ctx context.Context, r *http.Request, userID string, body codeBody, secret string, now time.Time) error {
+	if body.RecoveryCode == "" {
+		return h.checkSecondFactor(ctx, r, userID, body, secret, now)
+	}
+	var hash string
+	if err := auth.RunHashInPasswordGate(ctx, loginAddress(clientIP(r)), func() {
+		hash = hashRecovery(userID, body.RecoveryCode)
+	}); err != nil {
+		return err
+	}
+	factor, err := h.store.StudioMFA(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !factor.Enrolled() {
+		return errMFANotEnrolled
+	}
+	matched, err := h.store.UseStudioRecoveryCode(ctx, userID, hash, now)
+	if err != nil {
+		return err
+	}
+	if !matched {
+		return errMFACode
+	}
+	if factor.LockedAt(now) {
+		return nil // the lock on app codes stays: a recovery code buys no extra app-code guesses
 	}
 	return h.store.ClearStudioMFAFailures(ctx, userID)
 }
