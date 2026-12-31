@@ -174,3 +174,38 @@ func TestTheAnswerIsLostOnlyOnceTheServerHasGivenIt(t *testing.T) {
 		t.Errorf("the answer was to be lost: %q, cut=%v", read, relay.Cut())
 	}
 }
+
+// The save is found by what it is: other statements before it, a transaction that was rolled back and one that
+// saves something else keep their answers.
+func TestTheAnswerOfTheSaveIsLostWhereverItStands(t *testing.T) {
+	address, relay := echoBehindRelay(t)
+	for before := range 4 {
+		conn, err := echoed(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay.LoseAnswerOfSave("INSERT INTO keys ")
+		answered := func(kind, text string) bool {
+			sent := message(kind, text)
+			if _, err := conn.Write(sent); err != nil {
+				return false
+			}
+			_, err := io.ReadFull(conn, make([]byte, len(sent)))
+			return err == nil
+		}
+		kept := [][2]string{{"Q", "BEGIN"}, {"P", "INSERT INTO keys (id)"}, {"Q", "ROLLBACK"}, {"Q", "BEGIN"}, {"P", "INSERT INTO audit (id)"}, {"Q", "COMMIT"}}
+		for range before {
+			kept = append(kept, [2]string{"Q", "SELECT 1"})
+		}
+		for _, sent := range append(kept, [2]string{"Q", "BEGIN"}, [2]string{"P", "INSERT INTO keys (id)"}, [2]string{"E", ""}) {
+			if !answered(sent[0], sent[1]) {
+				t.Fatalf("%d statements before: %v lost its answer", before, sent)
+			}
+		}
+		if answered("Q", "COMMIT") || !relay.Cut() {
+			t.Errorf("%d statements before: the COMMIT of the save was answered, cut=%v", before, relay.Cut())
+		}
+		relay.Heal()
+		_ = conn.Close()
+	}
+}

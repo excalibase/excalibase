@@ -55,6 +55,18 @@ func refusedUnstarted(got *httptest.ResponseRecorder) bool {
 		!strings.Contains(got.Body.String(), mayBeSaved)
 }
 
+// steadyCounts has a request run the same statements every time, however slow the machine, so that the k-th
+// is the same one in every run: the guard keeps no answer for 5 s, and no token signed in so far is due for
+// its once-a-minute last_used write. It is called after the last sign-in.
+func steadyCounts(t *testing.T, w *pgWorld, deps *handlerDeps) {
+	t.Helper()
+	deps.orgGuard.WithServingTTL(0)
+	w.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, w.store, w.store, deps)
+	if _, err := w.store.DB().Exec(`UPDATE access_tokens SET last_used = now() + interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // brokenAnswer holds the answer to a request whose k-th statement was cut.
 func brokenAnswer(t *testing.T, method string, k int64, cut bool, healthy int, got *httptest.ResponseRecorder) {
 	t.Helper()
@@ -74,6 +86,7 @@ func brokenAnswer(t *testing.T, method string, k int64, cut bool, healthy int, g
 // (the statement was not needed) or "try again", and the next request is the normal one.
 func TestADatabaseConnectionThatBreaksAnswersTryAgain(t *testing.T) {
 	w, relay, token, org, first := studioWorld(t, 1)
+	steadyCounts(t, w, w.deps())
 	project := "/api/orgs/" + org + "/projects/" + first.key
 	routes := []struct{ name, method, path, body string }{
 		{"org members", http.MethodGet, "/api/orgs/" + org + "/members/", ""},
@@ -179,9 +192,8 @@ func rowsOf(t *testing.T, db *sql.DB, table string) (n int) {
 	return n
 }
 
-// loseEachAnswer repeats a write, losing the answer of its k-th statement, and says how many runs
-// saved the row and were answered with an error.
-func loseEachAnswer(t *testing.T, db *sql.DB, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) (savedAndRefused int) {
+// loseEachAnswer repeats a write, losing the answer of its k-th statement.
+func loseEachAnswer(t *testing.T, db *sql.DB, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) {
 	t.Helper()
 	before := relay.Statements()
 	if healthy := send(0); healthy.Code != http.StatusCreated {
@@ -201,15 +213,28 @@ func loseEachAnswer(t *testing.T, db *sql.DB, relay *querycount.Counter, table s
 			continue
 		}
 		saved := rowsOf(t, db, table) > had
-		if saved {
-			savedAndRefused++
-		}
 		// Only a run that saved nothing may be invited to send it again.
 		if !saysWhatABreakMay(http.MethodPost, got) && (saved || !refusedUnstarted(got)) {
 			t.Errorf("answer %d lost, saved=%v: %d (Retry-After %q) %s", k, saved, got.Code, got.Header().Get("Retry-After"), got.Body)
 		}
 	}
-	return savedAndRefused
+}
+
+// loseTheSave loses the answer of the COMMIT that saves the row. The row is there, so no answer may say
+// that it is not, and none may say that all is well.
+func loseTheSave(t *testing.T, db *sql.DB, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) {
+	t.Helper()
+	had := rowsOf(t, db, table)
+	relay.LoseAnswerOfSave("INSERT INTO " + table + " ")
+	got := send(1000)
+	lost := relay.Cut()
+	relay.Heal()
+	if saved := rowsOf(t, db, table) > had; !lost || !saved {
+		t.Fatalf("the case was not reached: answer lost=%v, row saved=%v: %d %s", lost, saved, got.Code, got.Body)
+	}
+	if !saysWhatABreakMay(http.MethodPost, got) {
+		t.Errorf("saved, and its answer lost: %d (Retry-After %q) %s", got.Code, got.Header().Get("Retry-After"), got.Body)
+	}
 }
 
 // EXC-1447: the write reaches the database and only its answer is lost. It is saved, so the answer says
@@ -225,7 +250,7 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 	// The world's metrics keys are a fake's: these go to the platform database, as the server's do.
 	deps := w.deps()
 	deps.metricsKeysHandler = newMetricsKeysHandler(w.store)
-	w.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, w.store, w.store, deps)
+	steadyCounts(t, w, deps)
 	for _, route := range []struct{ name, table, path, body string }{
 		{"project", "projects", "/api/projects", `{"orgId":"` + org + `","name":"lost%d"}`},
 		{"metrics key", "access_tokens", "/api/projects/" + first.key + "/metrics-keys/", `{"name":"lost%d"}`},
@@ -234,9 +259,8 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 			send := func(i int64) *httptest.ResponseRecorder {
 				return w.answerOf(token, http.MethodPost, route.path, fmt.Sprintf(route.body, i))
 			}
-			if loseEachAnswer(t, db, relay, route.table, send) == 0 {
-				t.Error("no run saved the row and then lost its answer: the case was not reached")
-			}
+			loseEachAnswer(t, db, relay, route.table, send)
+			loseTheSave(t, db, relay, route.table, send)
 		})
 	}
 }
@@ -244,6 +268,7 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 // EXC-1447: whoever runs the platform reads which request broke and why, without its query.
 func TestTheLogNamesTheRequestAndTheCauseOfABreak(t *testing.T) {
 	w, relay, token, org, _ := studioWorld(t, 1)
+	steadyCounts(t, w, w.deps())
 	path := "/api/orgs/" + org + "/members/"
 	cause := regexp.MustCompile(`method=GET path=` + regexp.QuoteMeta(path) + ` last_connection_error=.*(EOF|connection|pipe)`)
 	before := relay.Statements()
@@ -322,6 +347,7 @@ func TestAWriteRefusedBeforeItBeganSaysTryAgain(t *testing.T) {
 	w, relay, db := besideTheRelay(t)
 	owner := w.signUp("unstarted-owner")
 	org, token := w.createOrg(owner, "unstarted-org"), owner.session
+	steadyCounts(t, w, w.deps())
 	for _, route := range []cutWrite{
 		{"rename org", http.MethodPatch, "/api/orgs/" + org, `{"name":"renamed%d"}`, `SELECT name FROM orgs WHERE id = '` + org + `'`},
 		{"invite", http.MethodPost, "/api/orgs/" + org + "/members/", `{"email":"guest%d@example.test","role":"developer"}`, `SELECT count(*)::text FROM pending_invites`},
