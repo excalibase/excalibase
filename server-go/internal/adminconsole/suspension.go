@@ -83,6 +83,10 @@ type SuspendedApp struct {
 	PreviousReplicas int    `json:"previousReplicas"`
 	// ProjectName only feeds the account holder's mail; it is not stored.
 	ProjectName string `json:"-"`
+	// Rest is how long a release leaves the app alone after a start that came to nothing.
+	Rest time.Duration `json:"-"`
+	// Failed and Refused are its release's starts so far that came to nothing.
+	Failed, Refused int `json:"-"`
 }
 
 // SuspensionStore persists a suspension. Suspend and Unsuspend each change the

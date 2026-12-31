@@ -12,6 +12,9 @@ const (
 	DueFunctionTasks = "function_tasks"
 	DueFunctionCron  = "function_cron"
 	DueBackup        = "backup"
+	// DueAccountClose and DueAccountOpen finish a suspension and a release (EXC-1441); their key is an account.
+	DueAccountClose = "account_close"
+	DueAccountOpen  = "account_open"
 )
 
 // DueWork is one claimed row.
