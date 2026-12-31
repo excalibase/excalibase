@@ -11,7 +11,7 @@ import (
 
 // replayOf is what a single host's restore to point replays of the shipped binlogs.
 func (a *HostMySQLBackupAdapter) replayOf(ctx context.Context, projectID string, point hostMySQLPoint) (replayRange, error) {
-	replay := replayRange{base: point.Base.At, since: heldByDumpAt(point.Base.At), stopAt: point.Point}
+	replay := replayRange{backup: point.Base.span(), since: heldByDumpAt(point.Base.At), stopAt: point.Point}
 	if !point.Replay {
 		return replay, nil
 	}
@@ -54,26 +54,29 @@ func (a *HostMySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *do
 	if err != nil {
 		return replayUnchecked(err)
 	}
-	works := func(moment time.Time) bool { return a.worksAt(ctx, inst.ProjectID, runs, marks, moment, limit) }
+	offered := func(moment time.Time) offeredTime { return a.offerAt(ctx, inst.ProjectID, runs, marks, moment, limit) }
 	if gap, lost := lostPoints(records, replay); lost {
-		return lostChangesRefusal(gap, replay.base, works)
+		return lostChangesRefusal(gap, replay.backup.began, offered)
 	}
 	big := firstOversized(records, replay, limit)
 	if big == nil {
 		return nil
 	}
-	return replayRefusal(*big, limit, momentBefore(big.At, works), hostBackupHolding(runs, big.Committed))
+	return replayRefusal(*big, limit, momentBefore(big.At, offered), hostBackupHolding(runs, big.Committed))
 }
 
-// worksAt is whether moment, asked for as a customer would, can really be restored.
-func (a *HostMySQLBackupAdapter) worksAt(ctx context.Context, projectID string, runs []hostMySQLRun,
-	marks map[string]hostMySQLShipMark, moment time.Time, limit int64) bool {
+// offerAt is moment when that, asked for as a customer would, can really be restored.
+func (a *HostMySQLBackupAdapter) offerAt(ctx context.Context, projectID string, runs []hostMySQLRun,
+	marks map[string]hostMySQLShipMark, moment time.Time, limit int64) offeredTime {
 	point, err := resolveHostMySQLPoint(runs, marks, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: moment}})
 	if err != nil {
-		return false
+		return ""
 	}
 	replay, err := a.replayOf(ctx, projectID, point)
-	return err == nil && replayWorks(ctx, a.uploader, a.bucket, replay, limit)
+	if err != nil {
+		return ""
+	}
+	return offerOf(ctx, a.uploader, a.bucket, replay, limit)
 }
 
 // hostBackupHolding is the first completed backup taken after committed.

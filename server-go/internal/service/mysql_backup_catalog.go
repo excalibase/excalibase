@@ -50,14 +50,17 @@ func (w RestoreWindow) String() string {
 	return said
 }
 
-// unsavedRefusal refuses a time whose changes were not saved: they were saved up to through, and
-// next, zero where there is none, is the first time after it that can be restored to.
-func unsavedRefusal(point, through, next time.Time) *RestoreTargetError {
-	saved := through.UTC().Format(time.RFC3339)
+// unsavedRefusal refuses a time after base whose changes were not saved: they were saved up to through, and
+// next, zero where there is none, is when the backup after it began.
+func unsavedRefusal(base backupSpan, point, through, next time.Time) *RestoreTargetError {
+	last := base.offer(through)
+	if last == "" {
+		last = base.itself()
+	}
 	said := fmt.Sprintf("%s cannot be reached: the changes made after %s were not saved. Choose a time up to %s",
-		point.UTC().Format(time.RFC3339), saved, saved)
+		point.UTC().Format(time.RFC3339), through.UTC().Format(time.RFC3339), last)
 	if !next.IsZero() {
-		said += ", or from " + next.UTC().Format(time.RFC3339) + " on"
+		said += ", or exactly the backup of " + string(backupSpan{began: next}.itself())
 	}
 	return &RestoreTargetError{said}
 }
@@ -76,7 +79,9 @@ type mysqlBackup struct {
 	At     time.Time
 	Dump   bool
 	Binlog bool
-	Keys   []string
+	// DumpStored is the store's date of the dump, which is packed once it is whole.
+	DumpStored time.Time
+	Keys       []string
 	// Size is the bytes the run's directory holds.
 	Size int64
 	// BinlogSize is that of MOCO's binlogs among them.
@@ -88,6 +93,8 @@ type mysqlBackup struct {
 	// Discarded is a copy of a database a restore removed: it is restored only by name (EXC-1268).
 	Discarded bool
 }
+
+func (b mysqlBackup) span() backupSpan { return backupSpan{began: b.At, stored: b.DumpStored} }
 
 // readMySQLBackups groups the keys under prefix into runs, oldest first.
 func readMySQLBackups(keys []string, prefix string) []mysqlBackup {
@@ -125,12 +132,7 @@ func readMySQLBackupObjects(objects []StoredObject, prefix string) []mysqlBackup
 		if run == nil {
 			continue
 		}
-		run.Keys = append(run.Keys, key)
-		run.Size += object.Size
-		run.Dump = run.Dump || file == k8s.MOCODumpFile
-		if file == k8s.MOCOBinlogFile {
-			run.Binlog, run.BinlogSize = true, object.Size
-		}
+		run.add(file, object)
 	}
 	backups := make([]mysqlBackup, 0, len(runs))
 	for _, run := range runs {
@@ -138,6 +140,18 @@ func readMySQLBackupObjects(objects []StoredObject, prefix string) []mysqlBackup
 	}
 	sort.Slice(backups, func(i, j int) bool { return backups[i].At.Before(backups[j].At) })
 	return backups
+}
+
+// add counts a file of the run's own directory in.
+func (b *mysqlBackup) add(file string, object StoredObject) {
+	b.Keys = append(b.Keys, object.Key)
+	b.Size += object.Size
+	switch file {
+	case k8s.MOCODumpFile:
+		b.Dump, b.DumpStored = true, object.Written
+	case k8s.MOCOBinlogFile:
+		b.Binlog, b.BinlogSize = true, object.Size
+	}
 }
 
 // mysqlRunOf is the run a directory names, nil when it names none.
@@ -262,7 +276,7 @@ func pointInWindow(completed []mysqlBackup, marks map[string]mysqlShipMark, wind
 	if mark, ok := marks[base.ID]; ok && !mark.Through.Before(point) {
 		return point, nil
 	}
-	return time.Time{}, unsavedRefusal(point, mysqlSavedThrough(base, marks), next)
+	return time.Time{}, unsavedRefusal(base.span(), point, mysqlSavedThrough(base, marks), next)
 }
 
 // expiredMySQLBackups are the runs retention removes: everything older than

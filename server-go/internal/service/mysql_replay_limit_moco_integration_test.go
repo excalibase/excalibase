@@ -44,6 +44,8 @@ func TestMOCOReplayLimit(t *testing.T) {
 		lab.sql(ctx, t, lab.namespace, lab.project, "INSERT INTO app.big (body) SELECT body FROM app.big")
 	}
 	lab.backup(ctx, t)
+	// A time is offered only once it is surely after the backup.
+	time.Sleep(storeClockSlack + time.Second)
 	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are about 8 MiB, under the 24 MiB limit at 1 GiB; 13000 are over it.
 	update := func(rows int, letter string) time.Time {
 		time.Sleep(1100 * time.Millisecond)

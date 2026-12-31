@@ -68,18 +68,22 @@ type replayPath struct {
 	ask  func(t *testing.T, log []byte, wanted time.Time) (bool, error)
 }
 
-func replayPaths() []replayPath {
+// replayPaths has the store give the dates dated says; without it each object is as old as its run.
+func replayPaths(dated ...func(key string) time.Time) []replayPath {
+	date := storeDates(dated)
 	ctx := context.Background()
 	wantedAt := func(when time.Time) domain.RestoreRequest { return domain.RestoreRequest{TargetTime: zoned(when)} }
 	operator := func(t *testing.T, log []byte) *mysqlAdapterLab {
 		lab := newMySQLAdapterLab(t, sourceKeys()...)
 		lab.restoreReady(t)
 		lab.sourceMemory(t, "1Gi")
+		lab.files.dated = date
 		lab.files.put(k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))+bigRunKey, mocoBinlogs(t, log))
 		return lab
 	}
 	host := func(t *testing.T, log []byte) *hostBackupFixture {
 		f := newHostBackupFixture(t)
+		f.store.dated = date
 		if _, err := f.adapter.TriggerManual(ctx, f.inst); err != nil {
 			t.Fatal(err)
 		}
@@ -112,6 +116,7 @@ func replayPaths() []replayPath {
 		}},
 		{"the platform's replay, new project", at(12, 0), func(t *testing.T, log []byte, wanted time.Time) (bool, error) {
 			lab := newMySQLShipLab(t)
+			lab.files.dated = date
 			lab.restoreReady(t)
 			lab.ship(t)
 			lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(log)))
@@ -253,7 +258,8 @@ func (lab *mysqlShipLab) requireRefusedUntouched(t *testing.T, err error, base t
 		t.Fatalf("err %v", err)
 	}
 	named := []time.Duration{}
-	if made > 0 {
+	// In the first seconds after a backup no time is offered.
+	if made > storeClockSlack {
 		named = append(named, made)
 	}
 	requireLostRefusal(t, err, base, named...)

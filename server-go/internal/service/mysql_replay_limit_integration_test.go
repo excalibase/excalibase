@@ -60,6 +60,8 @@ func TestHostMySQLReplayLimitOnARealServer(t *testing.T) {
 	if _, err := adapter.TriggerManual(ctx, inst); err != nil {
 		t.Fatalf("first backup: %v", err)
 	}
+	// A time is offered only once it is surely after the backup.
+	time.Sleep(storeClockSlack + time.Second)
 	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are
 	// under the 24 MiB a 1 GiB server is given, 13000 just over it.
 	update := func(rows int, letter string) time.Time {

@@ -157,8 +157,8 @@ type replayRange struct {
 	sources []replaySource
 	since   time.Time
 	stopAt  time.Time
-	// base is when the backup the replay starts from was taken.
-	base time.Time
+	// backup is the one the replay starts from.
+	backup backupSpan
 	// judgedAgain is whether sources hold changes of the backup that the replay to come will not read, and what it
 	// will read is checked before anything is removed.
 	judgedAgain bool
@@ -214,22 +214,28 @@ func lostPoints(records []replayRecord, replay replayRange) (mysqlbinlog.Gap, bo
 	}
 	gap, lost := order.Around(replay.stopAt)
 	// Only a change made about when the backup was taken, or before, can be one the backup holds.
-	if replay.judgedAgain && gap.From.Before(replay.base.Add(dumpClockSlack)) {
+	if replay.judgedAgain && gap.From.Before(replay.backup.began.Add(dumpClockSlack)) {
 		return gap, false
 	}
 	return gap, lost
 }
 
-// replayWorks is whether replay reaches its point with every change in it.
-func replayWorks(ctx context.Context, store replayStore, bucket string, replay replayRange, limit int64) bool {
+// offerOf is the point of replay when that can be offered: every change up to it can be replayed.
+func offerOf(ctx context.Context, store replayStore, bucket string, replay replayRange, limit int64) offeredTime {
+	offer := replay.backup.offer(replay.stopAt)
+	if offer == "" {
+		return ""
+	}
 	// No later look is counted on.
 	replay.judgedAgain = false
 	records, err := measuredRecords(ctx, store, bucket, replay.sources)
 	if err != nil {
-		return false
+		return ""
 	}
-	_, lost := lostPoints(records, replay)
-	return !lost && firstOversized(records, replay, limit) == nil
+	if _, lost := lostPoints(records, replay); lost || firstOversized(records, replay, limit) != nil {
+		return ""
+	}
+	return offer
 }
 
 // measuredRecord is the source's kept record, or the source read and measured.
@@ -318,11 +324,11 @@ func scanBinlogArchive(body io.Reader, scan func(file string, binlog io.Reader) 
 }
 
 // replayRefusal is the customer's refusal: what is too large and what can be
-// restored instead. moment is zero and backup empty when there is none.
-func replayRefusal(big replayStatement, limit int64, moment time.Time, backup string) error {
+// restored instead. moment and backup are empty when there is none.
+func replayRefusal(big replayStatement, limit int64, moment offeredTime, backup string) error {
 	ways := []string{}
-	if !moment.IsZero() {
-		ways = append(ways, "to "+moment.UTC().Format(time.RFC3339)+", just before that change")
+	if moment != "" {
+		ways = append(ways, "to "+string(moment)+", just before that change")
 	}
 	if backup != "" {
 		ways = append(ways, "to backup "+backup+", the first one that already holds it")
@@ -337,12 +343,15 @@ func replayRefusal(big replayStatement, limit int64, moment time.Time, backup st
 }
 
 // lostChangesRefusal is the customer's refusal of a point inside gap. It names only times from base, the backup
-// the replay starts from, on that works says can be restored. The API cuts an error at 200 bytes.
-func lostChangesRefusal(gap mysqlbinlog.Gap, base time.Time, works func(time.Time) bool) error {
+// the replay starts from, on that offered says can be restored. The API cuts an error at 200 bytes.
+func lostChangesRefusal(gap mysqlbinlog.Gap, base time.Time, offered func(time.Time) offeredTime) error {
 	ways := []string{}
 	for _, moment := range []time.Time{gap.From, gap.Until.Add(time.Second)} {
-		if !moment.Before(base) && works(moment) {
-			ways = append(ways, moment.UTC().Format(time.RFC3339))
+		if moment.Before(base) {
+			continue
+		}
+		if offer := offered(moment); offer != "" {
+			ways = append(ways, string(offer))
 		}
 	}
 	times := ""

@@ -24,7 +24,7 @@ func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks m
 	}
 	if tail != nil {
 		// The platform's replay leaves out what the dump holds; MOCO's sends all of its file.
-		replay := replayRange{base: base.At, stopAt: tail.stopAt, since: heldByDumpAt(base.At)}
+		replay := replayRange{backup: base.span(), stopAt: tail.stopAt, since: heldByDumpAt(base.At)}
 		for _, object := range tail.files {
 			replay.sources = append(replay.sources, replaySource{key: object.Key, size: object.Size, record: shippedRecordKey(object.Key)})
 		}
@@ -38,7 +38,7 @@ func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks m
 	// Kept apart from MOCO's run, whose directory its restore reads.
 	record := prefix + replayRecordDir + "/" + base.ID + "/" + k8s.MOCOBinlogFile + replayRecordSuffix
 	// A run's binlogs are written once, so their record needs no size to match.
-	return replayRange{sources: []replaySource{{key: key, size: base.BinlogSize, record: record, archive: true}}, base: base.At, stopAt: point}, nil
+	return replayRange{sources: []replaySource{{key: key, size: base.BinlogSize, record: record, archive: true}}, backup: base.span(), stopAt: point}, nil
 }
 
 // requireReplayFits refuses a restore to wanted that would leave changes out or
@@ -72,17 +72,17 @@ func (a *MySQLBackupAdapter) requireHistoryFits(ctx context.Context, inst *domai
 	if err != nil {
 		return replayUnchecked(err)
 	}
-	works := func(moment time.Time) bool {
-		return a.worksAt(ctx, bounded, store.Bucket, inst, history, moment, limit)
+	offered := func(moment time.Time) offeredTime {
+		return a.offerAt(ctx, bounded, store.Bucket, inst, history, moment, limit)
 	}
 	if gap, lost := lostPoints(records, replay); lost {
-		return lostChangesRefusal(gap, replay.base, works)
+		return lostChangesRefusal(gap, replay.backup.began, offered)
 	}
 	big := firstOversized(records, replay, limit)
 	if big == nil {
 		return nil
 	}
-	return replayRefusal(*big, limit, momentBefore(big.At, works), backupHolding(backups, big.Committed))
+	return replayRefusal(*big, limit, momentBefore(big.At, offered), backupHolding(backups, big.Committed))
 }
 
 // mysqlHistory is a project's runs and how far their shipped binlogs reach.
@@ -105,27 +105,26 @@ func (h mysqlHistory) replayOf(inst *domain.DatabaseInstance, wanted time.Time) 
 }
 
 // momentBefore is the latest time that leaves the change out and can really be
-// restored, zero when there is none.
-func momentBefore(change time.Time, works func(time.Time) bool) time.Time {
-	moment := change.UTC().Truncate(time.Second)
-	if !works(moment) {
-		return time.Time{}
-	}
-	return moment
+// restored, empty when there is none.
+func momentBefore(change time.Time, offered func(time.Time) offeredTime) offeredTime {
+	return offered(change.UTC().Truncate(time.Second))
 }
 
-// worksAt is whether moment, asked for as a customer would, can really be restored.
-func (a *MySQLBackupAdapter) worksAt(ctx context.Context, objects replayStore, bucket string, inst *domain.DatabaseInstance,
-	history mysqlHistory, moment time.Time, limit int64) bool {
+// offerAt is moment when that, asked for as a customer would, can really be restored.
+func (a *MySQLBackupAdapter) offerAt(ctx context.Context, objects replayStore, bucket string, inst *domain.DatabaseInstance,
+	history mysqlHistory, moment time.Time, limit int64) offeredTime {
 	point, err := resolveMySQLRestorePoint(history.backups, history.marks, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: moment}})
 	if err != nil {
-		return false
+		return ""
 	}
 	if _, _, err := a.restoreAt(ctx, inst, history.backups, history.marks, point); err != nil {
-		return false
+		return ""
 	}
 	replay, err := history.replayOf(inst, point)
-	return err == nil && replayWorks(ctx, objects, bucket, replay, limit)
+	if err != nil {
+		return ""
+	}
+	return offerOf(ctx, objects, bucket, replay, limit)
 }
 
 // backupHolding is the first completed backup taken after committed.
