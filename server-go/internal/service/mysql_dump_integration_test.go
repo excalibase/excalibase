@@ -58,7 +58,7 @@ func newEventWorld(t *testing.T) *eventWorld {
 	t.Helper()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
-		t.Skipf("no docker daemon available: %v", err)
+		t.Fatalf("no docker daemon available: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
