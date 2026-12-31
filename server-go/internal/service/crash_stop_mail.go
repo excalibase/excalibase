@@ -38,38 +38,57 @@ func NewCrashStopMail(members OrgMemberLister, sender email.Sender, from, fromNa
 }
 
 func (m *CrashStopMail) AppStopped(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, suspension *apphost.Suspension) {
+	m.tell(ctx, inst, app, fmt.Sprintf("Your app %q was stopped: it kept crashing", app.Name), m.body(inst, app, suspension), "crash-loop-stop")
+}
+
+// AppNotStarted says once that a release gave an app up (EXC-1441); refused: for the plan or the disk. It names no
+// account: an organisation may have owners who were never suspended. An app that failed has no start button, a paused
+// one has. False when the mail did not go out.
+func (m *CrashStopMail) AppNotStarted(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, refused bool) bool {
+	why := "We tried for a day and it did not come up. Check its logs and its image, then deploy it again."
+	if refused {
+		why = "Your plan or its disk is too small for it. Change the plan or make the app smaller, then start it again."
+	}
+	text := fmt.Sprintf("Your app %q in project %q may run again, but it did not start.\n\n%s\n", app.Name, projectWords(inst), why)
+	return m.tell(ctx, inst, app, fmt.Sprintf("Your app %q did not start", app.Name), text+m.link(app), "release-not-started")
+}
+
+func (m *CrashStopMail) tell(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, subject, text, kind string) (sent bool) {
 	ctx, cancel := context.WithTimeout(ctx, adminMailTimeout)
 	defer cancel()
 	owners, err := membership.OwnerRecipients(ctx, m.members, inst.OrgID, m.owners)
 	if err != nil {
-		log.Printf("crash stop mail: list owners of org %s: %v", inst.OrgID, err)
-		return
+		log.Printf("ERROR: app mail %s: list owners of org %s: %v", kind, inst.OrgID, err)
+		return false
 	}
 	if len(owners) == 0 {
-		log.Printf("crash stop mail: org %s has no owner with an address", inst.OrgID)
-		return
+		log.Printf("app mail %s: org %s has no owner with an address", kind, inst.OrgID)
+		return false
 	}
-	msg := email.Message{
-		To: owners, From: m.from, FromName: m.fromName,
-		Subject:  fmt.Sprintf("Your app %q was stopped: it kept crashing", app.Name),
-		TextBody: m.body(inst, app, suspension),
-		Tags:     map[string]string{"kind": "crash-loop-stop"},
-	}
+	msg := email.Message{To: owners, From: m.from, FromName: m.fromName, Subject: subject, TextBody: text, Tags: map[string]string{"kind": kind}}
 	if _, err := m.sender.Send(ctx, msg); err != nil {
-		log.Printf("crash stop mail: send for app %s/%s: %v", app.ProjectID, app.ID, err)
+		log.Printf("ERROR: app mail %s: send for app %s/%s: %v", kind, app.ProjectID, app.ID, err)
+		return false
 	}
+	return true
+}
+
+func projectWords(inst *domain.DatabaseInstance) string {
+	if inst.ProjectName == "" {
+		return inst.ProjectID
+	}
+	return inst.ProjectName
+}
+
+func (m *CrashStopMail) link(app *apphost.App) string {
+	if m.studioURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n%s/project/%s/containers/%s\n", m.studioURL, app.ProjectID, app.ID)
 }
 
 func (m *CrashStopMail) body(inst *domain.DatabaseInstance, app *apphost.App, suspension *apphost.Suspension) string {
-	project := inst.ProjectName
-	if project == "" {
-		project = inst.ProjectID
-	}
-	text := fmt.Sprintf("Your app %q in project %q was stopped at %s: it kept crashing (%d restarts in the last hour).\n\n"+
+	return fmt.Sprintf("Your app %q in project %q was stopped at %s: it kept crashing (%d restarts in the last hour).\n\n"+
 		"It stays stopped until you start it again. Check its logs, fix the crash, then press Start again.\n",
-		app.Name, project, time.Now().UTC().Format("2006-01-02 15:04 UTC"), suspension.Restarts)
-	if m.studioURL != "" {
-		text += fmt.Sprintf("\n%s/project/%s/containers/%s\n", m.studioURL, app.ProjectID, app.ID)
-	}
-	return text
+		app.Name, projectWords(inst), time.Now().UTC().Format("2006-01-02 15:04 UTC"), suspension.Restarts) + m.link(app)
 }
