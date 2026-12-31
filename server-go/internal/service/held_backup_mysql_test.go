@@ -189,7 +189,7 @@ func runHeldMySQLScript(t *testing.T, readOnly string) (stdout string, dumped bo
 	bin := t.TempDir()
 	marker := filepath.Join(bin, "dumped")
 	fakes := map[string]string{
-		"mysql":     "#!/bin/sh\necho \"" + readOnly + "\"\n",
+		"mysql":     "#!/bin/sh\ncase \"$*\" in *super_read_only*) echo \"" + readOnly + "\" ;; esac\n",
 		"mysqldump": "#!/bin/sh\ntouch " + marker + "\necho dump\n",
 	}
 	for name, body := range fakes {
@@ -197,7 +197,7 @@ func runHeldMySQLScript(t *testing.T, readOnly string) (stdout string, dumped bo
 			t.Fatal(err)
 		}
 	}
-	argv := heldShellCommand("bash", "set -o pipefail; ", "MARK", []string{"logins=2"}, []string{"--socket=/s", "-uroot", "--", "appdb"}, heldMySQLDumpBody)
+	argv := heldShellCommand("bash", "set -o pipefail; "+mysqlDumpShell, "MARK", []string{"logins=2"}, []string{"--socket=/s", "-uroot", "--", "appdb"}, heldMySQLDumpBody)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 	out, err := cmd.Output()

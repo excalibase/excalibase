@@ -57,6 +57,10 @@ func publicText(err error) (string, bool) {
 	if errors.As(err, &noRoom) {
 		return noRoom.Error(), true
 	}
+	var event *service.MySQLEventRefusal
+	if errors.As(err, &event) {
+		return event.Error(), true
+	}
 	for _, sentinel := range publicSentinels {
 		if errors.Is(err, sentinel) {
 			return sentinel.Error(), true

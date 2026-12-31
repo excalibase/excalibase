@@ -24,7 +24,7 @@ const (
 	// the mark only after mysqldump and gzip both exit 0. bash, which the MOCO image both modes run carries, gives
 	// pipefail, so a mysqldump that fails is never hidden by a gzip that succeeds.
 	heldMySQLDumpBody = `[ "$(mysql "${@:1:logins}" -NBe 'SELECT @@super_read_only')" = 0 ] || exit 1; ` +
-		`mysqldump "$@" | gzip -1 && printf '%s' "$mark"`
+		`dump_mysql 2h "$logins" "${@: -1}" "$@" | gzip -1 && printf '%s' "$mark"`
 )
 
 // heldFormat is how a database of one engine is dumped into its held backup.
@@ -68,7 +68,7 @@ func heldMySQLDumpCommand(inst *domain.DatabaseInstance, mark string) []string {
 	login := heldMySQLLogin(modeOf(inst))
 	args := append(slices.Clone(login), "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--no-tablespaces",
 		"--set-gtid-purged=OFF", "--max-allowed-packet=1073741824", "--", inst.DatabaseName)
-	return heldShellCommand("bash", "set -o pipefail; ", mark, []string{"logins=" + strconv.Itoa(len(login))}, args, heldMySQLDumpBody)
+	return heldShellCommand("bash", "set -o pipefail; "+mysqlDumpShell, mark, []string{"logins=" + strconv.Itoa(len(login))}, args, heldMySQLDumpBody)
 }
 
 // heldMySQLLogin logs in without a password ever passing through the platform: MOCO's admin login file inside its

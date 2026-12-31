@@ -29,10 +29,10 @@ const (
 	// restore brings users back as MOCO's dump does. Account names reach the
 	// shell only as SQL text built by QUOTE(), never as shell words.
 	hostMySQLDumpScript = `set -euo pipefail
-client=(mysql --socket=` + provisioner.MySQLSocket + ` -uroot --batch --skip-column-names --raw)
+` + mysqlDumpShell + `client=(mysql --socket=` + provisioner.MySQLSocket + ` -uroot --batch --skip-column-names --raw)
 mapfile -t databases < <("${client[@]}" -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('mysql','sys','information_schema','performance_schema') ORDER BY schema_name")
 {
-  mysqldump --socket=` + provisioner.MySQLSocket + ` -uroot --single-transaction --set-gtid-purged=ON --routines --events --triggers --hex-blob --max-allowed-packet=1073741824 --databases "${databases[@]}"
+  dump_mysql 24h 2 "$(printf '%s\n' "${databases[@]}")" --socket=` + provisioner.MySQLSocket + ` -uroot --single-transaction --set-gtid-purged=ON --routines --events --triggers --hex-blob --max-allowed-packet=1073741824 --databases "${databases[@]}"
   { echo "SET SESSION print_identified_with_as_hex=ON;"
     "${client[@]}" -e "SELECT CONCAT('SHOW CREATE USER ', QUOTE(user), '@', QUOTE(host), '; SHOW GRANTS FOR ', QUOTE(user), '@', QUOTE(host), ';') FROM mysql.user WHERE user <> 'root' AND user NOT LIKE 'mysql.%' ORDER BY user, host"
   } | "${client[@]}" | sed 's/$/;/'
@@ -158,7 +158,7 @@ func (a *HostMySQLBackupAdapter) dumpTo(ctx context.Context, container, key stri
 	size, uploadErr := a.uploader.Upload(ctx, a.bucket, key, reader)
 	_ = reader.CloseWithError(uploadErr)
 	if dumpErr := <-done; dumpErr != nil {
-		return 0, fmt.Errorf("dump: %w", dumpErr)
+		return 0, fmt.Errorf("dump: %w", asEventRefusal(dumpErr))
 	}
 	if uploadErr != nil {
 		return 0, fmt.Errorf("upload the dump: %w", uploadErr)

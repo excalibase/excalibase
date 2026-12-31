@@ -775,6 +775,9 @@ var lifecycleSentinels = []error{
 // lifecycleMessage is the caller's sentence for a pause or resume error:
 // the sentinel's own words, never text wrapped around it.
 func lifecycleMessage(err error) string {
+	if _, named := service.WithoutEventReason(err.Error()); named && ownSentence(err.Error()) != "" {
+		return err.Error()
+	}
 	for _, sentinel := range lifecycleSentinels {
 		if errors.Is(err, sentinel) {
 			return sentinel.Error()

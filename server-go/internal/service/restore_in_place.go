@@ -532,7 +532,7 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 	takenAt := time.Now().UTC()
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
-		public, refused := backupRoomWords(err)
+		public, refused := firstBackupRefusal(err)
 		if !refused {
 			public = "the backup taken before replacing the database did not complete, so nothing was changed; try again"
 		}

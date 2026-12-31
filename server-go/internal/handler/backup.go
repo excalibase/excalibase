@@ -81,10 +81,20 @@ func (h *BackupHandler) TriggerBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
+		writeBackupFailure(w, err)
 		return
 	}
 	writeJSON(w, shownBackup(result))
+}
+
+// writeBackupFailure answers a backup that was not taken: a conflict when the customer's own event stops it.
+func writeBackupFailure(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	var event *service.MySQLEventRefusal
+	if errors.As(err, &event) {
+		status = http.StatusConflict
+	}
+	writePublicError(w, err, status)
 }
 
 func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {

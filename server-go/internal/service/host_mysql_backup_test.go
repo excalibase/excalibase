@@ -451,3 +451,14 @@ func TestHostMySQLRunsOfOneSecondEachGetTheirOwnName(t *testing.T) {
 		runs = append(runs, hostMySQLRun{ID: got})
 	}
 }
+
+func TestHostMySQLBackupRefusedForAnEventSaysOnlyTheSentenceForTheCustomer(t *testing.T) {
+	const sentence = "Two semicolons in a row (;;) stop the backup. They are in: shop.tick. Change it, then use \"Back up now\"."
+	var refusal *MySQLEventRefusal
+	if err := asEventRefusal(errors.New("exited 1: warning from 10.0.0.9\n" + sentence + "\nmore")); !errors.As(err, &refusal) || refusal.Error() != sentence {
+		t.Fatalf("got %v", err)
+	}
+	if err := asEventRefusal(io.ErrUnexpectedEOF); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("another failure stays what it is: %v", err)
+	}
+}
