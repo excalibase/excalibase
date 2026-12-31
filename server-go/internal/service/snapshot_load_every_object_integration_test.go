@@ -5,6 +5,8 @@ package service
 import (
 	"context"
 	"database/sql"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -50,6 +52,7 @@ var customerLookalikes = []string{
 		INSERT INTO public.par VALUES (1); INSERT INTO public.chi (p) VALUES (1)`,
 	`CREATE TABLE public.gen (id int GENERATED ALWAYS AS IDENTITY, x numeric, y numeric GENERATED ALWAYS AS (x*2) STORED);
 		INSERT INTO public.gen (x) VALUES (1.5); COMMENT ON COLUMN public.gen.x IS 'colc'`,
+	`CREATE TABLE public.pg_temp_1 (id int); INSERT INTO public.pg_temp_1 VALUES (1)`,
 	`CREATE DOMAIN public.pos AS int CHECK (VALUE > 0); CREATE EXTENSION hstore`,
 	`CREATE TABLE public.sec (id int); INSERT INTO public.sec VALUES (1); ALTER TABLE public.sec ENABLE ROW LEVEL SECURITY;
 		ALTER TABLE public.sec FORCE ROW LEVEL SECURITY; CREATE POLICY "p 1" ON public.sec AS RESTRICTIVE USING (id > 0)`,
@@ -82,7 +85,7 @@ func inventory(t *testing.T, db *sql.DB) []string {
 		`SELECT 'rows ' || c.oid::regclass || '=' || (xpath('/row/n/text()', query_to_xml(format(
 			'SELECT count(*) || md5(coalesce(string_agg(x::text, E''\n'' ORDER BY x::text), '''')) AS n FROM %I.%I x', n.nspname, c.relname),
 			false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE c.relkind IN ('r','p','m') AND c.oid >= 16384`)
+			WHERE c.relkind IN ('r','p','m') AND c.oid >= 16384 AND c.relpersistence <> 't'`) // another session's rows cannot be read
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -109,8 +112,26 @@ func inventory(t *testing.T, db *sql.DB) []string {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
+	// A session's temporary tables are in no file, and the schemas Postgres makes for them stay when it ends. A name that
+	// begins with pg_ is refused for any other schema, so nothing of a customer is left out.
+	out = slices.DeleteFunc(out, regexp.MustCompile(` pg_(toast_)?temp_[0-9]+(\.| ?$)`).MatchString)
 	sort.Strings(out)
 	return out
+}
+
+// holdTemporaryTable keeps temporary objects open in another session until the test ends.
+func holdTemporaryTable(t *testing.T, db *sql.DB) {
+	t.Helper()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.ExecContext(context.Background(), `CREATE TEMPORARY TABLE held (id serial PRIMARY KEY, v int DEFAULT 1 CHECK (v > 0), note text);
+		INSERT INTO held (note) VALUES ('x'); ALTER TABLE held ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON held USING (true);
+		CREATE TEMPORARY VIEW held_view AS SELECT id FROM held; CREATE FUNCTION pg_temp.held_f() RETURNS int LANGUAGE sql AS 'SELECT 1'`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func missingFrom(before, after []string) []string {
@@ -159,6 +180,14 @@ func loadEveryObject(t *testing.T, image string) {
 		t.Fatalf("made by the customer, owned by the platform: %s", got)
 	}
 	before := inventory(t, source.admin)
+	t.Logf("%d things to copy", len(before))
+	holdTemporaryTable(t, source.app)
+	if with := inventory(t, source.admin); !slices.Equal(with, before) {
+		t.Fatalf("a temporary table of another session is counted: %v", missingFrom(with, before))
+	}
+	if _, err := owner.Exec(`CREATE SCHEMA pg_temp_9`); err == nil {
+		t.Fatal("a customer's schema can have a name the list leaves out")
+	}
 	// What the platform adds, which the load leaves to the new project.
 	mustExec(t, source.admin, `SELECT excalibase.set_realtime_table('public', 'excalibase_studio', true);
 		SELECT excalibase.set_realtime_table('my shop', 'items', true);
