@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -692,6 +693,26 @@ func (r *Runtime) RewriteRoutes() error {
 		}
 		if err := r.updateRecord(project, appID, func(*appRecord) error { return nil }); err != nil {
 			r.warn("app %s of project %s: its route was not written again from its record, it is left as it is: %v", appID, project, err)
+		}
+	}
+	return r.markTruncatedRoutes()
+}
+
+// markTruncatedRoutes writes the ended line into routes a full disk left empty (endRoute), also those of deleted
+// apps, which have no record left to be written from.
+func (r *Runtime) markTruncatedRoutes() error {
+	paths, err := filepath.Glob(filepath.Join(r.opts.RoutesDir, "*.caddy"))
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, path := range paths {
+		if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+			continue
+		}
+		if err := r.endRoute(path); err != nil {
+			r.warn("route %s is left empty: %v", filepath.Base(path), err)
 		}
 	}
 	return nil

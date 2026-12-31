@@ -86,7 +86,7 @@ func TestWithdrawTakesTheRoutesAwayAndRestoreBringsThemBack(t *testing.T) {
 	if err := h.rt.WithdrawProjectWorkloads(ctx, testDB, k8s.WithdrawOptions{AppRoutes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if h.route() != "" {
+	if h.route() != endedRoute {
 		t.Fatalf("route left after the withdrawal:\n%s", h.route())
 	}
 	if c := h.engine.appContainers("app-01")[0]; c.state == "running" {
@@ -95,7 +95,7 @@ func TestWithdrawTakesTheRoutesAwayAndRestoreBringsThemBack(t *testing.T) {
 	if err := h.rt.ResumeAppWorkload(ctx, testDB, "app-01", "web", domain.Free, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if h.route() != "" {
+	if h.route() != endedRoute {
 		t.Fatal("a resume alone routed a withdrawn app")
 	}
 	if err := h.rt.RestoreAppRoute(ctx, testDB, app, k8s.AppRouteOptions{}); err != nil {
@@ -163,7 +163,7 @@ func TestDeleteRemovesEverythingAndTheNetworkWithTheLastApp(t *testing.T) {
 	if err := h.rt.DeleteAppWorkload(ctx, testDB, "app-01", time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.engine.appContainers("app-01")) != 0 || h.route() != "" || len(h.engine.ownedVolumes()) != 0 {
+	if len(h.engine.appContainers("app-01")) != 0 || h.route() != endedRoute || len(h.engine.ownedVolumes()) != 0 {
 		t.Fatalf("left behind: containers %d route %q volumes %v", len(h.engine.appContainers("app-01")), h.route(), h.engine.ownedVolumes())
 	}
 	if _, ok := h.engine.networks[testNet]; ok {

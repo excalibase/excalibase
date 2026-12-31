@@ -125,6 +125,8 @@ type Runtime struct {
 	built BuiltImages
 	// mu serialises the per-app records and route files.
 	mu sync.Mutex
+	// writeRoute puts an ended route's file in place; writeAtomically unless a test says otherwise.
+	writeRoute func(path string, content []byte) error
 	// execDisks is what the last reconcile found with a disk that is not noexec (exec_disks.go).
 	execDisksMu sync.Mutex
 	execScan    ExecDiskScan
@@ -187,7 +189,7 @@ func New(engine Engine, opts Options) (*Runtime, error) {
 	if opts.TmpPercent == 0 {
 		opts.TmpPercent = DefaultTmpPercent
 	}
-	return &Runtime{engine: engine, opts: opts, warn: log.Printf}, nil
+	return &Runtime{engine: engine, opts: opts, warn: log.Printf, writeRoute: writeAtomically}, nil
 }
 
 // DefaultAliasDrain is what AliasDrain is when unset.
