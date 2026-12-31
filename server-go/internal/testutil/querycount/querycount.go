@@ -3,6 +3,7 @@
 package querycount
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -13,10 +14,12 @@ import (
 	"testing"
 )
 
-// The messages of the Postgres protocol that run a statement: a simple query, and an execute.
+// The messages of the Postgres protocol that run a statement, a simple query and an execute, and the one
+// that carries the text of what is executed.
 const (
 	simpleQuery = 'Q'
 	execute     = 'E'
+	parse       = 'P'
 )
 
 // Counter is a running relay and what has passed through it.
@@ -29,12 +32,19 @@ type Counter struct {
 	// gate makes a cut, Heal and letting a connection in happen one at a time.
 	gate   sync.Mutex
 	loseAt atomic.Int64
+	// loseSaveOf is the text whose COMMIT loses its answer; nil is none.
+	loseSaveOf atomic.Pointer[string]
 	// muted is the connection whose next answer is thrown away, and ends the database.
 	muted atomic.Pointer[net.Conn]
 }
 
 // LoseAnswerAt lets the k-th statement reach the database and throws its answer away.
 func (c *Counter) LoseAnswerAt(k int64) { c.loseAt.Store(c.statements.Load() + k) }
+
+// LoseAnswerOfSave lets the COMMIT of the next transaction that runs statement reach the database and throws
+// its answer away. It finds the save by what it is: how many statements run before it can change from one
+// request to the next, when a cache in front of them expires.
+func (c *Counter) LoseAnswerOfSave(statement string) { c.loseSaveOf.Store(&statement) }
 
 type mutedWriter struct {
 	client net.Conn
@@ -74,6 +84,7 @@ func (c *Counter) Heal() {
 	// A cut still to come must not land on what runs after this.
 	c.cutAt.Store(0)
 	c.loseAt.Store(0)
+	c.loseSaveOf.Store(nil)
 	c.muted.Store(nil)
 	c.away.Store(false)
 }
@@ -158,13 +169,28 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 func (c *Counter) forward(server io.Writer, client io.Reader) error {
 	conn, _ := client.(net.Conn)
 	// The first message has no type byte: a length, then the rest.
-	if err := copyMessage(server, client, nil); err != nil {
+	first, err := readBody(client)
+	if err != nil {
 		return err
 	}
-	kind := make([]byte, 1)
+	if err := writeMessage(server, nil, first); err != nil {
+		return err
+	}
+	kind, saves := make([]byte, 1), false
 	for {
 		if _, err := io.ReadFull(client, kind); err != nil {
 			return err
+		}
+		body, err := readBody(client)
+		if err != nil {
+			return err
+		}
+		if of := c.loseSaveOf.Load(); of != nil && (kind[0] == simpleQuery || kind[0] == parse) {
+			if saves && bytes.HasPrefix(body, []byte("COMMIT")) {
+				c.muted.Store(&conn)
+			}
+			// What a transaction ran is forgotten when the next one begins.
+			saves = (saves && !bytes.HasPrefix(body, []byte("BEGIN"))) || bytes.Contains(body, []byte(*of))
 		}
 		if kind[0] == simpleQuery || kind[0] == execute {
 			n := c.statements.Add(1)
@@ -175,7 +201,7 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 				c.muted.Store(&conn)
 			}
 		}
-		if err := copyMessage(server, client, kind); err != nil {
+		if err := writeMessage(server, kind, body); err != nil {
 			return err
 		}
 	}
@@ -183,19 +209,23 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 
 const maxMessage = 64 << 20
 
-func copyMessage(server io.Writer, client io.Reader, kind []byte) error {
+// readBody reads a message's length and what follows it.
+func readBody(client io.Reader) ([]byte, error) {
 	length := make([]byte, 4)
 	if _, err := io.ReadFull(client, length); err != nil {
-		return err
+		return nil, err
 	}
 	size := binary.BigEndian.Uint32(length)
 	if size < 4 || size > maxMessage {
-		return fmt.Errorf("querycount: a message of %d bytes", size)
+		return nil, fmt.Errorf("querycount: a message of %d bytes", size)
 	}
 	body := make([]byte, size-4)
-	if _, err := io.ReadFull(client, body); err != nil {
-		return err
-	}
-	_, err := server.Write(append(append(append([]byte{}, kind...), length...), body...))
+	_, err := io.ReadFull(client, body)
+	return body, err
+}
+
+func writeMessage(server io.Writer, kind, body []byte) error {
+	message := binary.BigEndian.AppendUint32(append([]byte{}, kind...), uint32(len(body)+4))
+	_, err := server.Write(append(message, body...))
 	return err
 }
