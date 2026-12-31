@@ -34,11 +34,10 @@ var (
 // Docker Hub serves its API from another host than the one images are named by.
 const dockerHubAPI = "registry-1.docker.io"
 
-const resolveTimeout = 20 * time.Second
-
 type Resolver struct {
 	client    *http.Client
 	plainHTTP bool
+	patience  patience
 	// routes are registries the platform may dial on a private address, by the host images name
 	// them with; internal is the client that dials only those (EXC-732).
 	routes   map[string]RegistryRoute
@@ -70,11 +69,11 @@ func NewResolver(deny []netip.Prefix) *Resolver {
 		MaxIdleConns:          8,
 		IdleConnTimeout:       60 * time.Second,
 	}
-	return newResolver(&http.Client{Transport: transport, Timeout: resolveTimeout}, false)
+	return newResolver(&http.Client{Transport: transport}, false)
 }
 
 func newResolver(client *http.Client, plainHTTP bool) *Resolver {
-	return &Resolver{client: client, plainHTTP: plainHTTP}
+	return &Resolver{client: client, plainHTTP: plainHTTP, patience: registryPatience}
 }
 
 // NewResolverWithRoutes is NewResolver plus a second client that may dial exactly the routes'
@@ -89,7 +88,7 @@ func NewResolverWithRoutes(deny []netip.Prefix, routes []RegistryRoute) *Resolve
 		allowed[withDefaultPort(route.Name, route.PlainHTTP)] = true
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	resolver.internal = &http.Client{Timeout: resolveTimeout, Transport: &http.Transport{
+	resolver.internal = &http.Client{Transport: &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if !allowed[address] {
@@ -122,7 +121,7 @@ func (r *Resolver) Resolve(ctx context.Context, image string, cred *apphost.Regi
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.patience.total)
 	defer cancel()
 	desc, err := repo.Resolve(ctx, reference)
 	if err != nil {
@@ -151,6 +150,7 @@ func (r *Resolver) repositoryVia(image string, cred *apphost.RegistryCredential,
 		location, httpClient, plainHTTP = route.Endpoint+"/"+path, r.internal, route.PlainHTTP
 		tokens = route.Tokens
 	}
+	httpClient = withSecondTry(httpClient, r.patience)
 	repo, err := remote.NewRepository(location)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", apphost.ErrInvalidImage, err)
