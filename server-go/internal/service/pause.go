@@ -269,7 +269,7 @@ type stuckRetry struct {
 }
 
 // confirm reads the row under the lease. A nil retry is an ordinary caller.
-func (r *stuckRetry) confirm(instances storage.InstanceStore, projectID string) error {
+func (r *stuckRetry) confirm(ctx context.Context, instances storage.InstanceStore, projectID string) error {
 	if r == nil {
 		return nil
 	}
@@ -287,7 +287,7 @@ func (r *stuckRetry) confirm(instances storage.InstanceStore, projectID string) 
 		}
 		return fmt.Errorf("%w: %s is %s", moved, projectID, inst.Status)
 	}
-	return r.admitted()
+	return whileHeld(ctx, r.admitted)
 }
 
 // PauseStuck finishes a pause the sweep found stuck in PAUSING. It never starts
@@ -333,11 +333,12 @@ func (s *PauseService) StartPause(ctx context.Context, projectID, reason string,
 // beginPause takes the lease, admits the pause and records PAUSING. The
 // returned run finishes it and releases the lease; nil means nothing to do.
 func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry, stopApps appsStopper) (func() error, error) {
+	ctx = watchLease(ctx)
 	release, err := s.hold(ctx, projectID, OperationPause)
 	if err != nil {
 		return nil, err
 	}
-	if err := retry.confirm(s.instances, projectID); err != nil {
+	if err := retry.confirm(ctx, s.instances, projectID); err != nil {
 		release()
 		return nil, err
 	}
@@ -387,11 +388,14 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 	}
 	return func() error {
 		step, err := s.runPause(ctx, pauser, inst)
+		if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
+			return errLeaseLost
+		}
 		if err != nil {
 			if step == pauseStepBackup && again && s.mayBeStopped(pauser, inst) {
-				return s.failStoppedWithoutBackup(inst, err)
+				return s.failStoppedWithoutBackup(ctx, inst, err)
 			}
-			return s.failPause(inst, step, err)
+			return s.failPause(ctx, inst, step, err)
 		}
 		return s.finishPause(ctx, inst)
 	}, nil
@@ -432,26 +436,20 @@ func (s *PauseService) runPause(ctx context.Context, pauser provisioner.Pauser, 
 	if err := s.takeLastBackup(ctx, inst); err != nil {
 		return pauseStepBackup, err
 	}
-	return s.stopServing(ctx, pauser, inst)
-}
-
-// StopOpenUpgrade stops a project whose major upgrade is left open, for its
-// deletion grace period. The run took its backup, and the database may not be up
-// to take another. The caller holds the project's lease and keeps its status.
-func (s *PauseService) StopOpenUpgrade(ctx context.Context, inst *domain.DatabaseInstance) error {
-	pauser, ok := s.pauserFor(inst)
-	if !ok {
-		return ErrPauseUnsupported
+	if err := leaseLost(ctx); err != nil {
+		return pauseStepBackup, err
 	}
-	_, err := s.stopServing(ctx, pauser, inst)
-	return err
+	return s.stopServing(ctx, pauser, inst)
 }
 
 func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (string, error) {
 	if err := pauser.StopReplication(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return pauseStepStopReplication, err
 	}
-	err := s.recordStopAsked(inst)
+	if err := leaseLost(ctx); err != nil {
+		return pauseStepStopReplication, err
+	}
+	err := s.recordStopAsked(ctx, inst)
 	if err == nil {
 		err = pauser.Pause(ctx, inst.Namespace, inst.ProjectID)
 	}
@@ -460,6 +458,9 @@ func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pause
 		// back before reporting, or the project runs on with its slot
 		// retaining WAL that nothing consumes.
 		return s.repairReplication(ctx, inst, pauseStepStopWorkload, err)
+	}
+	if err := leaseLost(ctx); err != nil {
+		return pauseStepStopWorkload, err
 	}
 	// The database is observed stopped, so the endpoint now fronts nothing.
 	// It goes last: a pause that failed earlier leaves a running project
@@ -478,8 +479,8 @@ func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pause
 // more serious of the two, because it leaves a running project with
 // replication off and that has to be visible and retryable.
 func (s *PauseService) repairReplication(ctx context.Context, inst *domain.DatabaseInstance, step string, cause error) (string, error) {
-	if s.replication == nil {
-		return step, cause
+	if s.replication == nil || leaseLost(ctx) != nil {
+		return step, cause // without the lease the watcher is for whoever goes on
 	}
 	if err := s.replication.RestartReplication(ctx, inst); err != nil {
 		log.Printf("pause %s: %v; restarting replication also failed: %v", inst.ProjectID, cause, err)
@@ -521,7 +522,7 @@ func (s *PauseService) awaitPrePauseBackup(ctx context.Context, inst *domain.Dat
 		// Record it before waiting. A wait that times out leaves the backup
 		// running, and the retry has to observe THAT one rather than file a
 		// second beside it.
-		if err := s.rememberEpisodeBackup(inst, backupID); err != nil {
+		if err := s.rememberEpisodeBackup(ctx, inst, backupID); err != nil {
 			return err
 		}
 	}
@@ -547,7 +548,7 @@ func (s *PauseService) awaitPrePauseBackup(ctx context.Context, inst *domain.Dat
 // on and a reason safe to show a caller. The retry starts again from the top
 // and converges. A pre-pause backup that did not complete is different — the
 // project was never stopped, so it goes back to being a running project.
-func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cause error) error {
+func (s *PauseService) failPause(ctx context.Context, inst *domain.DatabaseInstance, step string, cause error) error {
 	if errors.Is(cause, storage.ErrProjectDeleting) {
 		return cause
 	}
@@ -566,7 +567,7 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	log.Printf("pause %s stopped at %s: %v", inst.ProjectID, step, cause)
 	inst.CurrentStep = step
 	inst.FailureReason = clientErr.Error()
-	if err := s.persistFrom(inst, string(domain.StatusPausing)); err != nil {
+	if err := s.persistFrom(ctx, inst, string(domain.StatusPausing)); err != nil {
 		return err
 	}
 	if dropped {
@@ -575,7 +576,7 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	return clientErr
 }
 
-func (s *PauseService) markPaused(inst *domain.DatabaseInstance) error {
+func (s *PauseService) markPaused(ctx context.Context, inst *domain.DatabaseInstance) error {
 	inst.Status = string(domain.StatusPaused)
 	inst.CurrentStep = ""
 	inst.FailureReason = ""
@@ -584,7 +585,7 @@ func (s *PauseService) markPaused(inst *domain.DatabaseInstance) error {
 	if lacksLastBackup(mark) {
 		inst.PauseBackupID = mark
 	}
-	return s.persistFrom(inst, string(domain.StatusPausing))
+	return s.persistFrom(ctx, inst, string(domain.StatusPausing))
 }
 
 // clearPauseRetryBackoff forgets how many attempts it took. The project has
@@ -637,11 +638,12 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return nil, err
 	}
+	ctx = watchLease(ctx)
 	release, err := s.hold(ctx, projectID, OperationResume)
 	if err != nil {
 		return nil, err
 	}
-	if err := retry.confirm(s.instances, projectID); err != nil {
+	if err := retry.confirm(ctx, s.instances, projectID); err != nil {
 		release()
 		return nil, err
 	}
@@ -685,20 +687,26 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string, droppe
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
 	inst.FailureReason = ""
-	if err := s.persist(inst); err != nil {
+	if err := s.persist(ctx, inst); err != nil {
 		return nil, err
 	}
 	return func() error {
 		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
+		if errors.Is(err, errLeaseLost) || leaseLost(ctx) != nil {
+			return errLeaseLost
+		}
 		if errors.Is(err, domain.ErrDatabaseDataGone) {
 			return s.refuseResumeAndTell(ctx, inst, &asked, kept && dropped)
 		}
 		// Told once the resume is known to go on: a refused one gives the deletion back.
 		if kept {
 			s.tellDeletionDropped(ctx, projectID)
+			if leaseLost(ctx) != nil {
+				return errLeaseLost
+			}
 		}
 		if err != nil {
-			return s.failResume(inst, step, err)
+			return s.failResume(ctx, inst, step, err)
 		}
 		inst.Status = "ACTIVE"
 		inst.PauseReason = ""
@@ -717,6 +725,9 @@ func (s *PauseService) runResume(ctx context.Context, pauser provisioner.Pauser,
 	if err := pauser.Resume(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return resumeStepStartWorkload, err
 	}
+	if err := leaseLost(ctx); err != nil {
+		return resumeStepStartWorkload, err
+	}
 	if s.replication != nil {
 		if err := s.replication.RestartReplication(ctx, inst); err != nil {
 			return resumeStepReplication, err
@@ -731,24 +742,10 @@ func (s *PauseService) runResume(ctx context.Context, pauser provisioner.Pauser,
 	return "", nil
 }
 
-func (s *PauseService) failResume(inst *domain.DatabaseInstance, step string, cause error) error {
-	if errors.Is(cause, storage.ErrProjectDeleting) {
-		return cause
-	}
-	log.Printf("resume %s stopped at %s: %v", inst.ProjectID, step, cause)
-	inst.CurrentStep = step
-	clientErr := ErrResumeRetrying
-	inst.FailureReason = clientErr.Error()
-	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
-		return err
-	}
-	return clientErr
-}
-
 // persist writes the row unconditionally. Used for the first write of an
 // operation, where the precondition was the status this operation just read.
-func (s *PauseService) persist(inst *domain.DatabaseInstance) error {
-	return s.persistFrom(inst, "")
+func (s *PauseService) persist(ctx context.Context, inst *domain.DatabaseInstance) error {
+	return s.persistFrom(ctx, inst, "")
 }
 
 // persistFrom writes the row, pinned to the status this operation last wrote
@@ -770,16 +767,16 @@ func (s *PauseService) AddStatusObserver(o StatusObserver) {
 	s.statusObservers = append(s.statusObservers, o)
 }
 
-func (s *PauseService) persistFrom(inst *domain.DatabaseInstance, expected string) error {
+func (s *PauseService) persistFrom(ctx context.Context, inst *domain.DatabaseInstance, expected string) error {
 	inst.UpdatedAt = &domain.FlexTime{Time: time.Now()}
-	var err error
-	if expected == "" {
-		err = s.instances.Update(inst)
-	} else {
-		err = s.instances.UpdateIfStatus(inst, expected)
-	}
+	err := whileHeld(ctx, func() error {
+		if expected == "" {
+			return s.instances.Update(inst)
+		}
+		return s.instances.UpdateIfStatus(inst, expected)
+	})
 	if err != nil {
-		if errors.Is(err, storage.ErrProjectDeleting) || errors.Is(err, storage.ErrProjectStatusChanged) {
+		if errors.Is(err, errLeaseLost) || errors.Is(err, storage.ErrProjectDeleting) || errors.Is(err, storage.ErrProjectStatusChanged) {
 			return err
 		}
 		return fmt.Errorf("persist %s state for %s: %w", inst.Status, inst.ProjectID, err)

@@ -42,7 +42,7 @@ const announceTimeout = 10 * time.Second
 // finishPause records PAUSED and then tells the engine; an announcement that
 // is not taken is the announcer's to retry and never undoes the pause.
 func (s *PauseService) finishPause(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if err := s.markPaused(inst); err != nil {
+	if err := s.markPaused(ctx, inst); err != nil {
 		return err
 	}
 	s.announceStanding(ctx, inst.ProjectID)
@@ -52,7 +52,7 @@ func (s *PauseService) finishPause(ctx context.Context, inst *domain.DatabaseIns
 // finishResume records ACTIVE and then tells the engine, which holds the
 // project as paused until it hears otherwise.
 func (s *PauseService) finishResume(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
+	if err := s.persistFrom(ctx, inst, string(domain.StatusResuming)); err != nil {
 		return err
 	}
 	s.announceStanding(ctx, inst.ProjectID)

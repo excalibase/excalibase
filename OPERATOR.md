@@ -246,7 +246,9 @@ The body must name `enabled`; an empty or malformed body is refused.
 tear it down. It pauses it (backup first, then the workload stops, disk kept),
 answers `202` with `status: PENDING_DELETION` and `deletionDueAt` seven days
 out, and the deletion sweep (every 15 minutes, leader replica only) runs the
-teardown below once that date passes. During the grace period the project
+teardown below once that date passes. A teardown whose server stopped is taken
+up by any server within about a minute; the sweep keeps those that failed.
+During the grace period the project
 no longer holds its org slot (the org can create a replacement at once), is not
 served (credentials, data plane, functions refuse it), and its
 deletion-protection toggle is locked. An org **Owner** can cancel, which takes
@@ -2566,7 +2568,7 @@ Where the IPv6 settings below are set, each public database gets a /128 of its o
 Always on. A failed operation retries itself and staff are told when it cannot:
 
 - A teardown whose backup purge failed (`BACKUPS_PENDING_DELETE`) is purged again by the rollback sweep, every 5 minutes at first and doubling to an hour, under the project lease. The admin `POST /backups/purge` still works.
-- A project stuck in `PAUSING` or `RESUMING` is retried on every plan, and also with `EXCALIBASE_AUTOPAUSE_ENABLED=false`; the sweep then judges no project idle. The wait between tries is kept on the project row, as before.
+- A project stuck in `PAUSING` or `RESUMING` is retried on every plan, and also with `EXCALIBASE_AUTOPAUSE_ENABLED=false`; the sweep then judges no project idle. The wait between tries is kept on the project row, as before. One whose server stopped is taken up within about a minute; the wait between tries is for those that failed.
 - After `EXCALIBASE_SELFHEAL_ALERT_AFTER` failed attempts (default 5) a CRITICAL platform alert is raised, `selfheal.stuck:<project>` or `selfheal.retry:<project>`, and mailed to the platform admins like the backup-credential alert. It closes when the project recovers or is gone. Retries go on at the ceiling after the alert.
 - `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` (default 900, at least 5) is how often due project deletions and due backup purges are looked for. A deletion finishes at the next sweep after its grace period; a test host sets a short one.
 - A pause or resume that did not settle tells the customer "we are retrying automatically" instead of asking them to retry.

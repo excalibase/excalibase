@@ -37,7 +37,7 @@ func (s *ProvisioningService) copiesOf(ctx context.Context, inst *domain.Databas
 		return 0, err
 	}
 	if recorder, ok := s.store.(storage.ProjectCopiesStore); ok {
-		if _, err := recorder.FillCopiesIfUnset(inst.ProjectID, copies); err != nil {
+		if err := whileHeld(ctx, func() error { _, err := recorder.FillCopiesIfUnset(inst.ProjectID, copies); return err }); err != nil {
 			log.Printf("WARN: record the copies of %s: %v", inst.ProjectID, err)
 		}
 	}

@@ -2,22 +2,38 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
+
+func (s *PauseService) failResume(ctx context.Context, inst *domain.DatabaseInstance, step string, cause error) error {
+	if errors.Is(cause, storage.ErrProjectDeleting) {
+		return cause
+	}
+	log.Printf("resume %s stopped at %s: %v", inst.ProjectID, step, cause)
+	inst.CurrentStep = step
+	clientErr := ErrResumeRetrying
+	inst.FailureReason = clientErr.Error()
+	if err := s.persistFrom(ctx, inst, string(domain.StatusResuming)); err != nil {
+		return err
+	}
+	return clientErr
+}
 
 // refuseResume leaves a project whose database has no data to start from paused, saying why; a retry
 // would find the same.
-func (s *PauseService) refuseResume(inst, before *domain.DatabaseInstance, why error) error {
+func (s *PauseService) refuseResume(ctx context.Context, inst, before *domain.DatabaseInstance, why error) error {
 	log.Printf("resume %s refused: %v", inst.ProjectID, why)
 	inst.Status, inst.CurrentStep, inst.FailureReason = "PAUSED", "", why.Error()
 	// A deletion the resume took back stands: nothing was resumed (takeDeletionBack).
 	inst.PauseReason, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = before.PauseReason, before.DeletionScheduledAt, before.DeletionDeleteBackups
-	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
+	if err := s.persistFrom(ctx, inst, string(domain.StatusResuming)); err != nil {
 		return err
 	}
 	return why
@@ -26,7 +42,7 @@ func (s *PauseService) refuseResume(inst, before *domain.DatabaseInstance, why e
 // refuseResumeAndTell is refuseResume for a database with no data, bringing back the sites and functions when the
 // deletion that had taken them offline is gone for good.
 func (s *PauseService) refuseResumeAndTell(ctx context.Context, inst, before *domain.DatabaseInstance, gone bool) error {
-	err := s.refuseResume(inst, before, domain.ErrDatabaseDataGone)
+	err := s.refuseResume(ctx, inst, before, domain.ErrDatabaseDataGone)
 	if gone {
 		s.tellDeletionDropped(ctx, inst.ProjectID)
 	}
@@ -53,6 +69,7 @@ func (s *PauseService) startResume(ctx context.Context, projectID string, done f
 func givenBackIfRefused(asked domain.DatabaseInstance, dropped bool) domain.DatabaseInstance {
 	if dropped {
 		takeDeletionBack(&asked)
+		asked.PauseReason = ""
 	}
 	return asked
 }
@@ -81,8 +98,9 @@ func (s *PauseService) bringBack(ctx context.Context, pauser provisioner.Pauser,
 		return false, err
 	}
 	log.Printf("resume %s: its database container had been removed; set up again over the data volume", inst.ProjectID)
+	// Not recorded without the lease: the next resume adopts the container.
 	inst.Namespace = id
-	return true, s.persist(inst)
+	return true, s.persist(ctx, inst)
 }
 
 // backUpBroughtBack takes a new base backup: WAL the removed container had not shipped is gone, so a

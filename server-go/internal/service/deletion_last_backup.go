@@ -209,7 +209,7 @@ func (s *PauseService) mayBeStopped(pauser provisioner.Pauser, inst *domain.Data
 }
 
 // failStoppedWithoutBackup keeps the row PAUSING: the customer resumes, or deletes without a last backup.
-func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, cause error) error {
+func (s *PauseService) failStoppedWithoutBackup(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
 	if errors.Is(cause, storage.ErrProjectDeleting) {
 		return cause
 	}
@@ -230,7 +230,7 @@ func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, c
 	}
 	log.Printf("pause %s: no backup of a database that may be stopped: %v", inst.ProjectID, cause)
 	inst.FailureReason = said.Error()
-	if err := s.persistFrom(inst, string(domain.StatusPausing)); err != nil {
+	if err := s.persistFrom(ctx, inst, string(domain.StatusPausing)); err != nil {
 		return err
 	}
 	if dropped {
@@ -250,10 +250,10 @@ func toldToResume(inst *domain.DatabaseInstance) bool {
 
 // recordStopAsked puts the step on a pausing row before the database is asked to stop, so a restart of the
 // platform in the middle is recognised. A project stopped under another status keeps its own step.
-func (s *PauseService) recordStopAsked(inst *domain.DatabaseInstance) error {
+func (s *PauseService) recordStopAsked(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if inst.Status != string(domain.StatusPausing) {
 		return nil
 	}
 	inst.CurrentStep = pauseStepStopWorkload
-	return s.persistFrom(inst, string(domain.StatusPausing))
+	return s.persistFrom(ctx, inst, string(domain.StatusPausing))
 }

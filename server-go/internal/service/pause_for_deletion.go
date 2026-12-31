@@ -38,6 +38,18 @@ func (s *PauseService) StartPauseForDeletion(ctx context.Context, projectID stri
 	return true, nil
 }
 
+// StopOpenUpgrade stops a project whose major upgrade is left open, for its
+// deletion grace period. The run took its backup, and the database may not be up
+// to take another. The caller holds the project's lease and keeps its status.
+func (s *PauseService) StopOpenUpgrade(ctx context.Context, inst *domain.DatabaseInstance) error {
+	pauser, ok := s.pauserFor(inst)
+	if !ok {
+		return ErrPauseUnsupported
+	}
+	_, err := s.stopServing(ctx, pauser, inst)
+	return err
+}
+
 // enterPausing records the in-flight state. The one-way DELETING door is a
 // stop signal: a teardown that claimed the project owns its resources now.
 func (s *PauseService) enterPausing(ctx context.Context, inst *domain.DatabaseInstance, reason string, stopApps appsStopper) error {
@@ -49,7 +61,7 @@ func (s *PauseService) enterPausing(ctx context.Context, inst *domain.DatabaseIn
 		inst.CurrentStep = pauseStepStopReplication
 	}
 	inst.FailureReason = ""
-	if err := s.persist(inst); err != nil {
+	if err := s.persist(ctx, inst); err != nil {
 		return err
 	}
 	return s.stopAppsOrPutBack(ctx, inst.Status, &before, stopApps)
@@ -62,7 +74,7 @@ func (s *PauseService) recordDeletionOnPaused(ctx context.Context, inst *domain.
 	}
 	before := *inst
 	inst.PauseReason = PauseReasonDeletion
-	if err := s.persistFrom(inst, inst.Status); err != nil {
+	if err := s.persistFrom(ctx, inst, inst.Status); err != nil {
 		return err
 	}
 	return s.stopAppsOrPutBack(ctx, inst.Status, &before, stopApps)
@@ -75,12 +87,15 @@ func (s *PauseService) stopAppsOrPutBack(ctx context.Context, recorded string, b
 		return nil
 	}
 	stopErr := stopApps(ctx)
+	if leaseLost(ctx) != nil {
+		return errors.Join(stopErr, errLeaseLost)
+	}
 	if stopErr == nil {
 		return nil
 	}
 	restored := *before
 	forgetDeletionRequest(&restored)
-	if err := s.persistFrom(&restored, recorded); err != nil {
+	if err := s.persistFrom(ctx, &restored, recorded); err != nil {
 		return errors.Join(stopErr, fmt.Errorf("put %s back after its apps did not stop: %w", restored.ProjectID, err))
 	}
 	// A project already paused had its apps running beside its stopped database.

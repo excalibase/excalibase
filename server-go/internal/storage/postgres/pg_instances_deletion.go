@@ -62,7 +62,8 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 	}
 	if _, err := tx.Exec(`
 		UPDATE database_instances
-		SET status = $2, current_stage = $2, deletion_step = '', deletion_error = '', deletion_held_by = '',
+		SET pause_attempts = CASE WHEN status = $2 AND deletion_error = '' THEN pause_attempts + 1 ELSE 0 END,
+		    status = $2, current_stage = $2, deletion_step = '', deletion_error = '', deletion_held_by = '',
 		    deletion_delete_backups = $3, deletion_due_at = LEAST(deletion_due_at, NOW()), updated_at = NOW()
 		WHERE project_id = $1`,
 		projectID, string(domain.StatusDeleting), effective); err != nil {
