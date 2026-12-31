@@ -85,8 +85,8 @@ func TestSuspendReportsAnAppStopThatDoesNotAnswerAndStopsTheRest(t *testing.T) {
 		result := suspendWithin(t, svc)
 
 		if len(result.AppsFailed) != 1 || result.AppsFailed[0].AppID != stuck ||
-			!strings.Contains(result.AppsFailed[0].Reason, "suspend the account again") {
-			t.Errorf("apps failed = %v, want %s reported with what to do", result.AppsFailed, stuck)
+			!strings.Contains(result.AppsFailed[0].Reason, "may still be under way") || strings.Contains(result.AppsFailed[0].Reason, "again to finish") {
+			t.Errorf("apps failed = %v, want %s reported, with no click asked for", result.AppsFailed, stuck)
 		}
 		if len(result.AppsStopped) != len(appsThatMayRun(owned))-1 || len(step.stopped) == 0 {
 			t.Errorf("apps stopped %v, sites closed %v, want all the others", result.AppsStopped, step.stopped)

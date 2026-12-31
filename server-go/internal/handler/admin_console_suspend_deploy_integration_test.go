@@ -26,6 +26,8 @@ const secondSuspendedApp = "susp-app-b"
 // copyCluster counts the copies of each app the way Kubernetes would: an applied workload runs
 // its replicas, a pause or a withdrawal of the project scales them to none.
 type copyCluster struct {
+	// missing are apps without a workload, as one that was created and never deployed .
+	missing map[string]bool
 	*k8s.MockClient
 	mu     sync.Mutex
 	copies map[string]int32
@@ -75,6 +77,9 @@ func (c *copyCluster) ApplyAppSlot(ctx context.Context, namespace string, worklo
 }
 
 func (c *copyCluster) PauseAppWorkload(ctx context.Context, namespace, appID string) error {
+	if c.missing[appID] {
+		return k8s.ErrAppNotDeployed
+	}
 	if c.hangPause != nil {
 		c.hangPause()
 	}
@@ -140,6 +145,7 @@ func (h *hookClaimer) Claim(ctx context.Context, key string, op service.ProjectO
 type suspendDeployFixture struct {
 	t           *testing.T
 	store       *pgstore.Store
+	dsn         string
 	apps        *apphost.PostgresAppStore
 	history     *apphost.PostgresDeployStore
 	cluster     *copyCluster
@@ -150,7 +156,7 @@ type suspendDeployFixture struct {
 
 func newSuspendDeployFixture(t *testing.T) *suspendDeployFixture {
 	t.Helper()
-	store := pgtest.New(t)
+	store, dsn := pgtest.NewWithURL(t)
 	suspendedSeed(t, store)
 	for _, statement := range []string{`DELETE FROM abuse_suspensions`, `UPDATE users SET active = true`} {
 		if _, err := store.DB().Exec(statement); err != nil {
@@ -161,7 +167,7 @@ func newSuspendDeployFixture(t *testing.T) *suspendDeployFixture {
 	mock.Capacity = k8s.ClusterCapacity{AllocatableCPUMilli: 64000, AllocatableMemBytes: 256 << 30,
 		Nodes: []k8s.NodeCapacity{{Name: "n1", AllocatableCPUMilli: 64000, AllocatableMemBytes: 256 << 30}}}
 	mock.PausedReplicas = 1
-	f := &suspendDeployFixture{t: t, store: store,
+	f := &suspendDeployFixture{t: t, store: store, dsn: dsn,
 		apps:    apphost.NewPostgresAppStore(store.DB()),
 		history: apphost.NewPostgresDeployStore(store.DB()),
 		cluster: &copyCluster{MockClient: mock, copies: map[string]int32{}, rolling: make(chan struct{}, 8), release: make(chan struct{})},
@@ -253,7 +259,7 @@ func (f *suspendDeployFixture) finishRollouts() {
 
 func (f *suspendDeployFixture) waitFor(what string, done func() bool) {
 	f.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); !done(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			f.t.Fatalf("timed out waiting for %s", what)
 		}

@@ -246,12 +246,14 @@ func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]admi
 }
 
 // ForgetSuspendedApp keeps the row while the account is suspended: a suspension made since needs it for its release.
+// It keeps it too while the account was noted within SettleAfter: a stop still on its way may close the app again.
 func (a *AdminConsole) ForgetSuspendedApp(ctx context.Context, userID, projectID, appID string) error {
 	return a.onAccount(ctx, userID, func(tx *sql.Tx, suspended bool) error {
 		if suspended {
 			return nil
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3`,
+		_, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3
+			AND NOT EXISTS (SELECT 1 FROM due_work w WHERE w.kind = 'account_open' AND w.project_id = $1 AND w.keep_until > clock_timestamp())`,
 			userID, projectID, appID)
 		return err
 	})

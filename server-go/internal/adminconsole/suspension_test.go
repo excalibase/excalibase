@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -457,4 +458,15 @@ func TestSuspendHandsAPausedAppToTheLifecycleWithoutRecordingIt(t *testing.T) {
 	if err != nil || len(again.AppsFailed) != 1 || again.AppsFailed[0].AppID != "a2" || again.AppsFailed[0].AppName != "idle" {
 		t.Fatalf("failed = %+v, %v; want the paused app named", again, err)
 	}
+}
+
+// The bookkeeping of the pass that finishes a half suspension or release; suspension_finish_test.go tests it.
+func (f *fakeSuspensions) NoteStop(context.Context, string) error    { return nil }
+func (f *fakeSuspensions) NoteOpening(context.Context, string) error { return nil }
+func (f *fakeSuspensions) CountFailedStart(context.Context, string, string, string, bool) (bool, error) {
+	return false, nil
+}
+func (f *fakeSuspensions) HandOver(context.Context, string) error { return nil }
+func (f *fakeSuspensions) FinishWork(context.Context, string, string, string) (bool, time.Time, error) {
+	return false, time.Now(), nil
 }

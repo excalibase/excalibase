@@ -23,7 +23,8 @@ func (s *SuspensionService) within(ctx context.Context, userID string, stop, reo
 	}
 	ctx, cancel := context.WithTimeout(ctx, stopLimit)
 	defer cancel()
-	done := make(chan error, 1)
+	done, landed := make(chan error, 1), make(chan struct{})
+	go s.noteUnderWay(ctx, userID, landed)
 	go func() {
 		// Outside the request's goroutine a panic would end the server, not just this request.
 		defer func() {
@@ -32,7 +33,9 @@ func (s *SuspensionService) within(ctx context.Context, userID string, stop, reo
 				done <- fmt.Errorf("the stop crashed: %v", crash)
 			}
 		}()
-		err := stop(ctx)
+		err := func() error { defer close(landed); return stop(ctx) }()
+		// Noted again once it has landed: a release may have been finished and forgotten while it was on its way.
+		s.noteLate(ctx, userID, s.store.NoteStop)
 		if reopen != nil && s.released(ctx, userID) {
 			err = s.openAgain(ctx, userID, stop, reopen)
 		}
@@ -45,7 +48,7 @@ func (s *SuspensionService) within(ctx context.Context, userID string, stop, reo
 		if reopen != nil && s.released(ctx, userID) {
 			return fmt.Errorf("%w; a stop still under way is undone when it ends", errReleased)
 		}
-		return fmt.Errorf("%w (%s) and may still be under way: suspend the account again to finish it", errStillStopping, stopLimit)
+		return fmt.Errorf("%w (%s) and may still be under way", errStillStopping, stopLimit)
 	}
 }
 
@@ -54,4 +57,19 @@ func (s *SuspensionService) stopApp(ctx context.Context, userID, projectID, appI
 		_, err := s.apps.StopApp(ctx, projectID, appID)
 		return err
 	}, reopen)
+}
+
+// noteUnderWay keeps a released account noted while a stop that does not end is under way: it may land long after
+// SettleAfter, on a server that dies at that moment.
+func (s *SuspensionService) noteUnderWay(ctx context.Context, userID string, landed <-chan struct{}) {
+	again := time.NewTicker(stopLimit / 2)
+	defer again.Stop()
+	for {
+		select {
+		case <-landed:
+			return
+		case <-again.C:
+			s.noteLate(ctx, userID, s.store.NoteStop)
+		}
+	}
 }

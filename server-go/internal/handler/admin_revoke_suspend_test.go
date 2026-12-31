@@ -415,3 +415,14 @@ func TestAdmin_RevokeOrg_AuditsTheRevokeWhenTheNoticeFails(t *testing.T) {
 		})
 	}
 }
+
+// The pass that finishes a half suspension has its own tests; a revoke needs none of it.
+func (deactivatingStore) NoteStop(context.Context, string) error    { return nil }
+func (deactivatingStore) NoteOpening(context.Context, string) error { return nil }
+func (deactivatingStore) CountFailedStart(context.Context, string, string, string, bool) (bool, error) {
+	return false, nil
+}
+func (deactivatingStore) HandOver(context.Context, string) error { return nil }
+func (deactivatingStore) FinishWork(context.Context, string, string, string) (bool, time.Time, error) {
+	return true, time.Time{}, nil
+}

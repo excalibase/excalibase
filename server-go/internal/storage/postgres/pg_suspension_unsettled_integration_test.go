@@ -218,6 +218,36 @@ func TestTheOlderServersFunctionsAndBackupsRunBesideAccountRows(t *testing.T) {
 	}
 }
 
+// A started app leaves the list once no stop can still be on its way, although the release is not finished.
+func TestAStartedAppLeavesTheListAfterTheQuietTime(t *testing.T) {
+	console, _, ctx := unsettledFixture(t)
+	running := []adminconsole.SuspendedApp{{ProjectID: "p-cust", AppID: "a-run", AppName: "a-run"}}
+	if err := console.Suspend(ctx, unsettledSuspension, running); err != nil {
+		t.Fatal(err)
+	}
+	if err := console.Unsuspend(ctx, "u-cust"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := console.db.ExecContext(ctx, `UPDATE apps SET status = 'PAUSED' WHERE id = 'a-run'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ minutes, want int }{{1, 1}, {9, 0}} {
+		minutes, want := step.minutes, step.want
+		if _, err := console.db.ExecContext(ctx, `UPDATE due_work SET keep_until = clock_timestamp() + make_interval(mins => 8 - $1) WHERE kind = 'account_open'`, minutes); err != nil {
+			t.Fatal(err)
+		}
+		if err := console.ForgetSuspendedApp(ctx, "u-cust", "p-cust", "a-run"); err != nil {
+			t.Fatal(err)
+		}
+		if got := listedApps(t, console); len(got) != want {
+			t.Errorf("%d minutes after the release: listed %v, want %d", minutes, got, want)
+		}
+		if err := console.RecordSuspendedApps(ctx, "u-cust", running); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The migration keeps the apps of an account suspended before it, and that account's release is noted.
 func TestTheSuspensionNoteMigrationOverAnAccountSuspendedBefore(t *testing.T) {
 	ownServer(t)
@@ -254,6 +284,40 @@ func TestTheSuspensionNoteMigrationOverAnAccountSuspendedBefore(t *testing.T) {
 	}
 	if err := store.migrateToLatest(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAReleaseIsForgottenOnlyAfterItsQuietTime(t *testing.T) {
+	console, store, ctx := unsettledFixture(t)
+	running := []adminconsole.SuspendedApp{{ProjectID: "p-cust", AppID: "a-run", AppName: "a-run"}}
+	if err := console.Suspend(ctx, unsettledSuspension, running); err != nil {
+		t.Fatal(err)
+	}
+	if err := console.Unsuspend(ctx, "u-cust"); err != nil {
+		t.Fatal(err)
+	}
+	if err := console.ForgetSuspendedApp(ctx, "u-cust", "p-cust", "a-run"); err != nil {
+		t.Fatal(err)
+	}
+	if got := listedApps(t, console); !slices.Equal(got, []string{"a-run"}) {
+		t.Errorf("an app of an unsettled release is forgotten: %v", got)
+	}
+	store.settle(t, storage.DueAccountClose) // the suspension's own row, ended by its own lane
+	store.settle(t, storage.DueAccountOpen)
+	if got := noted(t, console); !slices.Equal(got, []string{storage.DueAccountOpen}) {
+		t.Fatalf("a release was forgotten too early: %v", got)
+	}
+	store.quietOver(t, 9)
+	store.settle(t, storage.DueAccountOpen)
+	if got, apps := noted(t, console), listedApps(t, console); len(got) != 0 || len(apps) != 0 {
+		t.Errorf("after the release is finished: noted %v, apps %v", got, apps)
+	}
+	// A stop that lands later notes the account again.
+	if err := store.NoteStop(ctx, "u-cust"); err != nil {
+		t.Fatal(err)
+	}
+	if got := noted(t, console); !slices.Equal(got, []string{storage.DueAccountOpen}) {
+		t.Errorf("a late stop is not noted: %v", got)
 	}
 }
 
