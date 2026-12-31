@@ -562,6 +562,7 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 		if dropped {
 			clientErr = s.lastBackupFailure(context.Background(), inst.ProjectID)
 		}
+		clientErr = namingTheEvent(clientErr, cause)
 	}
 	log.Printf("pause %s stopped at %s: %v", inst.ProjectID, step, cause)
 	inst.CurrentStep = step

@@ -120,6 +120,13 @@ func ownSentence(text string) string {
 		}
 		return text
 	}
+	if before, named := service.WithoutEventReason(text); named {
+		// A sentence of ours without a full stop got one before the event's.
+		if ownSentence(before) == "" && ownSentence(strings.TrimSuffix(before, ".")) == "" {
+			return ""
+		}
+		return text
+	}
 	for _, why := range domain.DatabaseStartFailures {
 		if text == why.Error() {
 			return text
