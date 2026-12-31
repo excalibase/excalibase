@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 const testStoreSilence = 3 * time.Second
@@ -166,24 +165,6 @@ func backupInstance(project string) *domain.DatabaseInstance {
 	return &domain.DatabaseInstance{ProjectID: project, Namespace: "c1", BackupEnabled: &on}
 }
 
-// pauseBesideAnother is a pause that backs up through adapter, and another project waiting to be resumed.
-func pauseBesideAnother(t *testing.T, adapter *DockerBackupAdapter) (chan error, chan error) {
-	t.Helper()
-	f := newObservedPause(t)
-	backups := adapterBackups{f.backups, adapter, backupInstance(observedPauseProject), make(chan error, 1)}
-	svc := NewPauseService(PauseServiceConfig{Instances: f.store, Backups: backups,
-		Pausers: map[domain.DeploymentMode]provisioner.Pauser{domain.ModeK8s: f.pauser}, Replication: &restartRecorder{log: &f.pauser.log}})
-	if err := f.store.Create(&domain.DatabaseInstance{ProjectID: "other", OrgID: "org", Namespace: "other", DeploymentMode: domain.ModeK8s, Status: "PAUSED"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.StartPause(context.Background(), observedPauseProject, domain.PauseReasonManual, nil); err != nil {
-		t.Fatal(err)
-	}
-	resumed := make(chan error, 1)
-	go func() { resumed <- svc.Resume(context.Background(), "other") }()
-	return backups.ended, resumed
-}
-
 // One limit of silence and the short clean-up: three tries of the limit would not fit.
 const hungBackupEnds = 2 * testStoreSilence
 
@@ -212,7 +193,7 @@ func backUpToAHungStore(t *testing.T, at int) {
 	adapter.runner = &sizedRunner{size: 12 << 20}
 	// A database that says which segment it writes, so the backup notes it in the store first.
 	adapter.SetDockerClient(&fakeDockerClientForAdapter{walName: segment})
-	ended, resumed := pauseBesideAnother(t, adapter)
+	ended, resumed := pauseBesideAnother(t, adapter, nil)
 	endsThenResumes(t, ended, resumed)
 	saved, _ := records.ListByProject(context.Background(), observedPauseProject)
 	if len(saved) != 1 || saved[0].Status != "FAILED" {
@@ -233,14 +214,7 @@ func endsThenResumes(t *testing.T, ended, resumed chan error) {
 	case <-time.After(pauseBackupEnds):
 		t.Fatalf("the backup still waits for the store after %s", pauseBackupEnds)
 	}
-	select {
-	case err := <-resumed:
-		if err != nil {
-			t.Errorf("resume of the other project: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the other project's resume still waits 10s after the backup ended")
-	}
+	resumes(t, resumed)
 }
 
 func TestASlowStoreThatKeepsMovingIsLeftAlone(t *testing.T) {
