@@ -50,6 +50,7 @@ type probed struct {
 	at          time.Time
 	connections *service.DatabaseConnections
 	size        *int64
+	full        *service.FullLook
 }
 
 // Databases reads database containers for the metrics loop.
@@ -59,10 +60,13 @@ type Databases struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	probes  map[string]probed
+	// stillUnsignedAfter is the wait between the two looks at a full database (EXC-1471).
+	stillUnsignedAfter time.Duration
 }
 
 func NewDatabases(monitor *Monitor, exec Execer) *Databases {
-	return &Databases{monitor: monitor, exec: exec, now: time.Now, probes: map[string]probed{}}
+	return &Databases{monitor: monitor, exec: exec, now: time.Now, probes: map[string]probed{},
+		stillUnsignedAfter: service.StillUnsignedAfter}
 }
 
 // DatabaseFigures joins the container's last sample with what Postgres says.
@@ -97,40 +101,44 @@ func (d *Databases) DatabaseFigures(ctx context.Context, inst *domain.DatabaseIn
 
 // addProbed answers the project's last probe while it is fresh, else probes.
 func (d *Databases) addProbed(ctx context.Context, inst *domain.DatabaseInstance, figures *service.SingleHostFigures,
-	probe func(context.Context, *domain.DatabaseInstance) (*service.DatabaseConnections, *int64)) {
+	probe func(context.Context, *domain.DatabaseInstance) (*service.DatabaseConnections, *int64, *service.FullLook)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	last, seen := d.probes[inst.ProjectID]
 	if !seen || d.now().Sub(last.at) >= probeEvery {
 		last = probed{at: d.now()}
-		last.connections, last.size = probe(ctx, inst)
+		last.connections, last.size, last.full = probe(ctx, inst)
 		d.probes[inst.ProjectID] = last
 	}
-	figures.Connections, figures.SizeBytes = last.connections, last.size
+	figures.Connections, figures.SizeBytes, figures.Full = last.connections, last.size, last.full
 }
 
 // probeMySQL reads the size information_schema reports for the project's
 // schema, as root over the socket with the statement on stdin (EXC-898).
-func (d *Databases) probeMySQL(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {
+func (d *Databases) probeMySQL(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64, *service.FullLook) {
 	statement, ok := service.MySQLSizeStatement(inst.DatabaseName)
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	client := []string{"mysql", "--socket=" + provisioner.MySQLSocket, "-uroot", "--batch", "--skip-column-names"}
 	out, err := d.exec.ExecInContainerStdin(ctx, inst.Namespace, client, statement)
 	if err != nil {
 		log.Printf("metrics of %s: mysql size: %v", inst.ProjectID, err)
-		return nil, nil
+		if strings.Contains(err.Error(), "Too many connections") {
+			// Our own backup can hold the one place MySQL keeps for its root, so this is full and not strangers.
+			return nil, nil, &service.FullLook{Refused: true}
+		}
+		return nil, nil, nil
 	}
 	size, err := service.ParseMySQLSize(out)
 	if err != nil {
 		log.Printf("metrics of %s: mysql size: unexpected answer", inst.ProjectID)
-		return nil, nil
+		return nil, nil, nil
 	}
-	return nil, &size
+	return nil, &size, nil
 }
 
-func (d *Databases) probePostgres(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {
+func (d *Databases) probePostgres(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64, *service.FullLook) {
 	query := postgresFiguresSQL
 	if inst.DocumentDB {
 		query = documentDBFiguresSQL
@@ -143,14 +151,17 @@ func (d *Databases) probePostgres(ctx context.Context, inst *domain.DatabaseInst
 		[]string{"psql", probeConninfo, "-U", "postgres", "-XAt", "-F", "|", "-v", "ON_ERROR_STOP=1", "-v", "db=" + database}, query)
 	if err != nil {
 		log.Printf("metrics of %s: postgres figures: %v", inst.ProjectID, err)
-		return nil, nil
+		if strings.Contains(err.Error(), "too many clients already") {
+			return nil, nil, d.lookAtFull(ctx, inst)
+		}
+		return nil, nil, nil
 	}
 	values, ok := parseFigures(out)
 	if !ok {
 		log.Printf("metrics of %s: postgres figures: unexpected answer", inst.ProjectID)
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &service.DatabaseConnections{Total: int(values[0]), Idle: int(values[1]), Max: int(values[2])}, &values[3]
+	return &service.DatabaseConnections{Total: int(values[0]), Idle: int(values[1]), Max: int(values[2])}, &values[3], nil
 }
 
 // parseFigures reads the last line psql printed: four integers.
@@ -169,4 +180,21 @@ func parseFigures(out string) ([4]int64, bool) {
 		values[i] = value
 	}
 	return values, true
+}
+
+// lookAtFull asks a Postgres that gave no figures whether it is full, and who fills it.
+func (d *Databases) lookAtFull(ctx context.Context, inst *domain.DatabaseInstance) *service.FullLook {
+	ask := func() (service.FullLook, error) {
+		out, err := d.exec.ExecInContainerStdin(ctx, inst.Namespace, service.PostgresLookCommand(), "")
+		if err != nil {
+			return service.FullLook{}, err
+		}
+		return service.ParsePostgresLook(out)
+	}
+	look, err := ask()
+	if err != nil || !look.Refused {
+		return nil
+	}
+	look = service.ConfirmStrangers(ctx, look, d.stillUnsignedAfter, ask)
+	return &look
 }

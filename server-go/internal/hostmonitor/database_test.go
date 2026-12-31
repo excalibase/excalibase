@@ -3,6 +3,7 @@ package hostmonitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -211,4 +212,60 @@ type countingExec struct {
 func (c *countingExec) ExecInContainerStdin(ctx context.Context, containerID string, cmd []string, stdin string) (string, error) {
 	c.calls++
 	return c.fakeExec.ExecInContainerStdin(ctx, containerID, cmd, stdin)
+}
+
+// scriptedExec answers the figures with a refusal and the look with what it is given.
+type scriptedExec struct {
+	refusal error
+	look    string
+}
+
+func (s scriptedExec) ExecInContainerStdin(_ context.Context, _ string, cmd []string, _ string) (string, error) {
+	if cmd[0] == "sh" {
+		return s.look, nil
+	}
+	return "", s.refusal
+}
+
+func TestAFullDatabaseOnASingleHostSaysSo(t *testing.T) {
+	inst := project()[0]
+	inst.DatabaseName = "shop"
+	postgres := NewDatabases(sampledMonitor(t), scriptedExec{errors.New("exit 2: FATAL:  sorry, too many clients already"), "refused\n1 postgres\n2 postgres\n3 postgres\n4 postgres: app shop 10.0.0.2(5) idle\n"})
+	postgres.stillUnsignedAfter = 0
+	figures, err := postgres.DatabaseFigures(context.Background(), inst)
+	if err != nil || figures.Full == nil || figures.Full.Unsigned != 2 || figures.Full.SignedIn != 1 {
+		t.Fatalf("postgres = %+v %v", figures.Full, err)
+	}
+	mysql := *inst
+	mysql.ProjectID, mysql.DBType = "p-my", domain.MySQL
+	full := NewDatabases(sampledMonitor(t), scriptedExec{refusal: errors.New("ERROR 1040 (HY000): Too many connections")})
+	if figures, _ := full.DatabaseFigures(context.Background(), &mysql); figures.Full == nil || !figures.Full.Refused || figures.Full.Unsigned != 0 {
+		t.Fatalf("mysql = %+v", figures.Full)
+	}
+	down := NewDatabases(sampledMonitor(t), scriptedExec{refusal: errors.New("ERROR 2002 (HY000): Can't connect")})
+	if figures, _ := down.DatabaseFigures(context.Background(), &mysql); figures.Full != nil {
+		t.Fatalf("a stopped mysql = %+v", figures.Full)
+	}
+}
+
+// arrivingExec answers every look with other unsigned connections, as a far application's logins are.
+type arrivingExec struct{ looks *int }
+
+func (a arrivingExec) ExecInContainerStdin(_ context.Context, _ string, cmd []string, _ string) (string, error) {
+	if cmd[0] != "sh" {
+		return "", errors.New("exit 2: FATAL:  sorry, too many clients already")
+	}
+	*a.looks++
+	return fmt.Sprintf("refused\n1 postgres\n%d postgres\n%d postgres\n4 postgres: app shop 10.0.0.2(5) idle\n", *a.looks*10, *a.looks*10+1), nil
+}
+
+func TestASingleHostLoginStillOnItsWayIsNotAStranger(t *testing.T) {
+	inst := project()[0]
+	looks := 0
+	databases := NewDatabases(sampledMonitor(t), arrivingExec{&looks})
+	databases.stillUnsignedAfter = 0
+	figures, err := databases.DatabaseFigures(context.Background(), inst)
+	if err != nil || figures.Full == nil || !figures.Full.Refused || figures.Full.Unsigned != 0 || looks != 3 {
+		t.Fatalf("figures = %+v %v after %d looks", figures.Full, err, looks)
+	}
 }

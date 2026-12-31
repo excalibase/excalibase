@@ -240,10 +240,14 @@ type DatabaseMetrics struct {
 	// ConnectionsUsedPercent is the busiest instance's sessions as a share of max_connections. The
 	// sampler checks it against the alert rule; it is neither stored nor sent.
 	ConnectionsUsedPercent *float64 `json:"-"`
-	QueriesPerSecond       *float64 `json:"queriesPerSecond"`
-	AvgQueryLatencyMs      *float64 `json:"averageQueryLatencyMs"`
-	SlowQueryCount         *int     `json:"slowQueryCount"`
-	DatabaseSizeGB         *int64   `json:"databaseSizeGB"`
+	// ConnectionsHeldUnsigned says the database is full of connections that never signed in (EXC-1471).
+	ConnectionsHeldUnsigned bool `json:"-"`
+	// ConnectionsUnsure is a full database of which one reading cannot say who fills it.
+	ConnectionsUnsure bool     `json:"-"`
+	QueriesPerSecond  *float64 `json:"queriesPerSecond"`
+	AvgQueryLatencyMs *float64 `json:"averageQueryLatencyMs"`
+	SlowQueryCount    *int     `json:"slowQueryCount"`
+	DatabaseSizeGB    *int64   `json:"databaseSizeGB"`
 	// DatabaseSizeBytes is exact; a DocumentDB project counts the postgres
 	// database its documents live in as well as app (EXC-531).
 	DatabaseSizeBytes *int64 `json:"databaseSizeBytes"`

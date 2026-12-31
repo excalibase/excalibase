@@ -110,6 +110,7 @@ func (s *MetricsService) SampleAll(ctx context.Context) {
 			log.Printf("metrics sampler: record %s: %v", inst.ProjectID, err)
 		}
 		if s.alerts != nil {
+			s.nameStrangers(ctx, inst, metrics)
 			s.alerts.CheckMetrics(metrics)
 		}
 		s.tellCustomerOfDisk(ctx, inst, metrics)

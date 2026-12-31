@@ -21,7 +21,7 @@ export function alertName(metric: string | undefined): string {
   if (!metric) return 'Other';
   if (metric === 'cpuUsagePercent') return 'CPU';
   if (metric === 'memoryUsagePercent') return 'Memory';
-  if (metric === 'connectionsUsagePercent') return 'Connections';
+  if (metric === 'connectionsUsagePercent' || metric === 'connectionsHeldByStrangers') return 'Connections';
   if (metric === 'databaseMemoryRestart') return 'Database restarted, out of memory';
   if (metric.startsWith('disk.usage.') || metric.startsWith('database.readOnly')) return 'Disk';
   if (metric.startsWith('uploads.')) return 'Backups';

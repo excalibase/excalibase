@@ -75,6 +75,9 @@ func noticeKindOf(metric string) noticeKind {
 		return noticeKind{tag: "database-disk"}
 	case metric == connectionsMetric:
 		return noticeKind{tag: "database-connections", sampled: true}
+	case metric == strangersMetric:
+		// A stranger can come and go all day: one mail a day says it.
+		return noticeKind{tag: "database-strangers", daily: true, sampled: true}
 	case metric == cpuMetric:
 		return noticeKind{tag: "database-cpu", after: usageMailAfter, daily: true, sampled: true}
 	case metric == memoryMetric:
@@ -168,6 +171,8 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 		return fmt.Sprintf("Your database %q is now read-only", name)
 	case connectionsMetric:
 		return fmt.Sprintf("Your database %q is using over 90%% of its connections", name)
+	case strangersMetric:
+		return fmt.Sprintf("Your database %q can refuse new logins: connections that never sign in fill it", name)
 	case cpuMetric:
 		return fmt.Sprintf("Your database %q has used over 90%% of its CPU for 15 minutes", name)
 	case memoryMetric:
@@ -304,6 +309,8 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 				morePlan + ". At 100% new connections are refused.\n",
 			footer: onceAtTheLevel,
 		}
+	case strangersMetric:
+		return noticeWords{advice: strangersAdvice(inst), footer: oneADay}
 	case cpuMetric:
 		return noticeWords{
 			now: value("The database uses %.0f%% of its CPU now."),
@@ -410,4 +417,15 @@ func (n *CustomerDiskNotices) MemoryRestarts(ctx context.Context, inst *domain.D
 			Timestamp: &domain.FlexTime{Time: now},
 		}
 	})
+}
+
+// strangersAdvice names the one remedy: who may reach the port. A bigger plan or a pool does not help here.
+func strangersAdvice(inst *domain.DatabaseInstance) string {
+	still := "Your data is safe: nobody signed in this way. Connections of yours that are already open keep working.\n"
+	if inst.DeploymentMode == domain.ModeDocker {
+		return "What to do\nLimit the database's port in this server's firewall to the addresses that need it. " +
+			"New logins usually work again within a minute or two. " + still
+	}
+	return "What to do\nIn Studio, open the database's Connect tab. Under \"From the internet\", untick \"Allow any address\", " +
+		"add the addresses that need it and save, or close the public port. New logins usually work again within a minute or two. " + still
 }
