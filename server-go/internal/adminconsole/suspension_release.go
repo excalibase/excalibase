@@ -48,11 +48,12 @@ func (s *SuspensionService) openAgain(ctx context.Context, userID string, stop, 
 	defer cancel()
 	err := reopen(opening)
 	if suspended, known := s.standing(ctx, userID); known && suspended {
+		s.noteLate(ctx, userID, s.store.NoteOpening)
 		return s.within(opening, userID, stop, reopen)
 	}
 	if err != nil {
 		log.Printf("ERROR: suspension: open again what %s had stopped after its release: %v", userID, err)
-		return fmt.Errorf("the account was released meanwhile and what was stopped could not be started again, unsuspend the account again: %w", err)
+		return fmt.Errorf("the account was released meanwhile and what was stopped could not be started again: %w", err)
 	}
 	return errReleased
 }
@@ -64,9 +65,12 @@ func (s *SuspensionService) startAgain(ctx context.Context, actor Actor, userID 
 	recordErr := s.store.RecordSuspendedApps(ctx, userID, []SuspendedApp{app})
 	held, err := s.heldForCredit(ctx, app)
 	if err == nil && !held {
-		err = s.resume(ctx, actor, app)
+		err = s.startOwed(ctx, actor, userID, app)
 	}
-	if err != nil {
+	if errors.Is(err, apphost.ErrProjectNotServable) {
+		return nil
+	}
+	if err != nil && !owedNothing(err) {
 		return errors.Join(err, recordErr)
 	}
 	return s.store.ForgetSuspendedApp(ctx, userID, app.ProjectID, app.AppID)
@@ -74,12 +78,17 @@ func (s *SuspensionService) startAgain(ctx context.Context, actor Actor, userID 
 
 // resume starts an app; one left half stopped is stopped to the end first, since a resume refuses it.
 func (s *SuspensionService) resume(ctx context.Context, actor Actor, app SuspendedApp) error {
+	ctx = apphost.ForRelease(ctx)
 	_, err := s.apps.ResumeApp(ctx, app.ProjectID, app.AppID, actor.ID)
 	if !errors.Is(err, apphost.ErrAppStatusConflict) {
 		return err
 	}
-	if _, err := s.apps.StopApp(ctx, app.ProjectID, app.AppID); err != nil {
+	stopped, err := s.apps.StopApp(ctx, app.ProjectID, app.AppID)
+	if err != nil {
 		return err
+	}
+	if stopped != nil && stopped.Status == apphost.StatusCreated {
+		return apphost.ErrNothingToStart
 	}
 	_, err = s.apps.ResumeApp(ctx, app.ProjectID, app.AppID, actor.ID)
 	return err
@@ -125,6 +134,7 @@ func (s *SuspensionService) openStep(ctx context.Context, actor Actor, userID, p
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
+	s.noteLate(ctx, userID, s.store.NoteOpening)
 	apps, listErr := s.owedApps(ctx, userID)
 	closed := s.closeStep(ctx, actor, userID, projectID, step, apps)
 	if errors.Is(closed, errReleased) {

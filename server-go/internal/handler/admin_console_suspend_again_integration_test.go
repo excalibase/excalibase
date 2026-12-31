@@ -24,8 +24,9 @@ func TestSuspendRelease_ASecondSuspensionOpensAgainWhatTheFirstStopped(t *testin
 			f.suspend()
 
 			f.wantAllOpen()
-			if f.recordedToRestart() != 0 {
-				t.Errorf("%d apps still recorded to start again, want none", f.recordedToRestart())
+			owed := f.owedAfterTheQuietTime()
+			if owed != 0 {
+				t.Errorf("%d apps still recorded to start again, want none", owed)
 			}
 		})
 	}

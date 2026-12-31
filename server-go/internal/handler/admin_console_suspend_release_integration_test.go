@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -28,9 +29,18 @@ func (c *copyCluster) RestartFunctionRuntime(ctx context.Context, namespace stri
 }
 
 func (c *copyCluster) ResumeAppWorkload(ctx context.Context, namespace, appID, appName string, tier domain.TierType, timeout time.Duration) error {
+	if c.missing[appID] {
+		return k8s.ErrAppNotDeployed
+	}
 	if hook := c.onResume; hook != nil {
 		c.onResume = nil
-		hook()
+		up := make(chan struct{})
+		go func() { hook(); close(up) }()
+		select {
+		case <-up:
+		case <-time.After(timeout):
+			return k8s.ErrAppRollout
+		}
 	}
 	if err := c.MockClient.ResumeAppWorkload(ctx, namespace, appID, appName, tier, timeout); err != nil {
 		return err
@@ -45,13 +55,21 @@ type openSites struct {
 	shut bool
 	// onRoute runs once, before the sites are served again.
 	onRoute func()
+	// stopErr fails the closing.
+	stopErr error
 }
+
+func (s *openSites) failUnroute(err error) { s.mu.Lock(); defer s.mu.Unlock(); s.stopErr = err }
 
 func (s *openSites) set(shut bool) { s.mu.Lock(); defer s.mu.Unlock(); s.shut = shut }
 func (s *openSites) isShut() bool  { s.mu.Lock(); defer s.mu.Unlock(); return s.shut }
 func (s *openSites) UnrouteProjectSites(context.Context, string) error {
-	s.set(true)
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopErr == nil {
+		s.shut = true
+	}
+	return s.stopErr
 }
 func (s *openSites) RouteProjectSites(context.Context, string) error {
 	if hook := s.onRoute; hook != nil {
@@ -62,7 +80,12 @@ func (s *openSites) RouteProjectSites(context.Context, string) error {
 	return nil
 }
 
-type openPort struct{ openSites }
+type openPort struct {
+	openSites
+	publishErr error
+}
+
+func (p *openPort) failPublish(err error) { p.mu.Lock(); defer p.mu.Unlock(); p.publishErr = err }
 
 func (p *openPort) Withdraw(context.Context, *domain.DatabaseInstance) error {
 	p.set(true)
@@ -72,6 +95,12 @@ func (p *openPort) Publish(context.Context, *domain.DatabaseInstance) error {
 	if hook := p.onRoute; hook != nil {
 		p.onRoute = nil
 		hook()
+	}
+	p.mu.Lock()
+	err := p.publishErr
+	p.mu.Unlock()
+	if err != nil {
+		return err
 	}
 	p.set(false)
 	return nil
@@ -226,6 +255,7 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 	} {
 		f.suspensions.AddServingSteps(hookedStep{step, f.hooks})
 	}
+	f.suspensions.UseQueue(f.store, "fixture")
 	f.wantAllOpen()
 	return f
 }
@@ -324,8 +354,9 @@ func TestSuspendRelease_BeforeTheFirstStopNothingIsStopped(t *testing.T) {
 			f.wantAllOpen()
 			f.wantNamed(result, stopOrder)
 			f.wantMade(nil)
-			if len(result.AppsStopped) != 0 || f.recordedToRestart() != 0 {
-				t.Errorf("stopped %v, %d apps recorded to start again, want none", result.AppsStopped, f.recordedToRestart())
+			owed := f.owedAfterTheQuietTime()
+			if len(result.AppsStopped) != 0 || owed != 0 {
+				t.Errorf("stopped %v, %d apps recorded to start again, want none", result.AppsStopped, owed)
 			}
 		})
 	}
@@ -342,8 +373,9 @@ func TestSuspendRelease_BetweenTwoStopsNothingMoreIsStopped(t *testing.T) {
 			f.wantAllOpen()
 			f.wantNamed(result, stopOrder[i+1:])
 			f.wantMade(stopOrder[:i+1])
-			if f.recordedToRestart() != 0 {
-				t.Errorf("%d apps still recorded to start again, want none", f.recordedToRestart())
+			owed := f.owedAfterTheQuietTime()
+			if owed != 0 {
+				t.Errorf("%d apps still recorded to start again, want none", owed)
 			}
 		})
 	}
@@ -361,8 +393,9 @@ func TestSuspendRelease_WhatAHangingStopClosesAfterwardsIsOpenedAgain(t *testing
 			f.wantAllOpen()
 			f.wantNamed(result, stopOrder[i:])
 			f.wantMade(stopOrder[:i+1])
-			if f.recordedToRestart() != 0 {
-				t.Errorf("%d apps still recorded to start again, want none", f.recordedToRestart())
+			owed := f.owedAfterTheQuietTime()
+			if owed != 0 {
+				t.Errorf("%d apps still recorded to start again, want none", owed)
 			}
 		})
 	}
@@ -411,11 +444,12 @@ func TestSuspendRelease_WhatCannotBeOpenedAgainIsNamedAndKeptForTheNextRelease(t
 
 	result := f.suspend()
 
-	if len(result.AppsFailed) == 0 || !strings.Contains(result.AppsFailed[0].Reason, "unsuspend the account again") {
-		t.Errorf("apps failed = %+v, want web named with what to do", result.AppsFailed)
+	if len(result.AppsFailed) == 0 || !strings.Contains(result.AppsFailed[0].Reason, "could not be started again") || strings.Contains(result.AppsFailed[0].Reason, "suspend the account") {
+		t.Errorf("apps failed = %+v, want web named, with no click asked for", result.AppsFailed)
 	}
-	if f.recordedToRestart() != 1 {
-		t.Fatalf("%d apps recorded to start again, want web", f.recordedToRestart())
+	owed := f.owedAfterTheQuietTime()
+	if owed != 1 {
+		t.Fatalf("%d apps recorded to start again, want web", owed)
 	}
 	f.cluster.AppResumeErr = nil
 	f.release()

@@ -14,7 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/duework"
 )
 
 const (
@@ -107,6 +107,16 @@ type SuspensionStore interface {
 	// ReleaseMail gives the claim back after a send that failed, so a retry sends it.
 	ReleaseMail(ctx context.Context, userID string) error
 	ForgetSuspendedApp(ctx context.Context, userID, projectID, appID string) error
+	// NoteStop records that a stop landed on a released account.
+	NoteStop(ctx context.Context, userID string) error
+	// NoteOpening records that an opening landed on an account suspended meanwhile.
+	NoteOpening(ctx context.Context, userID string) error
+	// CountFailedStart counts a release's start that came to nothing; givenUp says the release makes no more of them.
+	CountFailedStart(ctx context.Context, userID, projectID, appID string, refused bool) (givenUp bool, err error)
+	// HandOver notes the work the account's standing asks for, for a row made for the other standing.
+	HandOver(ctx context.Context, userID string) error
+	// FinishWork removes a row its holder has done; one noted again meanwhile, or that must stay, is due at again.
+	FinishWork(ctx context.Context, kind, userID, owner string) (done bool, again time.Time, err error)
 	// ClaimClosureMail settles the closure mail of one org for one caller: true
 	// only for the one that found it unsent, so concurrent revokes send one mail.
 	ClaimClosureMail(ctx context.Context, userID, orgID string) (bool, error)
@@ -176,6 +186,9 @@ type Result struct {
 	AppsHeldForCredit []SuspendedApp `json:"appsHeldForCredit,omitempty"`
 	// ServingFailed lists what could not be stopped or restored beyond the apps (EXC-845).
 	ServingFailed []ServingFailure `json:"servingFailed,omitempty"`
+
+	// startsFailed are the AppsFailed that count as a try; startsWait are apps whose next try is not due.
+	startsFailed, startsWait int
 }
 
 // SuspensionService suspends and unsuspends accounts.
@@ -190,7 +203,12 @@ type SuspensionService struct {
 	creditHold  CreditHold
 	announcer   ProjectAnnouncer
 	notifier    SuspensionNotifier
+	notStarted  func(ctx context.Context, projectID, appID string, refused bool)
 	mailEnabled func(context.Context) bool
+
+	// closing and opening take the accounts to finish from the shared table, each with places of its own: a slow
+	// release never keeps a suspended account waiting.
+	closing, opening *duework.Dispatcher
 }
 
 func NewSuspensionService(store SuspensionStore, apps AppControl, audit AuditWriter) *SuspensionService {
@@ -229,11 +247,23 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 	// The account is suspended from here on, so what it runs is stopped even when the admin's request has
 	// ended. Nothing below waits without end: each part has stopLimit of its own.
 	ctx = context.WithoutCancel(ctx)
+	result, err := s.closeAll(ctx, actor, userID, reason)
+	if err != nil {
+		return nil, err
+	}
+	last, cancel := context.WithTimeout(ctx, stopLimit)
+	defer cancel()
+	s.notify(last, user, why, code, result.AppsFailed)
+	return result, nil
+}
+
+// closeAll stops everything a suspended account runs. It is safe to repeat: the pass calls it with no reason,
+// for a suspension that was already audited.
+func (s *SuspensionService) closeAll(ctx context.Context, actor Actor, userID, reason string) (*Result, error) {
 	announceFailed, owned, toStop, toReopen, err := s.listAndRecord(ctx, actor, userID, reason)
 	if err != nil {
 		return nil, err
 	}
-
 	result := &Result{UserID: userID, Status: StatusSuspended, AppsStopped: []SuspendedApp{}, AppsRestored: []SuspendedApp{}, AppsFailed: []AppFailure{}}
 	for _, app := range toStop {
 		if err := s.stopOwed(ctx, actor, userID, app); err != nil {
@@ -248,9 +278,6 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 	result.ServingFailed = append(announceFailed, s.runSteps(listing, userID, "stop", func(step ServingStep, projectID string) error {
 		return s.closeStep(ctx, actor, userID, projectID, step, toReopen)
 	})...)
-	last, cancel := context.WithTimeout(ctx, stopLimit)
-	defer cancel()
-	s.notify(last, user, why, code, result.AppsFailed)
 	return result, nil
 }
 
@@ -278,7 +305,9 @@ func (s *SuspensionService) listAndRecord(ctx context.Context, actor Actor, user
 			toReopen = append(toReopen, app)
 		}
 	}
-	s.record(ctx, actor, AuditActionSuspend, userID, reason)
+	if reason != "" {
+		s.record(ctx, actor, AuditActionSuspend, userID, reason)
+	}
 	return announceFailed, owned, toStop, toReopen, nil
 }
 
@@ -348,42 +377,43 @@ func (s *SuspensionService) Unsuspend(ctx context.Context, actor Actor, userID, 
 		return nil, fmt.Errorf("unsuspend account: %w", err)
 	}
 	s.record(ctx, actor, AuditActionUnsuspend, userID, reason)
-	announceFailed := s.announce(ctx, userID, "restore")
+	return s.openAll(ctx, actor, userID, s.announce(ctx, userID, restoreVerb))
+}
 
-	stopped, err := s.store.SuspendedApps(ctx, userID)
+func errListStopped(err error) error {
+	return fmt.Errorf("list the apps the suspension stopped: %w", err)
+}
+
+// openApp starts one app the suspension stopped, or leaves it to the credit that holds it.
+func (s *SuspensionService) openApp(ctx context.Context, actor Actor, userID string, app SuspendedApp, result *Result) error {
+	held, err := s.heldForCredit(ctx, app)
 	if err != nil {
-		return nil, fmt.Errorf("list the apps the suspension stopped: %w", err)
+		result.AppsFailed = append(result.AppsFailed, failure(app, err))
+		return nil
 	}
-	result := &Result{UserID: userID, Status: StatusActive, AppsStopped: []SuspendedApp{}, AppsRestored: []SuspendedApp{}, AppsFailed: []AppFailure{}}
-	// The admin lifting a suspension may serve the account's projects at once,
-	// before the guard's short cache has seen the unsuspend.
-	restoreCtx := orgguard.WithPlatformOverride(ctx)
-	result.ServingFailed = append(announceFailed, s.runSteps(restoreCtx, userID, "restore", func(step ServingStep, projectID string) error {
-		return s.openStep(ctx, actor, userID, projectID, step)
-	})...)
-	for _, app := range stopped {
-		held, err := s.heldForCredit(ctx, app)
-		if err != nil {
-			result.AppsFailed = append(result.AppsFailed, failure(app, err))
-			continue
-		}
-		if held {
-			if err := s.store.ForgetSuspendedApp(ctx, userID, app.ProjectID, app.AppID); err != nil {
-				return nil, fmt.Errorf("forget held app: %w", err)
-			}
-			result.AppsHeldForCredit = append(result.AppsHeldForCredit, app)
-			continue
-		}
-		if _, err := s.apps.ResumeApp(ctx, app.ProjectID, app.AppID, actor.ID); err != nil {
-			result.AppsFailed = append(result.AppsFailed, failure(app, err))
-			continue
-		}
+	if held {
 		if err := s.store.ForgetSuspendedApp(ctx, userID, app.ProjectID, app.AppID); err != nil {
-			return nil, fmt.Errorf("forget restored app: %w", err)
+			return fmt.Errorf("forget held app: %w", err)
 		}
-		result.AppsRestored = append(result.AppsRestored, app)
+		result.AppsHeldForCredit = append(result.AppsHeldForCredit, app)
+		return nil
 	}
-	return result, nil
+	if err := s.startOwed(ctx, actor, userID, app); errors.Is(err, apphost.ErrProjectNotServable) {
+		return nil // nothing is owed to a project that is being deleted or restored, and nothing was started
+	} else if owedNothing(err) {
+		return s.store.ForgetSuspendedApp(ctx, userID, app.ProjectID, app.AppID)
+	} else if err != nil {
+		result.AppsFailed = append(result.AppsFailed, failure(app, err))
+		if errors.Is(err, apphost.ErrStartFailed) {
+			result.startsFailed++
+		}
+		return nil
+	}
+	if err := s.store.ForgetSuspendedApp(ctx, userID, app.ProjectID, app.AppID); err != nil {
+		return fmt.Errorf("forget restored app: %w", err)
+	}
+	result.AppsRestored = append(result.AppsRestored, app)
+	return nil
 }
 
 // heldForCredit asks whether credit keeps the app stopped. An answer that cannot be read counts as a

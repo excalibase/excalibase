@@ -145,8 +145,9 @@ func TestSuspendNamesAnAppWhoseCreditCannotBeReadWhenItOpensAgain(t *testing.T) 
 	if len(control.resumed) != 0 || len(store.recorded["victim"]) == 0 {
 		t.Errorf("resumed %v, recorded %v, want none started and the app kept", control.resumed, store.recorded["victim"])
 	}
-	if len(result.AppsFailed) == 0 || !strings.Contains(result.AppsFailed[0].Reason, "unsuspend the account again") {
-		t.Errorf("apps failed = %v, want a1 named with what to do", result.AppsFailed)
+	if len(result.AppsFailed) == 0 || !strings.Contains(result.AppsFailed[0].Reason, "could not be started again") ||
+		strings.Contains(result.AppsFailed[0].Reason, "suspend the account") {
+		t.Errorf("apps failed = %v, want a1 named, with no click asked for", result.AppsFailed)
 	}
 }
 
@@ -184,9 +185,9 @@ func TestSuspendNamesAStepItCannotOpenAgainAndStillStartsTheApps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("suspend: %v", err)
 	}
-	if len(result.ServingFailed) == 0 || !strings.Contains(result.ServingFailed[0].Reason, "unsuspend the account again") ||
-		!strings.Contains(result.ServingFailed[0].Reason, "the router is down") {
-		t.Errorf("serving failed = %v, want the step named with what to do", result.ServingFailed)
+	if len(result.ServingFailed) == 0 || !strings.Contains(result.ServingFailed[0].Reason, "could not be started again") ||
+		!strings.Contains(result.ServingFailed[0].Reason, "the router is down") || strings.Contains(result.ServingFailed[0].Reason, "suspend the account") {
+		t.Errorf("serving failed = %v, want the step named, with no click asked for", result.ServingFailed)
 	}
 	if !slices.Contains(control.resumed, "p1/a1") {
 		t.Errorf("resumed %v, want the project's app started although the step could not be opened", control.resumed)

@@ -127,13 +127,34 @@ describe('AdminUserDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/console/users/u1/unsuspend', { reason: 'appeal accepted' }));
   });
 
+  test('a released account with apps given up offers to start them again, by the same call as a release', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [] } } as never);
+    renderPage(detail({ suspension: { suspended: false, appsGivenUp: 2 } }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Start 2 apps again' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'the image store is back');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/console/users/u1/unsuspend', { reason: 'the image store is back' }));
+  });
+
+  test('without such apps it does not', async () => {
+    renderPage(detail());
+    await screen.findByRole('button', { name: 'Suspend account' });
+    expect(screen.queryByRole('button', { name: /again/ })).toBeNull();
+  });
+
+  test('a suspended account offers its release alone, also with apps an earlier release gave up', async () => {
+    renderPage(detail({ suspension: { suspended: true, appsGivenUp: 2 } }));
+    await screen.findByRole('button', { name: 'Unsuspend account' });
+    expect(screen.queryByRole('button', { name: /again/ })).toBeNull();
+  });
+
   test('an unsuspend that could not restore serving shows it on the page', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'proj-9', step: 'public database port', reason: 'project is busy' }] } } as never);
     renderPage(detail({ profile: { ...detail().profile, status: 'suspended' }, suspension: { suspended: true, reason: 'proxy node', reasonCode: 'proxy', suspendedAt: WHEN } }));
     await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'appeal accepted');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Serving could not be restored for: proj-9 (public database port: project is busy); run unsuspend again.');
+    expect(await screen.findByRole('status')).toHaveTextContent('Serving could not be restored for: proj-9 (public database port: project is busy); tried again by itself.');
     await userEvent.click(screen.getByRole('button', { name: 'Retry unsuspend' }));
     await waitFor(() => expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === '/admin/console/users/u1/unsuspend')).toHaveLength(2));
     expect(api.post).toHaveBeenLastCalledWith('/admin/console/users/u1/unsuspend', { reason: 'appeal accepted' });

@@ -12,6 +12,7 @@ import { ResetTwoStepCard } from '../components/admin/user/ResetTwoStepCard';
 import { useAccountAction, useUserDetail } from '../hooks/useAdminConsole';
 import { useRetrySuspension } from '../hooks/useRetrySuspension';
 import type { SuspendResult } from '../api/adminConsole';
+import { countOf } from '../utils/plural';
 import { serverErrorMessage } from '../utils/serverError';
 import { refreshAdmin } from '../components/admin/v2/adminRows';
 import { useAuthStore } from '../stores/auth-store';
@@ -29,8 +30,10 @@ function Breadcrumb({ account }: { readonly account?: string }) {
   );
 }
 
-function AccountAction({ suspended, onOpen, onDelete }: {
+function AccountAction({ suspended, appsGivenUp, onOpen, onDelete }: {
   readonly suspended: boolean;
+  // Apps the last release could not start; the same click tries them again.
+  readonly appsGivenUp: number;
   readonly onOpen: (action: 'suspend' | 'unsuspend') => void;
   // Set only while accountdelete is on (EXC-989).
   readonly onDelete?: () => void;
@@ -40,6 +43,7 @@ function AccountAction({ suspended, onOpen, onDelete }: {
       {suspended
         ? <Button size="sm" variant="secondary" onClick={() => onOpen('unsuspend')}>Unsuspend account</Button>
         : <Button size="sm" variant="danger" onClick={() => onOpen('suspend')}>Suspend account</Button>}
+      {!suspended && appsGivenUp > 0 && <Button size="sm" variant="secondary" onClick={() => onOpen('unsuspend')}>Start {countOf(appsGivenUp, 'app')} again</Button>}
       {onDelete && <Button size="sm" variant="danger" onClick={onDelete}>Delete account</Button>}
     </div>
   );
@@ -97,7 +101,7 @@ function AccountDetail() {
       setConfirming(null);
     }
   };
-  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} onOpen={open} onDelete={() => setDeleting(true)} />;
+  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} appsGivenUp={suspension.appsGivenUp ?? 0} onOpen={open} onDelete={() => setDeleting(true)} />;
   const word = confirming === 'unsuspend' ? 'Unsuspend' : 'Suspend';
 
   return (

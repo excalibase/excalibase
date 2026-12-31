@@ -115,7 +115,7 @@ export interface SuspendResult {
   status: AccountStatus;
   appsStopped: unknown[];
   appsRestored: unknown[];
-  appsFailed: { appName: string; reason: string }[];
+  appsFailed: { projectId: string; appId: string; appName: string; reason: string }[];
   // Projects whose public port or workload could not be stopped or restored (EXC-845).
   servingFailed?: { projectId: string; step: string; reason: string }[];
 }
@@ -283,7 +283,7 @@ export interface UserDetail {
     tempMail?: boolean; emailVerified: boolean; emailVerifiedAt?: string; signedUpAt?: string;
     lastLoginAt?: string; lastLoginIp?: string; trust?: UserTrust;
   };
-  suspension: { suspended: boolean; reason?: string; reasonCode?: string; suspendedAt?: string };
+  suspension: { suspended: boolean; reason?: string; reasonCode?: string; suspendedAt?: string; appsGivenUp?: number };
   suspensions: SuspensionEvent[];
   trustHistory: TrustChange[];
   orgs: { id: string; name: string; slug: string; tier: string; role: string; owner: boolean }[];

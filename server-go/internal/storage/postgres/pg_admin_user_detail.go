@@ -16,7 +16,10 @@ const (
 
 const userProfileSQL = `
 	SELECT u.id, u.email, u.username, u.role, ` + statusExpr + `, u.email_verified_at, u.created_at, u.last_login_at, u.last_login_ip,
-	       s.user_id IS NOT NULL, COALESCE(s.reason, ''), COALESCE(s.reason_code, ''), s.suspended_at
+	       s.user_id IS NOT NULL, COALESCE(s.reason, ''), COALESCE(s.reason_code, ''), s.suspended_at,
+	       (SELECT count(*) FROM abuse_suspension_apps g JOIN apps p ON p.id = g.app_id AND p.status <> 'ACTIVE'
+	        AND NOT (p.status = 'PAUSED' AND COALESCE(p.doc->>'stoppedBy', '') = 'owner')
+	        WHERE g.user_id = u.id AND g.start_after = 'infinity')
 	FROM users u
 	LEFT JOIN abuse_suspensions s ON s.user_id = u.id
 	WHERE u.id = $1`
@@ -73,7 +76,7 @@ func (a *AdminConsole) readProfile(ctx context.Context, userID string, detail *a
 	profile := &detail.Profile
 	err := a.db.QueryRowContext(ctx, userProfileSQL, userID).Scan(
 		&profile.ID, &profile.Email, &profile.Username, &profile.Role, &profile.Status, &verified, &signedUp, &lastLogin, &lastIP,
-		&detail.Suspension.Suspended, &detail.Suspension.Reason, &detail.Suspension.ReasonCode, &suspendedAt)
+		&detail.Suspension.Suspended, &detail.Suspension.Reason, &detail.Suspension.ReasonCode, &suspendedAt, &detail.Suspension.AppsGivenUp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return adminconsole.ErrUserNotFound
 	}

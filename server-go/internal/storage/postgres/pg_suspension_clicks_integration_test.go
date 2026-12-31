@@ -160,7 +160,7 @@ func TestAStartIsOwedOnlyWhileAReleaseWorksOnTheApp(t *testing.T) {
 
 // A release that reports an app as started, after the account was suspended again, must not drop it: the next release needs it.
 func TestAnAppIsNotForgottenOnAnAccountSuspendedAgain(t *testing.T) {
-	console, _, ctx := unsettledFixture(t)
+	console, store, ctx := unsettledFixture(t)
 	for _, step := range []struct {
 		click func() error
 		left  int
@@ -171,6 +171,7 @@ func TestAnAppIsNotForgottenOnAnAccountSuspendedAgain(t *testing.T) {
 		if err := step.click(); err != nil {
 			t.Fatal(err)
 		}
+		store.quietOver(t, 9) // a released app is forgotten once no stop can still be on its way
 		if err := console.ForgetSuspendedApp(ctx, "u-cust", "p-cust", "a-run"); err != nil {
 			t.Fatal(err)
 		}
