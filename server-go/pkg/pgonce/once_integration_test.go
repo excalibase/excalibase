@@ -136,16 +136,19 @@ func TestAWriteWhoseAnswerIsLostIsSentOnce(t *testing.T) {
 	})
 }
 
-// endOnceSaved ends the sessions of app as soon as their row is there, until the returned function is called.
-func endOnceSaved(admin *sql.DB, app, tab string) (finish func()) {
+// endOnceSaved ends the sessions of app as soon as their row is there, until the returned function is
+// called; that one says how many sessions were ended.
+func endOnceSaved(admin *sql.DB, app, tab string) (finish func() int) {
 	done, stop := make(chan struct{}), make(chan struct{})
 	// Only once the row is there, and each time it runs again.
 	end := "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = $1 AND state = 'active' AND EXISTS (SELECT 1 FROM " + tab + ")" //nolint:gosec // our own table name
+	total := 0
 	go func() {
 		defer close(done)
-		for i := 0; i < 1000; i++ {
+		for {
 			var ended int
 			_ = admin.QueryRow(end, app).Scan(&ended)
+			total += ended
 			select {
 			case <-stop:
 				return
@@ -153,7 +156,7 @@ func endOnceSaved(admin *sql.DB, app, tab string) (finish func()) {
 			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() int { close(stop); <-done; return total }
 }
 
 // No relay: the server itself ends the session, as for an operator or a memory kill, with and without TLS.
@@ -163,8 +166,11 @@ func TestAScriptEndedByTheServerAfterItsCommitIsSentOnce(t *testing.T) {
 			tab, app := table(t, admin), fmt.Sprintf("v%d", time.Now().UnixNano())
 			db := open(t, home, dsn(address, app, ssl))
 			finish := endOnceSaved(admin, app, tab)
-			_, err := db.Exec("BEGIN; " + insert(tab, "VALUES (1)") + "; COMMIT; SELECT pg_sleep(0.6)")
-			finish()
+			// The script stays under way until it is ended; the sleep is never waited out.
+			_, err := db.Exec("BEGIN; " + insert(tab, "VALUES (1)") + "; COMMIT; SELECT pg_sleep(60)")
+			if finish() == 0 {
+				t.Errorf("%s: no session was ended", ssl)
+			}
 			if n := rowsOf(t, admin, tab); n != 1 {
 				t.Errorf("%s: %d rows, told %v", ssl, n, err)
 			}
@@ -196,14 +202,16 @@ func atOnce(n int, f func(i int) error) (failed []error) {
 // endIdleThenWrite keeps 20 connections, has the server end them and writes on them, five times.
 func endIdleThenWrite(t *testing.T, db, admin *sql.DB, app, tab, ssl string) {
 	t.Helper()
+	end := "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name='" + app + "'"
+	left := "SELECT count(*) FROM pg_stat_activity WHERE application_name='" + app + "'"
 	for round := 0; round < 5; round++ {
-		if bad := atOnce(20, func(int) error { _, e := db.Exec("SELECT pg_sleep(0.05)"); return e }); len(bad) > 0 {
-			t.Fatal(bad)
-		}
-		if n := count(t, admin, "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name='"+app+"'"); n < 15 {
-			t.Fatalf("only %d kept connections ended", n)
-		}
-		time.Sleep(50 * time.Millisecond)
+		endWhileKept(t, db, 20, func([]*sql.Conn) {
+			if n := count(t, admin, end); n != 20 {
+				t.Fatalf("%d of 20 kept connections ended", n)
+			}
+			// The server takes its time over it.
+			waitFor(t, "the ended sessions to be gone", func() bool { return count(t, admin, left) == 0 })
+		})
 		if bad := atOnce(20, func(i int) error { _, e := db.Exec(insert(tab, "VALUES ($1)"), round*20+i); return e }); len(bad) > 0 {
 			t.Errorf("%s: %d of 20 refused: %v", ssl, len(bad), bad[0])
 		}
@@ -359,7 +367,7 @@ func TestAWriteCutHalfwayUpIsNotSavedAndIsTold(t *testing.T) {
 		_, err := db.Exec(insert(tab, "VALUES (1)"))
 		n := rowsOf(t, admin, tab)
 		text, _ := dbconn.Connection(err)
-		if n > 1 || err == nil && n != 1 || err != nil && text != dbconn.Lost {
+		if n != 0 || text != dbconn.Lost {
 			t.Error(n, err)
 		}
 	})
@@ -380,14 +388,16 @@ func TestAfterACrashOfTheServerNobodyIsRefused(t *testing.T) {
 	eachHome(t, func(t *testing.T, home string, admin *sql.DB) {
 		db := open(t, home, dsn(address, "x", "require"))
 		db.SetMaxIdleConns(10)
-		if bad := atOnce(10, func(int) error { _, e := db.Exec("SELECT pg_sleep(0.1)"); return e }); len(bad) > 0 {
-			t.Fatal(bad)
-		}
-		pid := count(t, db, "SELECT pg_backend_pid()")
-		containerexec.Must(context.Background(), t, server, []string{"kill", "-9", fmt.Sprint(pid)})
-		for i := 0; i < 200 && admin.Ping() != nil; i++ {
-			time.Sleep(50 * time.Millisecond)
-		}
+		// The crash ends this one too: what follows it starts on new connections.
+		admin.SetMaxIdleConns(0)
+		endWhileKept(t, db, 10, func(kept []*sql.Conn) {
+			var pid int
+			if err := kept[0].QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			containerexec.Must(context.Background(), t, server, []string{"kill", "-9", fmt.Sprint(pid)})
+		})
+		waitFor(t, "the server to answer again", func() bool { return admin.Ping() == nil })
 		tab := table(t, admin)
 		if bad := atOnce(10, func(i int) error { _, e := db.Exec(insert(tab, "VALUES ($1)"), i); return e }); len(bad) > 0 {
 			t.Errorf("%d of 10 refused: %v", len(bad), bad[0])
