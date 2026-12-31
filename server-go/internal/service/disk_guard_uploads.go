@@ -34,7 +34,7 @@ func (g *DiskGuard) uploadsFailing(ctx context.Context, inst *domain.DatabaseIns
 	ctx, cancel := readContext(ctx)
 	defer cancel()
 	output, err := g.projects.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, cluster), postgresContainer,
-		[]string{"psql", "-X", "-tA", "-U", defaultPostgresSuperuser, "-d", defaultPostgresSuperuser, "-c", archiverQuery})
+		[]string{"psql", "-X", "-tA", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-c", archiverQuery})
 	if err == nil {
 		if failing, known = parseArchiver(output); known {
 			return failing, true

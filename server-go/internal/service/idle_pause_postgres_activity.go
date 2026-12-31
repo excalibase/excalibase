@@ -31,7 +31,7 @@ const postgresReadTimeout = 30 * time.Second
 const instanceNamesField = "instanceNames"
 
 // The maintenance database bears the superuser's own name.
-var clientWorkPsql = []string{"psql", "-U", defaultPostgresSuperuser, "-d", defaultPostgresSuperuser, "-XqAt", "-v", psqlStopOnError, "-f", "-"}
+var clientWorkPsql = []string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-XqAt", "-v", psqlStopOnError, "-f", "-"}
 
 // postgresEngineActivity reads a Postgres project's client work.
 type postgresEngineActivity struct {

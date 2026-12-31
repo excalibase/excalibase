@@ -140,7 +140,7 @@ func quoteSQLString(s string) string {
 // reports whether it had to. The setting reloads, so the container is not
 // restarted (EXC-784).
 func (p *DockerPostgreSQLProvisioner) SetArchiveTimeout(ctx context.Context, containerID, want string) (bool, error) {
-	psql := []string{"psql", "-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-U", defaultPostgresSuperuser, "-d", "postgres", "-f", "-"}
+	psql := []string{"psql", "-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-U", defaultPostgresSuperuser, "-d", maintenanceConninfo, "-f", "-"}
 	current, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, "SHOW archive_timeout;")
 	if err != nil {
 		return false, fmt.Errorf("read archive_timeout: %w", err)

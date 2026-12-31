@@ -79,7 +79,13 @@ func (d *activityDB) sample() ActivitySample {
 	d.t.Helper()
 	// Stats reach the shared counters when a backend flushes; give them a moment.
 	time.Sleep(1500 * time.Millisecond)
-	rows, err := d.sampler.Query(activitySQL)
+	// The Kube sampler resolves :stats. to the extension's schema with psql
+	// \gset under a pinned search_path; over a driver we resolve it the same way.
+	var statsSchema string
+	if err := d.sampler.QueryRow(`SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_stat_statements'`).Scan(&statsSchema); err != nil {
+		d.t.Fatal(err)
+	}
+	rows, err := d.sampler.Query(strings.ReplaceAll(activitySQL, ":stats.", statsSchema+"."))
 	if err != nil {
 		d.t.Fatal(err)
 	}

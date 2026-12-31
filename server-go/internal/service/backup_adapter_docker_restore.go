@@ -352,7 +352,7 @@ const promotedProbeSQL = `DO $$ BEGIN IF pg_is_in_recovery() THEN RAISE EXCEPTIO
 // PITR restore promotes only once it reaches its target. Registration creates
 // roles, which needs a writable primary.
 func (a *DockerBackupAdapter) waitForPromotedPostgres(ctx context.Context, dc provisioner.DockerClient, containerID, dbName string) error {
-	probe := []string{"psql", "-U", defaultPostgresSuperuser, "-d", dbName, "-v", "ON_ERROR_STOP=1", "-c", promotedProbeSQL}
+	probe := []string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConninfo(dbName, 0), "-v", psqlStopOnError, "-c", promotedProbeSQL}
 	timeout := a.restoreTimeout()
 	deadline := time.Now().Add(timeout)
 	var stops recoveryStops

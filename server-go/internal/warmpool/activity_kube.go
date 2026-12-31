@@ -36,12 +36,12 @@ const (
 )
 
 const activitySQL = `SELECT 'c|' || (extract(epoch FROM now()) * 1000)::bigint
-  || '|' || (SELECT coalesce(sum(q.calls), 0) FROM pg_stat_statements q
+  || '|' || (SELECT coalesce(sum(q.calls), 0) FROM :stats.pg_stat_statements q
     JOIN pg_database d ON d.oid = q.dbid JOIN pg_roles r ON r.oid = q.userid
     WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
     AND r.rolname NOT IN (` + platformRoles + `)
     AND ` + withoutQuery + ` !~* ` + pingStatement + `)
-  || '|' || (SELECT coalesce(extract(epoch FROM stats_reset)::bigint, 0) FROM pg_stat_statements_info)
+  || '|' || (SELECT coalesce(extract(epoch FROM stats_reset)::bigint, 0) FROM :stats.pg_stat_statements_info)
 UNION ALL
 SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
   || '|' || coalesce((extract(epoch FROM a.state_change) * 1000)::bigint, 0)
@@ -50,6 +50,14 @@ SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
   || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN (` + platformRoles + `) THEN 'c' ELSE 'p' END
 FROM pg_stat_activity a JOIN pg_database d ON d.oid = a.datid
 WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres' AND a.pid <> pg_backend_pid()`
+
+// activityScript reads as the superuser, so its names are pinned, and the
+// statements view comes from the schema its extension is in.
+const activityScript = `PGOPTIONS='-c search_path=pg_catalog,pg_temp' psql -U postgres -d postgres -AtX -v ON_ERROR_STOP=1 <<'SQL'
+SELECT quote_ident(n.nspname) AS stats FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+  WHERE e.extname = 'pg_stat_statements' \gset
+` + activitySQL + `;
+SQL`
 
 // PodExec runs a command in a pod's container.
 type PodExec interface {
@@ -65,7 +73,7 @@ func NewKubeActivity(exec PodExec) *KubeActivity { return &KubeActivity{exec: ex
 
 // Sample reads one activity sample from the database's pod.
 func (k *KubeActivity) Sample(ctx context.Context, namespace, pod string) (ActivitySample, error) {
-	cmd := []string{"psql", "-U", "postgres", "-d", "postgres", "-AtX", "-v", "ON_ERROR_STOP=1", "-c", activitySQL}
+	cmd := []string{"sh", "-c", activityScript}
 	out, err := k.exec.ExecInPod(ctx, namespace, pod, postgresContainer, cmd)
 	if err != nil {
 		return ActivitySample{}, fmt.Errorf("read the activity of %s: %w", pod, err)

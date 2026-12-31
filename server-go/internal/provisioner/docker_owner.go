@@ -95,7 +95,7 @@ const superuserNetworkReject = "host all " + defaultPostgresSuperuser + " all re
 // fenceNetworkLoginsScript puts superuserNetworkReject and the reader's
 // lines first in the official image's pg_hba and reloads it.
 func fenceNetworkLoginsScript(dbName string) string {
-	return "set -eu\n" + platformHBAPrepend(showHBA, dbName) +
+	return "set -eu\n" + pinnedPsql + platformHBAPrepend(showHBA, dbName) +
 		`psql -U ` + defaultPostgresSuperuser + ` -d postgres -tAc 'SELECT pg_reload_conf()' >/dev/null
 `
 }
@@ -108,7 +108,7 @@ func ReaderGroupFenceScript(dbName string) string {
 	for _, line := range slices.Backward(pgroles.ReaderHBA("host", dbName)) {
 		script.WriteString(hbaPrepend(showHBA, line))
 	}
-	script.WriteString("psql -X -U " + defaultPostgresSuperuser + " -d postgres -tAc 'SELECT pg_reload_conf()' >/dev/null\n")
+	script.WriteString(pinnedPsql + "psql -X -U " + defaultPostgresSuperuser + " -d postgres -tAc 'SELECT pg_reload_conf()' >/dev/null\n")
 	return script.String()
 }
 
