@@ -2,7 +2,9 @@ package storage_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -71,6 +73,28 @@ func TestAcquireWaitReturnsALockFailureWithoutRetrying(t *testing.T) {
 	boom := errors.New("connection refused")
 	if _, err := storage.AcquireWait(context.Background(), failingLock{boom}, pollEvery); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the lock's own", err)
+	}
+}
+
+// cutLock is a lock whose question is still at the database when the wait ends:
+// the driver then drops the connection and answers "bad connection".
+type cutLock struct{}
+
+func (cutLock) Acquire(ctx context.Context) (storage.LeaderLease, bool, error) {
+	<-ctx.Done()
+	return nil, false, fmt.Errorf("pg_try_advisory_lock: %w", driver.ErrBadConn)
+}
+
+// EXC-1511: a wait whose time runs out during the question is a wait that ran
+// out, so the callers that answer "busy, retry" for it do not answer "unavailable".
+func TestAcquireWaitAnswersTheDeadlineWhenItEndsDuringTheQuestion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := storage.AcquireWait(ctx, cutLock{}, pollEvery); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the deadline", err)
+	}
+	if _, err := storage.HoldWait(context.Background(), cutLock{}, 30*time.Millisecond, pollEvery); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("HoldWait err = %v, want the deadline", err)
 	}
 }
 

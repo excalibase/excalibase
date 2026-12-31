@@ -2,7 +2,9 @@ package edgefn
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -129,4 +131,30 @@ func TestSecretsLockOfOneProjectDoesNotHoldAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	other()
+}
+
+// cutLock's question is still at the database when the wait ends.
+type cutLock struct{}
+
+func (cutLock) Acquire(ctx context.Context) (storage.LeaderLease, bool, error) {
+	<-ctx.Done()
+	return nil, false, fmt.Errorf("pg_try_advisory_lock: %w", driver.ErrBadConn)
+}
+
+// EXC-1511: a wait that runs out during the question is "busy, retry", not
+// "secrets unavailable", and nothing is written.
+func TestSecretsChangeIsBusyWhenTheWaitEndsDuringTheQuestion(t *testing.T) {
+	shareLocks(t, func(int64) storage.LeaderLock { return cutLock{} })
+	previous := secretsLockWait
+	secretsLockWait = 40 * time.Millisecond
+	t.Cleanup(func() { secretsLockWait = previous })
+
+	vault := newFakeVault()
+	err := NewSecretsStore(vault).Set("proj_p1", "KEY", "value")
+	if !errors.Is(err, ErrSecretsBusy) || errors.Is(err, ErrSecretsUnavailable) {
+		t.Fatalf("err = %v, want ErrSecretsBusy", err)
+	}
+	if len(vault.data) != 0 {
+		t.Error("a refused change still wrote")
+	}
 }

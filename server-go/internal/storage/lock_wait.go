@@ -13,7 +13,7 @@ import (
 // go. It polls the lock's non-blocking Acquire every `every` until ctx ends, so
 // a wait never parks a connection and the caller sets how long it may last. A
 // busy lock pool is waited out like a held key; any other failure is returned
-// at once.
+// at once, as the end of ctx when ctx has ended (EXC-1511).
 func AcquireWait(ctx context.Context, lock LeaderLock, every time.Duration) (LeaderLease, error) {
 	for {
 		lease, got, err := lock.Acquire(ctx)
@@ -21,6 +21,11 @@ func AcquireWait(ctx context.Context, lock LeaderLock, every time.Duration) (Lea
 			return lease, nil
 		}
 		if err != nil && !errors.Is(err, ErrPoolBusy) {
+			// A question cut by the end of the wait fails as a dropped
+			// connection; to the caller that is still the time running out.
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("wait for lock: %w (%v)", ctx.Err(), err)
+			}
 			return nil, err
 		}
 		timer := time.NewTimer(every)
