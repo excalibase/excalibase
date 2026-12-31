@@ -6,7 +6,7 @@ import { createElement, lazy, type ComponentType, type FunctionComponent } from 
 type Load = () => Promise<void>;
 
 let parts: Load[] = [];
-let running: Promise<void> | undefined;
+let running = Promise.resolve();
 let background = false;
 const failed = new Set<() => void>();
 
@@ -21,7 +21,7 @@ export function renewFailedParts(): void {
 
 export function forgetPartsForTest(): void {
   parts = [];
-  running = undefined;
+  running = Promise.resolve();
   background = false;
   failed.clear();
 }
@@ -51,10 +51,11 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
   };
 }
 
-async function loadEach(whenIdle: () => Promise<void>): Promise<void> {
+async function loadEach(whenIdle: () => Promise<void>, left: AbortSignal): Promise<void> {
   // By index: a file that arrives may register parts of its own.
-  for (let i = 0; i < parts.length; i += 1) {
+  for (let i = 0; i < parts.length && !left.aborted; i += 1) {
     await whenIdle();
+    if (left.aborted) return;
     background = true;
     try {
       await parts[i]();
@@ -67,10 +68,9 @@ async function loadEach(whenIdle: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Fetches every part, one file at a time, each when the browser is idle. */
-export function loadPartsInBackground(whenIdle: () => Promise<void>): Promise<void> {
-  running ??= loadEach(whenIdle).finally(() => {
-    running = undefined;
-  });
+/** Fetches every part, one file at a time, each when the browser is idle, until the page that asked has been left.
+ * A page that asks while another still waits for a file goes on after it, so no file is fetched twice. */
+export function loadPartsInBackground(whenIdle: () => Promise<void>, left: AbortSignal): Promise<void> {
+  running = running.then(() => loadEach(whenIdle, left));
   return running;
 }

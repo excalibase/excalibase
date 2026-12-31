@@ -8,13 +8,14 @@ import { forgetPartsForTest, inBackgroundLoad, lazyPart, loadPartsInBackground }
 const part = (text: string) => () => <p>{text}</p>;
 const show = (Part: React.ComponentType) => render(<Suspense fallback={<p>Waiting</p>}><Part /></Suspense>);
 const now = () => Promise.resolve();
+const stays = new AbortController().signal;
 
 describe('lazyPart', () => {
   beforeEach(() => forgetPartsForTest());
 
   test('a part already loaded draws at once, with no waiting mark', async () => {
     const Part = lazyPart(() => Promise.resolve(part('Charts')));
-    await loadPartsInBackground(now);
+    await loadPartsInBackground(now, stays);
 
     show(Part);
 
@@ -34,7 +35,7 @@ describe('lazyPart', () => {
     const view = show(Part);
     await userEvent.type(await screen.findByLabelText('Name'), 'abc');
 
-    await act(() => loadPartsInBackground(now));
+    await act(() => loadPartsInBackground(now, stays));
     view.rerender(<Suspense fallback={<p>Waiting</p>}><Part /></Suspense>);
 
     expect(screen.getByLabelText('Name')).toHaveValue('abc');
@@ -50,7 +51,7 @@ describe('lazyPart', () => {
       return part('outer');
     });
 
-    await loadPartsInBackground(now);
+    await loadPartsInBackground(now, stays);
 
     expect(order).toEqual(['outer starts', 'outer ends', 'inner starts']);
   });
@@ -58,9 +59,28 @@ describe('lazyPart', () => {
   test('asked twice at the same moment, every file is fetched once', async () => {
     const load = vi.fn(() => Promise.resolve(part('x')));
     lazyPart(load);
-    await Promise.all([loadPartsInBackground(now), loadPartsInBackground(now)]);
-    await loadPartsInBackground(now);
+    await Promise.all([loadPartsInBackground(now, stays), loadPartsInBackground(now, stays)]);
+    await loadPartsInBackground(now, stays);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test('once the page is left, waits for nothing and fetches nothing more', async () => {
+    const page = new AbortController();
+    const second = vi.fn(() => Promise.resolve(part('second')));
+    lazyPart(() => { page.abort(); return Promise.resolve(part('first')); });
+    lazyPart(second);
+    const idle = vi.fn(now);
+    await loadPartsInBackground(idle, page.signal);
+    expect(idle).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  test('fetches nothing when the page is left while the browser is busy', async () => {
+    const page = new AbortController();
+    const load = vi.fn(() => Promise.resolve(part('x')));
+    lazyPart(load);
+    await loadPartsInBackground(() => { page.abort(); return now(); }, page.signal);
+    expect(load).not.toHaveBeenCalled();
   });
 
   test('a background load says it is running, stops at a failure, and tries again next time', async () => {
@@ -71,12 +91,12 @@ describe('lazyPart', () => {
     lazyPart(bad);
     lazyPart(after);
 
-    await loadPartsInBackground(now);
+    await loadPartsInBackground(now, stays);
     expect(seen).toEqual([true]);
     expect(inBackgroundLoad()).toBe(false);
     expect(after).not.toHaveBeenCalled();
 
-    await loadPartsInBackground(now);
+    await loadPartsInBackground(now, stays);
     expect(bad).toHaveBeenCalledTimes(2);
     expect(after).toHaveBeenCalledTimes(1);
   });
@@ -84,7 +104,7 @@ describe('lazyPart', () => {
   test('a file that never answers does not stop another part from opening', async () => {
     lazyPart(() => new Promise<never>(() => undefined));
     const Other = lazyPart(() => Promise.resolve(part('Other')));
-    void loadPartsInBackground(now);
+    void loadPartsInBackground(now, stays);
 
     show(Other);
 
