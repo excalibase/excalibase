@@ -1108,7 +1108,7 @@ func (s *ProvisioningService) beginDeprovision(ctx context.Context, projectID st
 	// better than preempting a shutdown halfway through. The lease cannot
 	// hold it off indefinitely: every lifecycle operation is bounded by its
 	// own timeout and releases on every path, including a panic.
-	ctx = context.WithoutCancel(ctx)
+	ctx = watchLease(context.WithoutCancel(ctx))
 	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationDeletion)
 	if err != nil {
 		return nil, fmt.Errorf("claim project for deletion: %w", err)
@@ -1119,30 +1119,25 @@ func (s *ProvisioningService) beginDeprovision(ctx context.Context, projectID st
 		// guess, and usually a wrong one.
 		return nil, fmt.Errorf("%w (%s)", ErrProjectOperationRunning, projectID)
 	}
-	inst, deleteBackups, err := s.claimDeletion(projectID, opts)
+	inst, deleteBackups, err := s.claimDeletion(ctx, projectID, opts)
 	if err != nil {
 		release()
 		return nil, err
 	}
 	return func() error {
 		defer release()
-		for _, step := range s.deletionSteps(deleteBackups) {
-			if err := step.run(ctx, inst); err != nil {
-				return s.recordDeletionFailure(inst, step.name, err)
-			}
-		}
-		return nil
+		return s.runDeletionSteps(ctx, inst, deleteBackups)
 	}, nil
 }
 
 // claimDeletion moves the row to DELETING under the lease and returns the
 // claimed row.
-func (s *ProvisioningService) claimDeletion(projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, bool, error) {
+func (s *ProvisioningService) claimDeletion(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, bool, error) {
 	inst, err := s.recheckUnderLease(projectID, opts)
 	if err != nil {
 		return nil, false, err
 	}
-	deleteBackups, err := s.beginDeletionOf(projectID, opts)
+	deleteBackups, err := s.beginDeletionOf(ctx, projectID, opts)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1150,7 +1145,7 @@ func (s *ProvisioningService) claimDeletion(projectID string, opts DeprovisionOp
 		observer.ProjectDeleting(projectID)
 	}
 	if deleteBackups && s.backupPurger == nil {
-		return nil, false, s.recordDeletionFailure(inst, domain.DeletionStepDeleteBackups, ErrBackupPurgeNotConfigured)
+		return nil, false, s.recordDeletionFailure(ctx, inst, domain.DeletionStepDeleteBackups, ErrBackupPurgeNotConfigured)
 	}
 	// Work from the claimed row, not the pre-claim snapshot.
 	if inst, err = foundProject(s.store, projectID); err != nil {
@@ -1288,7 +1283,7 @@ func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
 // recordDeletionFailure persists which step failed and why, then returns the
 // original error so the caller reports failure. The row stays in DELETING and
 // the same DELETE resumes from it.
-func (s *ProvisioningService) recordDeletionFailure(inst *domain.DatabaseInstance, step string, cause error) error {
+func (s *ProvisioningService) recordDeletionFailure(ctx context.Context, inst *domain.DatabaseInstance, step string, cause error) error {
 	log.Printf("deletion of %s stopped at %s: %v", inst.ProjectID, step, cause)
 	status := domain.StatusDeleting
 	if step == domain.DeletionStepDeleteBackups {
@@ -1296,7 +1291,7 @@ func (s *ProvisioningService) recordDeletionFailure(inst *domain.DatabaseInstanc
 		// are outstanding, which is what POST /backups/purge retries.
 		status = domain.StatusBackupsPendingDelete
 	}
-	if err := s.store.RecordDeletionFailure(inst.ProjectID, status, step, cause.Error()); err != nil {
+	if err := whileHeld(ctx, func() error { return s.store.RecordDeletionFailure(inst.ProjectID, status, step, cause.Error()) }); err != nil {
 		log.Printf(warnPersistFmt, err)
 	}
 	return fmt.Errorf("deletion step %s: %w", step, cause)

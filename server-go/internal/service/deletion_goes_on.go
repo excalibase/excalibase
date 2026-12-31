@@ -98,7 +98,7 @@ func (s *ProvisioningService) scheduleRecordedDeletions(ctx context.Context, lis
 // scheduleRecordedDeletion reads the row again under the lease: since it was listed the customer may have resumed
 // the project, which takes the deletion back, and it may be paused again for another reason.
 func (s *ProvisioningService) scheduleRecordedDeletion(ctx context.Context, projectID string) error {
-	ctx, cancel := context.WithTimeout(ctx, graceStopTimeout)
+	ctx, cancel := context.WithTimeout(watchLease(ctx), graceStopTimeout)
 	defer cancel()
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
@@ -200,12 +200,16 @@ func backToRunning(inst *domain.DatabaseInstance) (clientErr error, deletionDrop
 	return clientErr, deletionDropped
 }
 
+// pauseReasonDeletionTakenBack stands on a project while the resume that took its deletion back runs, so a server
+// that finishes the resume of a stopped one starts the apps and sites again too. ACTIVE clears it.
+const pauseReasonDeletionTakenBack = "deletion_taken_back"
+
 // takeDeletionBack clears a recorded deletion from a project being resumed, and reports that there was one.
 func takeDeletionBack(inst *domain.DatabaseInstance) bool {
 	if !deletionRecorded(inst) {
-		return false
+		return inst.PauseReason == pauseReasonDeletionTakenBack
 	}
-	inst.PauseReason, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = "", nil, false
+	inst.PauseReason, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = pauseReasonDeletionTakenBack, nil, false
 	return true
 }
 

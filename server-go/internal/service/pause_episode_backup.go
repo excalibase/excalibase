@@ -43,8 +43,8 @@ func (s *PauseService) episodeBackup(ctx context.Context, inst *domain.DatabaseI
 
 // rememberEpisodeBackup records the backup this pause episode is waiting on,
 // pinned to PAUSING so it cannot land on a project something else moved.
-func (s *PauseService) rememberEpisodeBackup(inst *domain.DatabaseInstance, backupID string) error {
+func (s *PauseService) rememberEpisodeBackup(ctx context.Context, inst *domain.DatabaseInstance, backupID string) error {
 	inst.PauseBackupID = backupID
 	inst.PauseBackupAt = &domain.FlexTime{Time: time.Now()}
-	return s.persistFrom(inst, string(domain.StatusPausing))
+	return s.persistFrom(ctx, inst, string(domain.StatusPausing))
 }

@@ -91,7 +91,7 @@ func projectReads() map[string]func(storage.InstanceStore) error {
 			_, err := (&PauseService{instances: s}).admitResume(ctx, id, false)
 			return err
 		},
-		"stuck retry": func(s storage.InstanceStore) error { return (&stuckRetry{}).confirm(s, id) },
+		"stuck retry": func(s storage.InstanceStore) error { return (&stuckRetry{}).confirm(context.Background(), s, id) },
 		"idle pause": func(s storage.InstanceStore) error {
 			return (&IdlePauseScheduler{instances: s}).stillIdle(ctx, id)()
 		},
@@ -135,7 +135,7 @@ func projectReads() map[string]func(storage.InstanceStore) error {
 			return err
 		},
 		"delete: claim": func(s storage.InstanceStore) error {
-			_, _, err := prov(s).claimDeletion(id, DeprovisionOptions{})
+			_, _, err := prov(s).claimDeletion(context.Background(), id, DeprovisionOptions{})
 			return err
 		},
 		"delete: backups": func(s storage.InstanceStore) error { _, err := prov(s).PurgeBackups(ctx, id); return err },

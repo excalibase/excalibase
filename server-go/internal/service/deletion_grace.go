@@ -305,7 +305,7 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 // Recovery leaves it alone while it is scheduled. The run stays open under the
 // step kept on the row, which a cancel returns to.
 func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
-	ctx = context.WithoutCancel(ctx)
+	ctx = watchLease(context.WithoutCancel(ctx))
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -333,7 +333,7 @@ func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID
 func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, inst *domain.DatabaseInstance) error {
 	before := inst.PauseReason
 	inst.PauseReason = PauseReasonDeletion
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)); err != nil {
+	if err := whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)) }); err != nil {
 		inst.PauseReason = before
 		return deletionStopError(err)
 	}
@@ -341,11 +341,14 @@ func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, in
 	if stopErr == nil {
 		stopErr = s.deletionPauser.StopOpenUpgrade(ctx, inst)
 	}
+	if leaseLost(ctx) != nil {
+		return errors.Join(stopErr, errLeaseLost)
+	}
 	if stopErr == nil {
 		return nil
 	}
 	inst.PauseReason = before
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)); err != nil {
+	if err := whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)) }); err != nil {
 		log.Printf("ERROR: take the deletion of %s back after its upgrade did not stop: %v", inst.ProjectID, err)
 	}
 	s.restoreServing(ctx, inst.ProjectID)
@@ -399,6 +402,7 @@ func (s *ProvisioningService) holdLifecycle(ctx context.Context, projectID strin
 }
 
 func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
+	ctx = watchLease(ctx)
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -446,7 +450,7 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	dueAt := s.dueByTheAccountsDay(inst.ProjectID, now, now.Add(DeletionGracePeriod).UTC())
 	inst.DeletionDueAt = &dueAt
 	inst.UpdatedAt = &domain.FlexTime{Time: now}
-	if err := s.store.UpdateIfStatus(inst, expected); err != nil {
+	if err := whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, expected) }); err != nil {
 		return nil, err
 	}
 	log.Printf("action=schedule_deletion project=%s due=%s delete_backups=%t",
@@ -498,6 +502,7 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 	if *opts.DeleteBackups && s.backupPurger == nil {
 		return nil, ErrBackupPurgeNotConfigured
 	}
+	ctx = watchLease(ctx)
 	release, err := s.holdLifecycle(ctx, inst.ProjectID)
 	if err != nil {
 		return nil, err
@@ -513,7 +518,7 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 	}
 	inst.DeletionDeleteBackups = *opts.DeleteBackups
 	s.sayWhetherALastBackupIsKept(ctx, inst)
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusPendingDeletion)); err != nil {
+	if err := whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusPendingDeletion)) }); err != nil {
 		return nil, err
 	}
 	return inst, nil
@@ -536,6 +541,7 @@ func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID stri
 	if err != nil {
 		return err
 	}
+	ctx = watchLease(ctx)
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
 		return err
@@ -564,6 +570,10 @@ func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID stri
 		if err := s.workloads.RestartFunctionRuntime(ctx, projectID); err != nil {
 			return fmt.Errorf("restart the project's function runtime: %w", err)
 		}
+	}
+	// Its owner may have deleted it again since: the sites of a deleted project stay offline.
+	if err := leaseLost(ctx); err != nil {
+		return err
 	}
 	due := inst.DeletionDueAt
 	s.clearScheduledDeletion(inst)
@@ -627,7 +637,9 @@ func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		return err
 	}
-	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
+	if err := whileHeld(ctx, func() error {
+		return s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit)
+	}); err != nil {
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		if errors.Is(err, storage.ErrOrgProjectLimitReached) {
 			return s.restoreLimitError(inst.OrgID, limit, due)
@@ -651,6 +663,9 @@ func (s *ProvisioningService) routeSites(ctx context.Context, projectID string) 
 // takeBackFailedCancel takes the sites offline and stops the runtime again: the project is still scheduled.
 func (s *ProvisioningService) takeBackFailedCancel(ctx context.Context, projectID string) {
 	ctx = context.WithoutCancel(ctx)
+	if leaseLost(ctx) != nil {
+		return // cancelled on another server, it may run again
+	}
 	if s.siteRouter != nil {
 		if err := s.siteRouter.UnrouteProjectSites(ctx, projectID); err != nil {
 			log.Printf("action=cancel_deletion project=%s status=sites_left_routed err=%v", projectID, err)
@@ -753,6 +768,6 @@ type RetainedBackupSweepReport struct {
 
 // deleteProjectRecord removes the row. It runs last: until it does, the
 // project remains visible as DELETING with everything needed to retry.
-func (s *ProvisioningService) deleteProjectRecord(_ context.Context, inst *domain.DatabaseInstance) error {
-	return s.store.Delete(inst.ProjectID)
+func (s *ProvisioningService) deleteProjectRecord(ctx context.Context, inst *domain.DatabaseInstance) error {
+	return whileHeld(ctx, func() error { return s.store.Delete(inst.ProjectID) })
 }

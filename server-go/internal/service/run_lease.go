@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -29,6 +30,28 @@ func ownLeaseAlive(ctx context.Context) bool {
 	lease, ok := ctx.Value(runLeaseKey{}).(*runLease)
 	// Not cancelled with the caller: a cancelled question ends the session it is asked on.
 	return ok && lease.alive != nil && answerWithin(context.WithoutCancel(ctx), leaseTryLimit, false, lease.alive)
+}
+
+// errLeaseLost ends a run whose lease went, with our database's session, while the run went on: another server may be
+// at the project by now. It writes nothing; InterruptedWork finishes the project.
+var errLeaseLost = errors.New("the lease on the project was lost; it is finished by whoever holds it next")
+
+// leaseLost is errLeaseLost once the lease a run took is gone; nil for a run that records none.
+func leaseLost(ctx context.Context) error {
+	if lease, ok := ctx.Value(runLeaseKey{}).(*runLease); ok && lease.alive != nil && !ownLeaseAlive(ctx) {
+		return errLeaseLost
+	}
+	return nil
+}
+
+// whileHeld does one write of a project's row for a run, right after asking whether the run's lease is still its own.
+// Every write of a pause, a resume or a deletion goes through it (TestEveryWriteOfARunAsksForItsLease), so a run
+// that hung while somebody else went on writes nothing. A question is still needed before a step outside the row.
+func whileHeld(ctx context.Context, write func() error) error {
+	if err := leaseLost(ctx); err != nil {
+		return err
+	}
+	return write()
 }
 
 // answerWithin is ask's answer, or late where none came in time: a session on a lost network does not heed

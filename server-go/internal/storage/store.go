@@ -298,6 +298,13 @@ func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (boo
 		effective = false
 	}
 	inst.DeletionDeleteBackups = effective
+	// A teardown begun over one that left no failure: the server at it stopped. Counted, so that a deletion which
+	// stops every server is not begun again within the minute for ever.
+	if inst.Status == string(domain.StatusDeleting) && inst.DeletionError == "" {
+		inst.PauseAttempts++
+	} else {
+		inst.PauseAttempts = 0
+	}
 	inst.Status = string(domain.StatusDeleting)
 	inst.CurrentStage = domain.StatusDeleting
 	inst.DeletionStep = ""

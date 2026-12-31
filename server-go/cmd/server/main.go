@@ -338,7 +338,7 @@ func runServer(cfg config.AppConfig) {
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
-	defer startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator)()
+	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
 	defer stopStorageReap()
 
