@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/excalibase/provisioning-poc/pkg/pgonce"
 )
 
 // The keepalive numbers.
@@ -73,13 +73,8 @@ func OpenDB(dsn string) (*sql.DB, error) {
 }
 
 // newConnector is a lib/pq connector that dials through Dialer.
-func newConnector(dsn string) (*pq.Connector, error) {
-	connector, err := pq.NewConnector(dsn)
-	if err != nil {
-		return nil, err
-	}
-	connector.Dialer(Dialer{})
-	return connector, nil
+func newConnector(dsn string) (*pgonce.Connector, error) {
+	return pgonce.NewConnector(dsn, Dialer{}, pgonce.ReadsAgain)
 }
 
 // Dialer is a lib/pq dialer whose sockets notice a dead server as soon as the
