@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -17,7 +18,13 @@ func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error)
 	if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
 		reason = inst.FailureReason
 	}
-	return r.stop(inst, reason, cause)
+	stopped := r.stop(inst, reason, cause)
+	// A refused target: its words say what can be restored.
+	var refused *RestoreTargetError
+	if errors.As(cause, &refused) {
+		return &InPlaceRestoreError{Public: refused.Message, Cause: cause}
+	}
+	return stopped
 }
 
 // stopNotPutBack leaves the project stopped, naming the backup that holds its

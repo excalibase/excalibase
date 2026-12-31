@@ -20,11 +20,14 @@ const (
 	eventTableMap = 19
 	eventGTID     = 33
 	eventPayload  = 40
+	// eventTaggedGTID is a transaction whose number carries a tag; when it was committed is not read.
+	eventTaggedGTID = 42
 
 	// gtidCommitAt is where a GTID event's body holds its commit time, 7
 	// bytes of microseconds whose top bit says an original time follows.
 	gtidCommitAt = 42
 	gtidRead     = gtidCommitAt + 7
+	gtidTimes    = gtidRead + 7
 	// rowsFlagsAt is where a rows event's body holds its flags, after the table id.
 	rowsFlagsAt  = 6
 	statementEnd = 1
@@ -54,15 +57,15 @@ type Statement struct {
 	Committed time.Time
 }
 
-// Scan reads the binary log in r to its end and calls visit with each of its
-// statements. An error means the log was not read whole.
-func Scan(r io.Reader, visit func(Statement)) error {
+// Scan reads the binary log in r to its end, calls visit with each of its
+// statements and adds its times to order. An error means the log was not read whole.
+func Scan(r io.Reader, visit func(Statement), order *Order) error {
 	in := bufio.NewReader(r)
 	var start [4]byte
 	if _, err := io.ReadFull(in, start[:]); err != nil || start != magic {
 		return errors.New("not a binary log")
 	}
-	s := &scanner{visit: visit}
+	s := &scanner{visit: visit, order: order}
 	if err := s.events(in, true); err != nil {
 		return err
 	}
@@ -74,9 +77,13 @@ func Scan(r io.Reader, visit func(Statement)) error {
 }
 
 type scanner struct {
-	visit     func(Statement)
-	at        time.Time
+	visit func(Statement)
+	order *Order
+	at    time.Time
+	// committed is when the server that wrote this log committed the transaction, by its own clock.
 	committed time.Time
+	// original is when the transaction was committed on the server it was made on; zero when the log does not say.
+	original time.Time
 	// pending is the bytes of the statement whose last event has not come.
 	pending int64
 }
@@ -103,6 +110,22 @@ func (s *scanner) events(in io.Reader, packedAllowed bool) error {
 		if _, err := io.Copy(io.Discard, body); err != nil || body.N > 0 {
 			return errCut
 		}
+		s.times(header[4], at)
+	}
+}
+
+// times notes the time an event bears. One of the log itself changes nothing.
+func (s *scanner) times(kind byte, at time.Time) {
+	if kind == eventFormat {
+		return
+	}
+	s.order.bears(at)
+	switch kind {
+	case eventStop, eventRotate, eventHeartbeat, eventEarlierSets:
+	default:
+		if !s.original.IsZero() {
+			s.order.committed(s.original, maxGaps)
+		}
 	}
 }
 
@@ -110,6 +133,8 @@ func (s *scanner) event(kind byte, at time.Time, size int64, body io.Reader, pac
 	switch {
 	case kind == eventGTID:
 		return s.transaction(at, body)
+	case kind == eventTaggedGTID:
+		s.original = time.Time{}
 	case kind == eventPayload && packedAllowed:
 		return s.packed(body)
 	case kind == eventQuery:
@@ -128,19 +153,29 @@ func isRows(kind byte) bool {
 }
 
 func (s *scanner) transaction(at time.Time, body io.Reader) error {
-	var fields [gtidRead]byte
+	var fields [gtidTimes]byte
 	n, err := io.ReadFull(body, fields[:])
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return errCut
 	}
 	s.at, s.committed = at, at
-	if n == gtidRead {
-		var micros [8]byte
-		copy(micros[:], fields[gtidCommitAt:])
-		micros[6] &= 0x7f
-		s.committed = time.Unix(int64(binary.LittleEndian.Uint64(micros[:])/1_000_000), 0).UTC()
+	if n >= gtidRead {
+		s.committed = commitTime(fields[gtidCommitAt:])
+		s.original = s.committed
+		// A transaction taken over from another server bears that one's time too.
+		if fields[gtidRead-1]&0x80 != 0 && n == gtidTimes {
+			s.original = commitTime(fields[gtidRead:])
+		}
 	}
 	return nil
+}
+
+// commitTime reads 7 bytes of microseconds below a flag, to the second.
+func commitTime(field []byte) time.Time {
+	var micros [8]byte
+	copy(micros[:7], field)
+	micros[6] &= 0x7f
+	return time.Unix(int64(binary.LittleEndian.Uint64(micros[:])/1_000_000), 0).UTC()
 }
 
 func (s *scanner) rows(at time.Time, size int64, body io.Reader) error {

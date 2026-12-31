@@ -59,6 +59,27 @@ func TestInPlaceRestore_WithTheDatabaseGoneTheNamedCopyStaysNamed(t *testing.T) 
 	}
 }
 
+// A time that is refused as the replacement is prepared answers with what can be restored, and the project page keeps
+// the copy an earlier try named.
+func TestInPlaceRestore_WithTheDatabaseGoneARefusedTimeSaysWhatCanBeRestored(t *testing.T) {
+	project := inPlaceProject()
+	project.Status, project.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+	named := "this restore has not succeeded; the data from just before it is in backup older-1"
+	project.FailureReason = named
+	w, restorer := newInPlaceWorld(t, project)
+	w.replaceErrs = []error{notReplaced(&RestoreTargetError{"You can restore exactly a backup"})}
+
+	err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{{}}}, "proj-a", restoreAt())
+
+	said := publicRestoreFailure(err)
+	if !strings.Contains(said, "You can restore exactly a backup") || !strings.Contains(said, "older-1") {
+		t.Errorf("answer %q", said)
+	}
+	if row := stopRowOf(t, w); row.FailureReason != named {
+		t.Errorf("page %q", row.FailureReason)
+	}
+}
+
 // A refusal for want of backup room keeps its own words: freeing room is what
 // lets the next try copy the database.
 func TestInPlaceRestore_AStoppedProjectIsToldThatThereIsNoRoomForTheCopy(t *testing.T) {
