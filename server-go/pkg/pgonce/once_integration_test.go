@@ -21,10 +21,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 )
 
+// unhurried is a time limit that no slow machine reaches: a pool that gives up on an honest 20 MB value says
+// nothing about what is sent once. The limits are tested in internal/pgkeepalive and internal/projectdb.
+const unhurried = time.Hour
+
 var homes = map[string]func(string) (*sql.DB, error){
-	"platform": func(dsn string) (*sql.DB, error) { return pgkeepalive.OpenDBWithReadLimit(dsn, 4*time.Second) },
+	"platform": func(dsn string) (*sql.DB, error) { return pgkeepalive.OpenDBWithReadLimit(dsn, unhurried) },
 	"plain":    pgkeepalive.OpenDB,
-	"customer": func(dsn string) (*sql.DB, error) { return projectdb.OpenPostgres(dsn, 10*time.Second) },
+	"customer": func(dsn string) (*sql.DB, error) { return projectdb.OpenPostgres(dsn, unhurried) },
 }
 
 func dsn(addr, app, ssl string) string {
