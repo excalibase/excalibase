@@ -199,10 +199,14 @@ sleep 15
 ok "a resumed tenant is looked after again"
 
 echo "== an upgrade: tenants an older release made are taken over"
+# The older release did not take tenants over, so today's proxy is down while they are made and one is paused.
+d stop "$PROXY" >/dev/null
 d run -d --name "$OLD" --label excalibase.managed=true --restart unless-stopped --network excalibase-tenants "$TENANT_IMAGE" sleep 1000000 >/dev/null
 d run -d --name "$OLD_PAUSED" --label excalibase.managed=true --restart unless-stopped --network excalibase-tenants "$TENANT_IMAGE" sleep 1000000 >/dev/null
+# Longer than the proxy's look every 5 seconds: were it up, it would take the tenant over and undo the pause below.
+sleep 6
 d stop -t 1 "$OLD_PAUSED" >/dev/null
-d restart "$PROXY" >/dev/null
+d start "$PROXY" >/dev/null
 waited=0
 until [ "$(policy "$OLD")" = no ] && [ "$(policy "$OLD_PAUSED")" = no ]; do
   waited=$((waited + 1))
