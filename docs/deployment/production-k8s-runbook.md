@@ -89,7 +89,9 @@ HAProxy as the Ingress controller itself, the regex paths `/[^/]+/graphql`,
 `/[^/]+/api/v1` (`pathType: ImplementationSpecific`) and the source-IP
 allowlist annotation are not honoured; there is no HAProxy variant of the
 template and no ticket found, so the control-plane allowlist must then live
-in HAProxy.
+in HAProxy. The controller must be version 3.2.7 or newer: an older one keeps a
+single port number for all copies of an app, so a deploy that changes the
+app's port cuts visitors off from the copies that still serve.
 
 The public ingress carries only the data plane: `/{projectId}/graphql`
 (+ WebSocket), `/{projectId}/api/v1` (REST, served by the graphql pod,

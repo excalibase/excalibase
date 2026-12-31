@@ -142,13 +142,16 @@ func buildAppService(namespace string, app *apphost.App, opts AppRouteOptions) *
 
 // appServicePorts: port 80 is the HTTP port the edge and http://<name> use;
 // each internal port keeps its own number, so <name>:<port> works in the project.
+// The HTTP port is reached by its name, which each copy resolves for itself: while a deploy changes the
+// port, the copies that still serve are reached on theirs. Internal ports stay numbers: their names are
+// slots, and a slot may hold another port in the next version.
 func appServicePorts(app *apphost.App) []corev1.ServicePort {
 	ports := []corev1.ServicePort{}
 	if !app.Internal {
 		ports = append(ports, corev1.ServicePort{
 			Name:       appServicePortName,
 			Port:       appServicePort,
-			TargetPort: intstr.FromInt(app.Port),
+			TargetPort: intstr.FromString(appServicePortName),
 			Protocol:   corev1.ProtocolTCP,
 		})
 	}
@@ -198,12 +201,18 @@ func buildAppIngress(namespace string, app *apphost.App, host string, opts AppRo
 // buildAppIngressPolicy is the only policy that admits anything to an app: the
 // project namespace's own allows leave app pods out (ProjectPodsExceptApps),
 // so the edge and the node's kubelet probes are all an app accepts.
+// The HTTP port is named and numbered. By name the copies that still serve stay open while a deploy
+// changes the port, since this policy is written before the new copies exist. The number holds
+// while names are not known, after a restart of the network agent.
 func buildAppIngressPolicy(namespace string, app *apphost.App, opts AppRouteOptions) (*unstructured.Unstructured, error) {
 	from := map[string]string{podNamespaceKey: opts.IngressFromNamespace}
 	for key, value := range opts.IngressFromLabels {
 		from["k8s:"+key] = value
 	}
-	appPort := []ciliumPortRule{{Ports: []ciliumPort{{Port: strconv.Itoa(app.Port), Protocol: protocolTCP}}}}
+	appPort := []ciliumPortRule{{Ports: []ciliumPort{
+		{Port: appServicePortName, Protocol: protocolTCP},
+		{Port: strconv.Itoa(app.Port), Protocol: protocolTCP},
+	}}}
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
 		Ingress: []ciliumIngressRule{

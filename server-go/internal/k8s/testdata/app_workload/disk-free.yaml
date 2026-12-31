@@ -196,7 +196,7 @@ spec:
   - name: http
     port: 80
     protocol: TCP
-    targetPort: 8080
+    targetPort: http
   selector:
     excalibase.io/app: app-01h
     excalibase.io/component: app
@@ -257,12 +257,16 @@ spec:
         k8s:io.kubernetes.pod.namespace: haproxy-controller
     toPorts:
     - ports:
+      - port: http
+        protocol: TCP
       - port: "8080"
         protocol: TCP
   - fromEntities:
     - host
     toPorts:
     - ports:
+      - port: http
+        protocol: TCP
       - port: "8080"
         protocol: TCP
 ---

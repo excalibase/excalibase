@@ -53,7 +53,7 @@ func TestRenderAppServiceSelectsTheAppOnPort80(t *testing.T) {
 	if !maps.Equal(service.Spec.Selector, workload.Deployment.Spec.Selector.MatchLabels) {
 		t.Errorf("service selector %v must be the deployment's %v", service.Spec.Selector, workload.Deployment.Spec.Selector.MatchLabels)
 	}
-	want := []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt(8080), Protocol: corev1.ProtocolTCP}}
+	want := []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromString("http"), Protocol: corev1.ProtocolTCP}}
 	if !reflect.DeepEqual(service.Spec.Ports, want) {
 		t.Errorf("service ports = %+v, want %+v", service.Spec.Ports, want)
 	}
@@ -112,7 +112,7 @@ func TestRenderAppIngressPolicyAdmitsOnlyTheIngressController(t *testing.T) {
 	if len(spec.Egress) != 0 || len(spec.EgressDeny) != 0 {
 		t.Errorf("the ingress policy must leave egress to the egress fence: %+v", spec)
 	}
-	appPort := []ciliumPortRule{{Ports: []ciliumPort{{Port: "8080", Protocol: "TCP"}}}}
+	appPort := []ciliumPortRule{{Ports: []ciliumPort{{Port: "http", Protocol: "TCP"}, {Port: "8080", Protocol: "TCP"}}}}
 	want := []ciliumIngressRule{
 		{FromEndpoints: []metav1.LabelSelector{{MatchLabels: map[string]string{podNamespaceKey: "haproxy-controller"}}}, ToPorts: appPort},
 		{FromEntities: []string{"host"}, ToPorts: appPort},
@@ -227,8 +227,8 @@ func TestApplyAppWorkload_CreatesThenUpdatesTheRoute(t *testing.T) {
 	if service.Spec.ClusterIP != "10.43.0.99" {
 		t.Errorf("update lost the cluster IP: %q", service.Spec.ClusterIP)
 	}
-	if service.Spec.Ports[0].TargetPort != intstr.FromInt(9090) {
-		t.Errorf("service target port = %v, want 9090", service.Spec.Ports[0].TargetPort)
+	if port := portReached(service, updated.Deployment.Spec.Template.Spec); port != 9090 {
+		t.Errorf("the service reaches the new copies on port %d, want 9090", port)
 	}
 	ingress, err := c.clientset.NetworkingV1().Ingresses(testNamespace).Get(ctx, AppObjectName("web"), metav1.GetOptions{})
 	if err != nil {
