@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,12 @@ func functionServer(t *testing.T) *httptest.Server {
 // functionServerFor is functionServer with the runtime at the given address.
 func functionServerFor(t *testing.T, runtimeURL string) *httptest.Server {
 	t.Helper()
+	return functionServerWithLimit(t, runtimeURL, 10_000, 10_000)
+}
+
+// functionServerWithLimit is functionServerFor with the project's own limit of calls.
+func functionServerWithLimit(t *testing.T, runtimeURL string, burst int, perSecond float64) *httptest.Server {
+	t.Helper()
 	instances := fakestore.NewInstances()
 	if err := instances.Create(&domain.DatabaseInstance{ProjectID: bodiesProject, OrgID: "org", Status: "ACTIVE"}); err != nil {
 		t.Fatal(err)
@@ -52,7 +59,7 @@ func functionServerFor(t *testing.T, runtimeURL string) *httptest.Server {
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, functions)
 	deps.fnHandler = handler.NewFunctionHandler(functions, nil, edgefn.NewRuntimeClient(runtimeURL, ""), instances, nil, "")
-	deps.fnHandler.SetRateLimit(10_000, 10_000)
+	deps.fnHandler.SetRateLimit(burst, perSecond)
 	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
 	edge, err := clientaddr.ParseTrustedProxies("127.0.0.0/8")
 	if err != nil {
@@ -300,6 +307,49 @@ func TestUnfinishedFunctionCallsOfOneAddressAreBounded(t *testing.T) {
 	}
 	if code, _ := callFunction(t, srv, "/hook", oneAddress, nil); code != http.StatusOK {
 		t.Errorf("a call with no body: %d", code)
+	}
+}
+
+// A call over the project's own limit of calls a second is told so before its body has
+// arrived, and its room is free again: 80 of them do not fill the room for 62.
+func TestAnUnfinishedFunctionCallOverTheProjectsLimitIsToldAtOnceAndFreesItsRoom(t *testing.T) {
+	srv := functionServerWithLimit(t, "http://127.0.0.1:1", 0, 0)
+	for _, path := range []string{"hook", "http/hook"} {
+		for i := range 80 {
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			_, _ = fmt.Fprintf(conn, "POST /functions/v1/%s/%s HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: %s\r\nContent-Length: %d\r\n\r\nx",
+				bodiesProject, path, oneAddress, 1<<20)
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("%s, call %d: %v", path, i+1, err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
+				t.Fatalf("%s, call %d: %d, Retry-After %q", path, i+1, res.StatusCode, res.Header.Get("Retry-After"))
+			}
+		}
+	}
+}
+
+// A call there is no room for does not spend the project's limit of calls a second:
+// 62 have room, 10 more on each route have none, and the limit of 70 still lets another caller in.
+func TestFunctionCallsWithNoRoomDoNotSpendTheProjectsLimit(t *testing.T) {
+	srv := functionServerWithLimit(t, newWaitingRuntime(t).url, 70, 0)
+	openCalls(t, srv, 62, 1<<20, oneAddress)
+	for _, path := range []string{"/hook", "/http/hook"} {
+		for range 10 {
+			if code, _ := callFunction(t, srv, path, oneAddress, sized(1<<20)); code != http.StatusServiceUnavailable {
+				t.Fatalf("%s: a large call with no room: %d", path, code)
+			}
+		}
+	}
+	if code, _ := callFunction(t, srv, "/hook", otherOne, sized(1<<10)); code != http.StatusOK {
+		t.Errorf("another caller beside 20 calls with no room: %d", code)
 	}
 }
 

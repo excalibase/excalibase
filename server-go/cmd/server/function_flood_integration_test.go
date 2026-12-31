@@ -28,27 +28,30 @@ const (
 	floodProject    = "proj_flood00001"
 	floodFunction   = "hook"
 	floodCallPath   = "/functions/v1/" + floodProject + "/" + floodFunction
+	burstProject    = "proj_flood00002" // a burst spends its own project's limit of calls a second
+	burstCallPath   = "/functions/v1/" + burstProject + "/" + floodFunction
 	floodCaller     = "198.51.100.200"
 	floodSeconds    = 180
 	floodPerSecond  = 50
-	burstsInFlood   = 3
 )
 
-// serveFloodFunction gives the flood's server one public function, run by the
-// runtime the test stands in for.
+// serveFloodFunction gives the flood's server one public function in each project,
+// run by the runtime the test stands in for.
 func serveFloodFunction(t *testing.T, deps *handlerDeps, instances *fakestore.Instances, functions *edgefn.FunctionStore) {
 	t.Helper()
 	runtime := os.Getenv(floodRuntimeURL)
 	if runtime == "" {
 		return
 	}
-	if err := instances.Create(&domain.DatabaseInstance{ProjectID: floodProject, OrgID: "org-flood", Status: "ACTIVE"}); err != nil {
-		t.Fatal(err)
-	}
 	open := false
-	if err := functions.Save(&edgefn.Function{ID: floodFunction, ProjectID: floodProject, Name: floodFunction, Active: true,
-		VerifyJwt: &open, Files: []edgefn.File{{Path: "index.ts", Content: "export default () => new Response('ok')"}}}); err != nil {
-		t.Fatal(err)
+	for _, project := range []string{floodProject, burstProject} {
+		if err := instances.Create(&domain.DatabaseInstance{ProjectID: project, OrgID: "org-flood", Status: "ACTIVE"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := functions.Save(&edgefn.Function{ID: floodFunction, ProjectID: project, Name: floodFunction, Active: true,
+			VerifyJwt: &open, Files: []edgefn.File{{Path: "index.ts", Content: "export default () => new Response('ok')"}}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	deps.fnHandler = handler.NewFunctionHandler(functions, nil, edgefn.NewRuntimeClient(runtime, ""), instances, nil, "")
 	deps.fnHandler.SetRateLimit(functionCallsPerSecond, functionCallsPerSecond) // as one replica does
@@ -103,12 +106,12 @@ func (p *pacedBody) Read(buf []byte) (int, error) {
 const phoneBytesASecond = 1_000_000 / 8
 
 // call makes one whole call and checks the function got all of it.
-func call(addr, from string, size, bytesASecond int, into *answers) {
+func call(addr, path, from string, size, bytesASecond int, into *answers) {
 	var body io.Reader = bytes.NewReader(make([]byte, size))
 	if bytesASecond > 0 {
 		body = &pacedBody{rest: make([]byte, size), second: bytesASecond}
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://"+addr+floodCallPath, body)
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+path, body)
 	if err != nil {
 		into.add(0)
 		return
@@ -131,11 +134,15 @@ func call(addr, from string, size, bytesASecond int, into *answers) {
 }
 
 func calls(addr, from string, n, size, bytesASecond int) map[int]int {
+	return callsOf(floodCallPath, addr, from, n, size, bytesASecond)
+}
+
+func callsOf(path, addr, from string, n, size, bytesASecond int) map[int]int {
 	var got answers
 	var group sync.WaitGroup
 	for range n {
 		group.Add(1)
-		go func() { defer group.Done(); call(addr, from, size, bytesASecond, &got) }()
+		go func() { defer group.Done(); call(addr, path, from, size, bytesASecond, &got) }()
 	}
 	group.Wait()
 	return got.got
@@ -210,10 +217,9 @@ func TestAFloodOfFunctionBodiesLeavesThePlatformServing(t *testing.T) {
 		t.Fatalf("the flood stopped the server: %s\n%s", state, server.logs(t))
 	}
 	t.Logf("most memory held: %s bytes of %d", server.peak(t), floodMemory)
-	// Every call is answered. The one that meets a burst of 200 may be told of the
-	// project's own limit of calls a second, which that burst spends.
-	limited := steady.got[http.StatusTooManyRequests]
-	if steady.got[http.StatusOK]+limited != int(made.Load()) || limited > burstsInFlood {
+	// The flood and the steady caller share a project. The flood never spends its limit of
+	// calls a second: only a call with room for its body counts, about 60 a minute.
+	if steady.got[http.StatusOK] != int(made.Load()) {
 		t.Errorf("the steady caller: %v of %d", steady.got, made.Load())
 	}
 	for code := range refused.got {
@@ -337,23 +343,23 @@ func callAllDay(addr string, stop <-chan struct{}, made *atomic.Int32, into *ans
 			return
 		case <-time.After(100 * time.Millisecond):
 			made.Add(1)
-			call(addr, floodCaller, 16<<10, 0, into)
+			call(addr, floodCallPath, floodCaller, 16<<10, 0, into)
 		}
 	}
 }
 
-// callInRounds makes the customer's bursts early, in the middle and late in the flood.
+// callInRounds makes the bursts of another project early, in the middle and late in the flood.
 func callInRounds(t *testing.T, addr string) {
 	for _, after := range []time.Duration{20 * time.Second, 70 * time.Second, 70 * time.Second} {
 		time.Sleep(after)
-		burst := calls(addr, "198.51.100.10", 200, 1<<10, 0)
-		// 429 is the project's own rate limit, which the flood also spends.
+		burst := callsOf(burstCallPath, addr, "198.51.100.10", 200, 1<<10, 0)
+		// 429 is that project's own limit: 200 at once are more than its 100 calls a second.
 		t.Logf("200 parallel 1 KB calls: %v", burst)
 		if burst[http.StatusOK]+burst[http.StatusTooManyRequests] != 200 || burst[http.StatusOK] < 100 {
 			t.Errorf("200 parallel calls of one address got %v", burst)
 		}
 		time.Sleep(3 * time.Second)
-		phones := calls(addr, "198.51.100.20", 50, 1<<20, phoneBytesASecond)
+		phones := callsOf(burstCallPath, addr, "198.51.100.20", 50, 1<<20, phoneBytesASecond)
 		t.Logf("50 calls of 1 MiB at 1 Mbit: %v", phones)
 		if phones[http.StatusOK] != 50 {
 			t.Errorf("50 slow 1 MiB calls of one address got %v", phones)
