@@ -28,7 +28,7 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 	if err != nil {
 		return nil, "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.patience.total)
 	defer cancel()
 	fetch := func(desc ocispec.Descriptor) ([]byte, error) {
 		if desc.Size < 0 || desc.Size > maxImageDocument {
