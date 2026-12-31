@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -50,11 +51,33 @@ func (s *Store) SeedDueWork(ctx context.Context, kind, projectID string, due, no
 	return nil
 }
 
-// ClaimDueWork leases the rows due at now. SKIP LOCKED keeps concurrent claimers
-// on different rows; the lease condition lets another replica take over a row
-// whose holder stopped.
+// ClaimDueWork leases the rows due at now. SKIP LOCKED keeps concurrent claimers on different rows; the lease condition
+// lets another replica take over a row whose holder stopped. It is one transaction, so a claim whose answer is lost is
+// never sent twice, and what it may have taken is given back at once by its own name: nobody else knows of it.
 func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]storage.DueWork, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	claimed, err := s.claimDueWork(ctx, owner, now, lease, limit, kinds)
+	if err == nil {
+		return claimed, nil
+	}
+	freeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// When this fails too, the rows wait until their lease ends, as those of a dead server do.
+	_, freeErr := s.db.ExecContext(freeCtx, `UPDATE due_work SET lease_owner = NULL, lease_expires_at = NULL, attempts = GREATEST(attempts - 1, 0)
+		WHERE lease_owner = $1`, owner)
+	return nil, fmt.Errorf("claim due work: %w", errors.Join(err, freeErr))
+}
+
+func (s *Store) claimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]storage.DueWork, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// A server that stands still before the commit would keep its rows locked, and a change to one of them waiting.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL idle_in_transaction_session_timeout = '10s'`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `
 		UPDATE due_work SET lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1, wake_due = NULL, rearm_due = NULL, updated_at = $3
 		WHERE (kind, project_id) IN (
 			SELECT kind, project_id FROM due_work
@@ -64,18 +87,24 @@ func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, l
 		RETURNING kind, project_id, due_at, attempts`,
 		owner, now.Add(lease), now, limit, kindFilter(kinds))
 	if err != nil {
-		return nil, fmt.Errorf("claim due work: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
 	var claimed []storage.DueWork
 	for rows.Next() {
-		var w storage.DueWork
+		w := storage.DueWork{Owner: owner}
 		if err := rows.Scan(&w.Kind, &w.ProjectID, &w.DueAt, &w.Attempts); err != nil {
 			return nil, fmt.Errorf("scan due work: %w", err)
 		}
 		claimed = append(claimed, w)
 	}
-	return claimed, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return claimed, nil
 }
 
 // kindFilter is nil (no filter) or the kinds as an array argument.

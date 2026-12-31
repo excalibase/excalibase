@@ -23,6 +23,8 @@ type Outcome struct {
 	Delete bool
 	// Release gives the row back without counting an attempt.
 	Release bool
+	// Settled says the handler wrote the row's end itself, in one transaction with its own data.
+	Settled bool
 	// Err records a failure; the row retries after a backoff.
 	Err error
 	// Then runs after the row has been re-armed at Next, on this replica. Work
@@ -65,6 +67,8 @@ type Dispatcher struct {
 	slot     chan struct{}
 	kinds    []string
 	inflight sync.WaitGroup
+	// claims numbers the claims: each has a lease name of its own, so a late run of this server cannot end its next one.
+	claims atomic.Int64
 }
 
 // New builds a dispatcher; zero Limit, Concurrency, Lease and Heartbeat take defaults.
@@ -107,24 +111,24 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.dispatch(ctx)
+			d.Dispatch(ctx)
 		}
 	}
 }
 
 // Tick claims what is due and runs it, returning when every claimed row is done.
 func (d *Dispatcher) Tick(ctx context.Context) {
-	d.dispatch(ctx)
+	d.Dispatch(ctx)
 	d.inflight.Wait()
 }
 
-// dispatch claims as many due rows as there are free slots and starts them.
-func (d *Dispatcher) dispatch(ctx context.Context) {
+// Dispatch claims as many due rows as there are free slots and starts them.
+func (d *Dispatcher) Dispatch(ctx context.Context) {
 	free := cap(d.slot) - len(d.slot)
 	if free <= 0 {
 		return
 	}
-	rows, err := d.cfg.Store.ClaimDueWork(ctx, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease, min(d.cfg.Limit, free), d.kinds)
+	rows, err := d.cfg.Store.ClaimDueWork(ctx, fmt.Sprintf("%s#%d", d.cfg.Owner, d.claims.Add(1)), d.cfg.Now(), d.cfg.Lease, min(d.cfg.Limit, free), d.kinds)
 	if err != nil {
 		d.cfg.Logger.Printf("due work: claim: %v", err)
 		return
@@ -157,7 +161,9 @@ func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 		d.cfg.Logger.Printf("due work: %s/%s lost its lease mid-run", work.Kind, work.ProjectID)
 		return
 	}
-	d.settle(ctx, work, outcome)
+	if !outcome.Settled {
+		d.settle(ctx, work, outcome)
+	}
 }
 
 // keepLease renews the lease until stopped; when it cannot, the handler is cancelled.
@@ -194,7 +200,7 @@ func (d *Dispatcher) renew(ctx context.Context, work storage.DueWork, lastRenewe
 	issued := time.Now()
 	callCtx, endCall := context.WithDeadline(ctx, safeUntil)
 	defer endCall()
-	ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
+	ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, work.Owner, d.cfg.Now(), d.cfg.Lease)
 	if err != nil {
 		d.cfg.Logger.Printf("due work: extend %s/%s: %v", work.Kind, work.ProjectID, err)
 		return lastRenewed, time.Now().Before(safeUntil)
@@ -225,13 +231,13 @@ func (d *Dispatcher) settle(ctx context.Context, work storage.DueWork, outcome O
 	settled := true
 	switch {
 	case outcome.Err != nil:
-		_, err = d.cfg.Store.FailDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner, now.Add(backoff(work.Attempts)), now, outcome.Err.Error())
+		_, err = d.cfg.Store.FailDueWork(writeCtx, work.Kind, work.ProjectID, work.Owner, now.Add(backoff(work.Attempts)), now, outcome.Err.Error())
 	case outcome.Delete:
 		settled, err = d.remove(writeCtx, work, now)
 	case outcome.Release:
-		_, err = d.cfg.Store.ReleaseDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner)
+		_, err = d.cfg.Store.ReleaseDueWork(writeCtx, work.Kind, work.ProjectID, work.Owner)
 	default:
-		settled, err = d.cfg.Store.CompleteDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner, outcome.Next, now)
+		settled, err = d.cfg.Store.CompleteDueWork(writeCtx, work.Kind, work.ProjectID, work.Owner, outcome.Next, now)
 	}
 	if err != nil {
 		d.cfg.Logger.Printf("due work: settle %s/%s: %v", work.Kind, work.ProjectID, err)
@@ -245,11 +251,11 @@ func (d *Dispatcher) settle(ctx context.Context, work storage.DueWork, outcome O
 // remove drops the row unless work was announced during the run, in which case
 // the row stays, due now.
 func (d *Dispatcher) remove(ctx context.Context, work storage.DueWork, now time.Time) (bool, error) {
-	removed, err := d.cfg.Store.RemoveDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner)
+	removed, err := d.cfg.Store.RemoveDueWork(ctx, work.Kind, work.ProjectID, work.Owner)
 	if err != nil || removed {
 		return removed, err
 	}
-	return d.cfg.Store.CompleteDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, now, now)
+	return d.cfg.Store.CompleteDueWork(ctx, work.Kind, work.ProjectID, work.Owner, now, now)
 }
 
 // followUp runs work that must happen once the row is re-armed. A panic in it

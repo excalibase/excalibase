@@ -22,6 +22,8 @@ type DueWork struct {
 	// Attempts counts claims since the last completion; a handler that keeps
 	// failing sees it grow.
 	Attempts int
+	// Owner is who holds the row; the name is used for one claim only.
+	Owner string
 }
 
 // DueWorkStore is the shared due-work table. Every method is safe from any
@@ -39,7 +41,8 @@ type DueWorkStore interface {
 	ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error
 	// ClaimDueWork leases up to limit rows of the given kinds (nil: any) due at
 	// now to owner. Two claimers never get the same row; a row whose lease has
-	// expired is taken over.
+	// expired is taken over. owner names this one claim: a claim that fails gives
+	// back every row held under it.
 	ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]DueWork, error)
 	// RemoveDueWork deletes the owner's row unless work was announced or the
 	// schedule was re-timed during the run; false means it was kept (or is no
