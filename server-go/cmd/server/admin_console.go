@@ -28,6 +28,7 @@ func buildAdminConsole(cfg config.AppConfig, sqlStore storage.PlatformStore, run
 	console.SetPlanBudgets(planBudgetsWhenOn(sqlStore))
 	suspensions := adminconsole.NewSuspensionService(queries, apps, sqlStore)
 	suspensions.SetHistory(queries)
+	suspensions.SetNotStarted(notStartedNotice(cfg, sqlStore, mail))
 	suspensions.SetNotifier(suspensionNotifier(cfg, mail, backups), func(ctx context.Context) bool {
 		return features.Enabled(ctx, cfg.Features(), features.SuspensionEmails)
 	})

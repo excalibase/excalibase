@@ -62,6 +62,8 @@ var neverGrowWriters = map[string]string{
 	"apphost/postgres_deploy_store.go:Finish":                               "records the status a deploy observed; the deploy was admitted when it started",
 	"apphost/postgres_deploy_store.go:FinishCanary":                         "records how a canary ended; its copies were admitted when it started and at its promote",
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
+	"apphost/postgres_not_started.go:ClaimNotStarted":                       "notes that the owners are being told; starts nothing",
+	"apphost/postgres_not_started.go:EndNotStarted":                         "notes whether the owners were told; starts nothing",
 	"apphost/postgres_store.go:RecordImageWatch":                            "writes what the image watcher saw",
 	"apphost/postgres_deletion_stop.go:KeepStopped":                         "ends the mark of an app that is paused; starts nothing",
 	"apphost/postgres_deletion_stop.go:LeaveStoppedForOwner":                "keeps the mark of a stopped app after its deletion was scheduled; starts nothing",

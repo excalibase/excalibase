@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // The guard looks at restart counts once a minute, on the leading replica.
@@ -63,6 +64,7 @@ func newCrashGuardStarter(cfg config.AppConfig, deps crashGuardDeps) func() {
 	guard := service.NewCrashGuard(service.CrashGuardConfig{
 		Apps: apphost.NewPostgresAppStore(deps.sqlStore.DB()), Instances: deps.store, Pods: pods, Stopper: deps.deploys, Alerts: deps.alerts,
 		Notifier:  crashStopNotifier(cfg, deps.mail, deps.members),
+		Owed:      postgres.NewAdminConsole(deps.sqlStore.DB()).OwesStart,
 		Threshold: cfg.CrashLoop.MaxPerHour, ExemptProjects: cfg.CrashLoop.ExemptProjects,
 		ProtectedNamespaces: crashGuardProtectedNamespaces(cfg),
 	})
@@ -78,4 +80,13 @@ func crashStopNotifier(cfg config.AppConfig, mail email.Sender, members service.
 		return nil
 	}
 	return service.NewCrashStopMail(members, mail, cfg.EmailFromAddress, cfg.EmailFromName, cfg.StudioURL).WithOwnerPolicy(ownerPolicyOf(members))
+}
+
+// notStartedNotice tells an app's owners that a release gave it up, with the crash guard's mail.
+func notStartedNotice(cfg config.AppConfig, sqlStore storage.PlatformStore, mail email.Sender) func(context.Context, string, string, bool) {
+	notice := service.NotStartedNotice{Apps: apphost.NewPostgresAppStore(sqlStore.DB()), Project: sqlStore.FindByProjectID}
+	if email.Configured(mail) {
+		notice.Mail = service.NewCrashStopMail(sqlStore, mail, cfg.EmailFromAddress, cfg.EmailFromName, cfg.StudioURL).WithOwnerPolicy(ownerPolicyOf(sqlStore))
+	}
+	return notice.Tell
 }

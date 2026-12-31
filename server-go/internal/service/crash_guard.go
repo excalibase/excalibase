@@ -59,6 +59,8 @@ type CrashGuardConfig struct {
 	Stopper   CrashStopper
 	Alerts    CrashAlerter
 	Notifier  CrashNotifier
+	// Owed says whether a release still owes the app a start (EXC-1441); nil where nobody is suspended.
+	Owed func(ctx context.Context, projectID, appID string) (bool, error)
 	// Threshold is the crashes, over a rolling hour, that trip the guard.
 	Threshold int
 	// ExemptProjects and ProtectedNamespaces are never read, stopped or alerted on.
@@ -179,6 +181,10 @@ func (g *CrashGuard) sweepApp(ctx context.Context, inst *domain.DatabaseInstance
 	}
 	key := "app/" + app.ID
 	crashes := g.history(key).observe(withoutCanary(states), g.config.Now())
+	if crashes > 0 && g.owed(ctx, app) {
+		g.forget(key) // the release counts the tries and tells the owners at the end; the app begins at nought after it
+		return
+	}
 	if crashes < g.config.Threshold {
 		return
 	}
@@ -193,9 +199,21 @@ func (g *CrashGuard) sweepApp(ctx context.Context, inst *domain.DatabaseInstance
 	metrics.CrashLoopTripped("app")
 	log.Printf("crash guard: stopped app %s/%s: %d crashes in the last hour", app.ProjectID, app.ID, crashes)
 	g.forget(key)
-	if g.config.Notifier != nil {
+	if g.config.Notifier != nil && !ownersKnow(app, g.config.Now()) {
 		g.config.Notifier.AppStopped(ctx, inst, app, suspension)
 	}
+}
+
+// owed is also true when it cannot be read: the next sweep asks again.
+func (g *CrashGuard) owed(ctx context.Context, app *apphost.App) bool {
+	if g.config.Owed == nil {
+		return false
+	}
+	owed, err := g.config.Owed(ctx, app.ProjectID, app.ID)
+	if err != nil {
+		log.Printf("crash guard: read whether a release owes app %s/%s a start: %v", app.ProjectID, app.ID, err)
+	}
+	return owed || err != nil
 }
 
 // withoutCanary drops the containers of the app's canary (EXC-919): the canary sweep aborts a crashing canary,
