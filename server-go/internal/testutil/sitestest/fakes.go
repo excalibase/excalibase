@@ -569,6 +569,8 @@ type Publisher struct {
 	// Hosts is the hostname → script table; FailKV fails every write to it.
 	Hosts  map[string]string
 	FailKV error
+	// FailHost fails the writes of that hostname only.
+	FailHost string
 	// Calls records publish, delete and host writes in order.
 	Calls []string
 }
@@ -578,11 +580,18 @@ func NewPublisher() *Publisher {
 		Versions: map[string]cfworkers.ScriptVersion{}, ModuleBodies: map[string]map[string]string{}}
 }
 
+func (f *Publisher) kvFailure(key string) error {
+	if f.FailKV == nil && f.FailHost != "" && f.FailHost == key {
+		return errors.New("this hostname cannot be written")
+	}
+	return f.FailKV
+}
+
 func (f *Publisher) PutKV(_ context.Context, key, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.FailKV != nil {
-		return f.FailKV
+	if err := f.kvFailure(key); err != nil {
+		return err
 	}
 	f.Calls = append(f.Calls, "put-host")
 	f.Hosts[key] = value
@@ -592,8 +601,8 @@ func (f *Publisher) PutKV(_ context.Context, key, value string) error {
 func (f *Publisher) DeleteKV(_ context.Context, key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.FailKV != nil {
-		return f.FailKV
+	if err := f.kvFailure(key); err != nil {
+		return err
 	}
 	f.Calls = append(f.Calls, "delete-host")
 	delete(f.Hosts, key)

@@ -17,7 +17,16 @@ import (
 // them. The project's previews are removed after, so one that stays never keeps the rest serving. Disks,
 // variables and domain records stay for a cancelled deletion.
 func (s *AppDeployService) StopProjectWorkloads(ctx context.Context, projectID string) error {
-	stopErr := s.stopServing(ctx, projectID)
+	return s.stopWorkloads(ctx, projectID, apphost.StopByDeletion)
+}
+
+// SuspendProjectWorkloads is StopProjectWorkloads for a suspension: its release starts the apps again.
+func (s *AppDeployService) SuspendProjectWorkloads(ctx context.Context, projectID string) error {
+	return s.stopWorkloads(ctx, projectID, apphost.StopBySuspension)
+}
+
+func (s *AppDeployService) stopWorkloads(ctx context.Context, projectID string, by apphost.StoppedBy) error {
+	stopErr := s.stopServing(ctx, projectID, by)
 	// The previews go whatever happened above, and the stop fails if either part did, so it is retried whole.
 	if s.previews == nil {
 		return stopErr
@@ -28,7 +37,7 @@ func (s *AppDeployService) StopProjectWorkloads(ctx context.Context, projectID s
 	return stopErr
 }
 
-func (s *AppDeployService) stopServing(ctx context.Context, projectID string) error {
+func (s *AppDeployService) stopServing(ctx context.Context, projectID string, by apphost.StoppedBy) error {
 	namespace, err := s.namespaceForTeardown(ctx, projectID)
 	if errors.Is(err, errNoAppNamespace) {
 		return nil
@@ -43,7 +52,7 @@ func (s *AppDeployService) stopServing(ctx context.Context, projectID string) er
 	if err != nil {
 		return fmt.Errorf(errListProjectApps, err)
 	}
-	return s.pauseServing(ctx, projectID, namespace, apps)
+	return s.pauseServing(ctx, projectID, namespace, apps, by)
 }
 
 // SetAppRoutes says whether app hosting is on: only then are there app routes
@@ -52,7 +61,7 @@ func (s *AppDeployService) SetAppRoutes(managed bool) { s.appRoutes = managed }
 
 // pauseServing pauses every app, or waits for the pods of one PauseApp does
 // not take, all at once so a project with many apps stops within one drain period.
-func (s *AppDeployService) pauseServing(ctx context.Context, projectID, namespace string, apps []*apphost.App) error {
+func (s *AppDeployService) pauseServing(ctx context.Context, projectID, namespace string, apps []*apphost.App, by apphost.StoppedBy) error {
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -64,7 +73,7 @@ func (s *AppDeployService) pauseServing(ctx context.Context, projectID, namespac
 			defer wg.Done()
 			var err error
 			if mayHavePods(status) {
-				_, err = s.pause(ctx, projectID, appID, pausableStatuses, nil)
+				_, err = s.pause(ctx, projectID, appID, by, pausableStatuses, nil)
 			} else {
 				// Not ACTIVE yet (a first rollout) or already stopped: the
 				// withdrawal scaled it to zero; wait for any pods it still has.

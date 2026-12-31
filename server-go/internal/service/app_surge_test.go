@@ -216,7 +216,7 @@ func TestSurge_StoppingAProjectEndsTheWindowOfAnAppThatIsNotRunning(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.pauseServing(context.Background(), f.app.ProjectID, namespace, []*apphost.App{f.app}); err != nil {
+	if err := f.svc.pauseServing(context.Background(), f.app.ProjectID, namespace, []*apphost.App{f.app}, apphost.StopByDeletion); err != nil {
 		t.Fatal(err)
 	}
 	if _, closed, _ := recorder.snapshot(); len(closed) != 1 || closed[0] != f.app.ID {

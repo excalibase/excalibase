@@ -58,6 +58,9 @@ type Store interface {
 	// supersedes any unfinished deploy in the same write, so a rollout still
 	// being watched can no longer speak for the app.
 	Transition(projectID, id string, from []string, to string) (*App, error)
+	// Stop is Transition to StatusPausing and writes who asks for it in the same write. A stop already begun or done
+	// keeps its name, but the owner's always counts: on a paused app that is not in from, it writes only the name.
+	Stop(projectID, id string, from []string, by StoppedBy) (*App, error)
 	// Delete removes the app and its deploy history, only once its status is
 	// StatusDeleting: the row outlives the workload, never the other way round.
 	Delete(projectID, id string) error

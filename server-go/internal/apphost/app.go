@@ -342,6 +342,8 @@ type App struct {
 	StoppedByDeletion bool `json:"stoppedByDeletion,omitempty"`
 	// LeftForOwner is set once that deletion was scheduled: from then on the platform never starts the app.
 	LeftForOwner bool `json:"leftForOwner,omitempty"`
+	// StoppedBy is who stopped the app last; it says something only while the app is paused. Only Stop writes it.
+	StoppedBy StoppedBy `json:"stoppedBy,omitempty"`
 	// Version increments on every stored change, as the edge-function record
 	// does, so a caller can tell one revision of the record from another.
 	Version   int       `json:"version"`
@@ -354,6 +356,9 @@ const SuspensionCrashLoop = "crash-loop"
 
 // SuspensionEnvCode is the Suspension kind of an app stopped for loading code from outside its image (EXC-844).
 const SuspensionEnvCode = "env-code"
+
+// SuspensionNotStarted is the Suspension kind of an app a release gave up. It is no stop: it says its owners were told.
+const SuspensionNotStarted = "not-started"
 
 // Suspension records that the platform stopped an app, in words safe to show
 // the app's developers. Start again (a resume) or a deploy clears it.

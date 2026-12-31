@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
@@ -49,7 +50,7 @@ func TestSuspendedEndpoints_ClosesThePortAndPublishesItOnRestore(t *testing.T) {
 
 type recordingWorkloads struct{ stopped, restarted []string }
 
-func (r *recordingWorkloads) StopProjectWorkloads(_ context.Context, id string) error {
+func (r *recordingWorkloads) SuspendProjectWorkloads(_ context.Context, id string) error {
 	r.stopped = append(r.stopped, id)
 	return errors.New("pods did not drain")
 }
@@ -110,8 +111,13 @@ func TestUnsuspendRestoresOnlyWhatMayServe(t *testing.T) {
 	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard, nil)}
 	for _, id := range []string{"fine", "pending", "deleting", "restore", "held", "unknown"} {
 		for _, step := range steps {
-			if err := step.Restore(admin, id); err != nil {
-				t.Fatalf("Restore %s: %v", id, err)
+			// a project under restore is "later", not "never" (EXC-1441)
+			var want error
+			if id == "restore" {
+				want = apphost.ErrProjectNotYet
+			}
+			if err := step.Restore(admin, id); !errors.Is(err, want) {
+				t.Fatalf("Restore %s = %v, want %v", id, err, want)
 			}
 		}
 	}
@@ -211,5 +217,22 @@ func TestSuspendedEndpoints_ARestoreOfAPausedProjectIgnoresABusyLease(t *testing
 	}
 	if len(endpoints.published) != 0 {
 		t.Fatalf("published %v", endpoints.published)
+	}
+}
+
+// A port is published only for a running database; one that is on its way to another state is asked again later.
+func TestUnsuspendPublishesNoPortWhileTheProjectChanges(t *testing.T) {
+	for _, status := range []domain.ProvisioningStage{domain.StatusPausing, domain.StatusResuming, domain.StatusUpgrading, domain.StatusPaused} {
+		instances := fakestore.NewInstances()
+		instances.Items["p"] = &domain.DatabaseInstance{ProjectID: "p", Status: string(status)}
+		endpoints := &recordingEndpoints{}
+		err := NewSuspendedEndpoints(instances, endpoints, nil, nil).Restore(context.Background(), "p")
+		var want error
+		if status != domain.StatusPaused {
+			want = apphost.ErrProjectNotYet
+		}
+		if !errors.Is(err, want) || len(endpoints.published) != 0 {
+			t.Errorf("%s: err = %v, published %v", status, err, endpoints.published)
+		}
 	}
 }

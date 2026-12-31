@@ -61,7 +61,7 @@ func (s *AppDeployService) ResumeAppsStoppedForDeletion(ctx context.Context, pro
 // startAgain pauses first: a stop cut part way leaves an app half paused, or reading running with no copies,
 // and a resume takes neither.
 func (s *AppDeployService) startAgain(ctx context.Context, projectID, appID string) {
-	_, err := s.pause(ctx, projectID, appID, pausableStatuses, nil)
+	_, err := s.pause(ctx, projectID, appID, apphost.StopByDeletion, pausableStatuses, nil)
 	if err == nil {
 		_, err = s.ResumeApp(ctx, projectID, appID, "")
 	}

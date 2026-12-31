@@ -19,7 +19,8 @@ type appSuspender interface {
 // pause an owner makes, then the reason and time recorded on the workload and
 // on the app, for Studio to show. Start again (ResumeApp) or a deploy clears it.
 func (s *AppDeployService) SuspendForCrashLoop(ctx context.Context, projectID, appID string, crashes int, window time.Duration) (*apphost.Suspension, error) {
-	if _, err := s.PauseApp(ctx, projectID, appID); err != nil {
+	s.forgetDeletionMark(projectID, appID)
+	if _, err := s.pause(ctx, projectID, appID, apphost.StopByCrashGuard, pausableStatuses, nil); err != nil {
 		return nil, err
 	}
 	suspension := &apphost.Suspension{

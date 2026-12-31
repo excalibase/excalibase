@@ -115,6 +115,25 @@ func (f *fakeAppStoreForDeploy) Transition(projectID, id string, from []string, 
 	return &copied, nil
 }
 
+func (f *fakeAppStoreForDeploy) Stop(projectID, id string, from []string, by apphost.StoppedBy) (*apphost.App, error) {
+	f.mu.Lock()
+	app := f.apps[projectID+"/"+id]
+	if app != nil && app.Status == apphost.StatusStopped && by == apphost.StopByOwner {
+		app.StoppedBy = by
+		copied := *app
+		f.mu.Unlock()
+		return &copied, nil
+	}
+	f.mu.Unlock()
+	stopped, err := f.Transition(projectID, id, from, apphost.StatusPausing)
+	if err == nil {
+		f.mu.Lock()
+		f.apps[projectID+"/"+id].StoppedBy = by
+		f.mu.Unlock()
+	}
+	return stopped, err
+}
+
 func (f *fakeAppStoreForDeploy) Delete(projectID, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -189,10 +208,10 @@ func (f *fakeAppStoreForDeploy) KeepStopped(projectID, id string) error {
 		return f.recordErr
 	}
 	app, ok := f.apps[projectID+"/"+id]
-	if !ok || app.Status != apphost.StatusStopped || !app.StoppedByDeletion {
+	if !ok || app.Status != apphost.StatusStopped {
 		return nil
 	}
-	app.StoppedByDeletion, app.LeftForOwner = false, false
+	app.StoppedByDeletion, app.LeftForOwner, app.StoppedBy = false, false, apphost.StopByOwner
 	return nil
 }
 

@@ -99,7 +99,7 @@ func (s *AppDeployService) holdAppQueued(ctx context.Context, projectID, appID s
 // left. A pause that stops part way stays PAUSING and is finished by pausing again.
 func (s *AppDeployService) PauseApp(ctx context.Context, projectID, appID string) (paused *apphost.App, err error) {
 	s.forgetDeletionMark(projectID, appID)
-	return s.pause(ctx, projectID, appID, pausableStatuses, nil)
+	return s.pause(ctx, projectID, appID, apphost.StopByOwner, pausableStatuses, nil)
 }
 
 // StopApp is PauseApp for a suspension (EXC-845): it also takes an app whose
@@ -110,7 +110,7 @@ func (s *AppDeployService) PauseApp(ctx context.Context, projectID, appID string
 // stop ends that deploy or canary.
 func (s *AppDeployService) StopApp(ctx context.Context, projectID, appID string) (*apphost.App, error) {
 	from := append([]string{apphost.StatusCreated, apphost.StatusResuming, apphost.StatusStopped}, pausableStatuses...)
-	app, err := s.pause(ctx, projectID, appID, from, func(app *apphost.App) error {
+	app, err := s.pause(ctx, projectID, appID, apphost.StopBySuspension, from, func(app *apphost.App) error {
 		if app.Status == apphost.StatusStopped {
 			latest, err := s.deploys.GetLatest(projectID, appID)
 			if err != nil {
@@ -127,7 +127,20 @@ func (s *AppDeployService) StopApp(ctx context.Context, projectID, appID string)
 	if errors.Is(err, errNothingToStop) {
 		return app, nil
 	}
+	if errors.Is(err, k8s.ErrAppNotDeployed) {
+		return s.stoppedWithoutWorkload(projectID, appID)
+	}
 	return app, err
+}
+
+// stoppedWithoutWorkload ends the stop of an app that never got a workload: nothing of it runs. A stop that died before
+// it asked the cluster left it PAUSING, which would refuse its owner's next start.
+func (s *AppDeployService) stoppedWithoutWorkload(projectID, appID string) (*apphost.App, error) {
+	app, err := s.lookupApp(projectID, appID)
+	if err != nil || app.Status != apphost.StatusPausing {
+		return app, err
+	}
+	return s.apps.Transition(projectID, appID, []string{apphost.StatusPausing}, apphost.StatusStopped)
 }
 
 // errNothingToStop: the app is paused and no deploy of it runs, so its record is left as it is.
@@ -144,7 +157,7 @@ var ErrAppNotRunning = errors.New("the app is not running")
 // its owner stopped or one mid-rollout, so credit cannot later restart what it did
 // not stop. A refusal is ErrAppNotRunning, and nothing has changed.
 func (s *AppDeployService) PauseAppForCredit(ctx context.Context, projectID, appID string, admitted func() error) (*apphost.App, error) {
-	app, err := s.pause(ctx, projectID, appID, []string{apphost.StatusRunning}, func(app *apphost.App) error {
+	app, err := s.pause(ctx, projectID, appID, apphost.StopByCredit, []string{apphost.StatusRunning}, func(app *apphost.App) error {
 		if app.Status != apphost.StatusRunning {
 			return fmt.Errorf("%w: %s is %s", ErrAppNotRunning, appID, app.Status)
 		}
@@ -159,9 +172,9 @@ func (s *AppDeployService) PauseAppForCredit(ctx context.Context, projectID, app
 	return app, err
 }
 
-// pause stops an app. admit, when set, runs on the app as read under the lease,
+// pause stops an app in the name of by. admit, when set, runs on the app as read under the lease,
 // before anything changes, and refuses the pause by returning an error.
-func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, from []string, admit func(*apphost.App) error) (paused *apphost.App, err error) {
+func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, by apphost.StoppedBy, from []string, admit func(*apphost.App) error) (paused *apphost.App, err error) {
 	defer func() { s.settleLifecycle(projectID, appID, OperationPause, err) }()
 	ctx = context.WithoutCancel(ctx)
 	release, err := s.holdAppForLifecycle(ctx, projectID, appID, OperationPause)
@@ -174,16 +187,25 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	if err == nil && admit != nil {
 		err = admit(app)
 	}
-	if err != nil || (app.Status == apphost.StatusStopped && !slices.Contains(from, app.Status)) {
+	if err != nil {
 		return app, err
+	}
+	if app.Status == apphost.StatusStopped && !slices.Contains(from, app.Status) {
+		if by != apphost.StopByOwner {
+			return app, nil
+		}
+		named, again, err := s.nameThePaused(projectID, appID, by)
+		if again == nil {
+			return named, err
+		}
+		app = again
 	}
 	namespace, err := s.namespaceFor(projectID)
 	if err != nil {
 		return nil, s.noWorkload(err)
 	}
 	s.abortCanaryForStop(ctx, app)
-	if _, err := s.apps.Transition(projectID, appID,
-		from, apphost.StatusPausing); err != nil {
+	if _, err := s.apps.Stop(projectID, appID, from, by); err != nil {
 		return nil, err
 	}
 	s.cancelActive(appID)
@@ -198,6 +220,19 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	return s.apps.Transition(projectID, appID, []string{apphost.StatusPausing}, apphost.StatusStopped)
 }
 
+// nameThePaused writes the name on a paused app, so a release does not start what its owner wants paused. again is the
+// app as it now is when its deploy ended since it was read: it is no longer paused and is stopped like any other.
+func (s *AppDeployService) nameThePaused(projectID, appID string, by apphost.StoppedBy) (named, again *apphost.App, err error) {
+	named, err = s.apps.Stop(projectID, appID, nil, by)
+	if !errors.Is(err, apphost.ErrAppStatusConflict) {
+		return named, nil, err
+	}
+	if again, err = s.lookupApp(projectID, appID); err != nil {
+		return nil, nil, err
+	}
+	return nil, again, nil
+}
+
 // ResumeApp restores what the pause stopped and records ACTIVE once it is
 // ready. A rollout that fails leaves the app FAILED; any other failure leaves
 // it RESUMING, for a retry.
@@ -210,6 +245,7 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}
+	defer func() { err = markFailedStart(ctx, err) }()
 	defer func() { s.settleLifecycle(projectID, appID, OperationResume, err) }()
 	ctx = context.WithoutCancel(ctx)
 	release, err := s.holdAppForLifecycle(ctx, projectID, appID, OperationResume)
@@ -222,10 +258,19 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 		return nil, err
 	}
 
+	// The owner's own resume is refused by the route; a release's has only this.
+	if err := s.refuseReleaseStart(ctx, projectID); err != nil {
+		return nil, err
+	}
+
 	app, err := s.lookupApp(projectID, appID)
 	if err != nil || app.Status == apphost.StatusRunning {
 		return app, err
 	}
+	if apphost.IsForRelease(ctx) && app.LeftAlone() {
+		return app, apphost.ErrStoppedByAnother
+	}
+	wait := s.rolloutWait(ctx, app.Status)
 	namespace, err := s.namespaceFor(projectID)
 	if err != nil {
 		return nil, s.noWorkload(err)
@@ -258,7 +303,7 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err := s.recordResize(app, size, actor); err != nil {
 		return nil, err
 	}
-	err = s.runtime.ResumeAppWorkload(ctx, namespace, appID, app.Name, size.tier, s.timeout)
+	err = s.runtime.ResumeAppWorkload(ctx, namespace, appID, app.Name, size.tier, wait)
 	switch {
 	case err == nil:
 		if err := s.restoreRoutes(ctx, namespace, app); err != nil {

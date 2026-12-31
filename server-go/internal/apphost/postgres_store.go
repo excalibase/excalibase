@@ -85,7 +85,7 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 	now := time.Now().UTC()
 	app.LifecycleFailure = nil
 	app.Suspension = nil
-	app.StoppedByDeletion, app.LeftForOwner = false, false
+	app.StoppedByDeletion, app.LeftForOwner, app.StoppedBy = false, false, ""
 	app.Version = 1
 	app.CreatedAt = now
 	app.UpdatedAt = now
@@ -311,9 +311,10 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	var status string
 	var failure, suspension, held []byte
 	var stoppedByDeletion, leftForOwner bool
+	var stoppedBy StoppedBy
 	err := tx.QueryRow(
-		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false), COALESCE((doc->>'leftForOwner')::boolean, false) FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
-		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion, &leftForOwner)
+		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false), COALESCE((doc->>'leftForOwner')::boolean, false), COALESCE(doc->>'stoppedBy', '') FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
+		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion, &leftForOwner, &stoppedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAppNotFound
 	}
@@ -331,7 +332,7 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	app.CreatedAt = createdAt
 	// Only a finished deploy moves the status; the caller's copy may predate it.
 	app.Status = status
-	app.StoppedByDeletion, app.LeftForOwner = stoppedByDeletion, leftForOwner
+	app.StoppedByDeletion, app.LeftForOwner, app.StoppedBy = stoppedByDeletion, leftForOwner, stoppedBy
 	if err := keepOtherWriters(app, failure, suspension); err != nil {
 		return err
 	}
@@ -362,6 +363,48 @@ WHERE project_id = $1 AND id = $2`
 // Transition locks the app row before the deploy rows, the same order Finish
 // and the deploy store's Create take them in.
 func (s *PostgresAppStore) Transition(projectID, id string, from []string, to string) (*App, error) {
+	return s.transition(projectID, id, from, to, "")
+}
+
+func (s *PostgresAppStore) Stop(projectID, id string, from []string, by StoppedBy) (*App, error) {
+	return s.transition(projectID, id, from, StatusPausing, by)
+}
+
+// supersedeUnfinished ends the app's deploys that are under way: a new status means they no longer speak for the app.
+func supersedeUnfinished(tx *sql.Tx, projectID, id string) error {
+	if _, err := tx.Exec(
+		`UPDATE app_deploys SET status = $3 WHERE project_id = $1 AND app_id = $2 AND status IN ($4, $5)`,
+		projectID, id, DeployStatusSuperseded, DeployStatusPending, DeployStatusRolling); err != nil {
+		return fmt.Errorf("supersede unfinished deploys: %w", err)
+	}
+	return nil
+}
+
+// asked is the status a transition of an app in status writes. The owner's pause of a paused app writes only the name:
+// a deploy of it may be rolling out, and goes on.
+func asked(status, to string, from []string, by StoppedBy) (string, bool, error) {
+	if by == StopByOwner && status == StatusStopped {
+		return StatusStopped, true, nil
+	}
+	if !slices.Contains(from, status) {
+		return "", false, domain.Refuse(ErrAppStatusConflict, statusItIs, status)
+	}
+	return to, false, nil
+}
+
+// stopName is who a stopped app belongs to after the status went to to; an app that is not stopped belongs to nobody.
+func stopName(status, to string, had, by StoppedBy) StoppedBy {
+	if to != StatusPausing && to != StatusStopped {
+		return ""
+	}
+	begun := status == StatusPausing || status == StatusStopped
+	if by == "" || begun && had != "" && by != StopByOwner {
+		return had
+	}
+	return by
+}
+
+func (s *PostgresAppStore) transition(projectID, id string, from []string, to string, by StoppedBy) (*App, error) {
 	if err := ValidateProjectID(projectID); err != nil {
 		return nil, err
 	}
@@ -379,31 +422,34 @@ func (s *PostgresAppStore) Transition(projectID, id string, from []string, to st
 
 	var blob []byte
 	var status string
-	err = tx.QueryRow(`SELECT doc, status FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
-		projectID, id).Scan(&blob, &status)
+	var had StoppedBy
+	err = tx.QueryRow(`SELECT doc, status, COALESCE(doc->>'stoppedBy', '') FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
+		projectID, id).Scan(&blob, &status, &had)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAppNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read app for transition: %w", err)
 	}
-	if !slices.Contains(from, status) {
-		return nil, domain.Refuse(ErrAppStatusConflict, statusItIs, status)
+	to, nameOnly, err := asked(status, to, from, by)
+	if err != nil {
+		return nil, err
 	}
+	name := stopName(status, to, had, by)
 	if err := admitApp(context.Background(), s.budget, tx, projectID, func(context.Context) (planbudget.Size, error) {
 		return growth(blob, blob, to)
 	}); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(
-		`UPDATE apps SET status = $3, doc = jsonb_set(doc, '{status}', to_jsonb($3::text)), updated_at = now()
-		 WHERE project_id = $1 AND id = $2`, projectID, id, to); err != nil {
+		`UPDATE apps SET status = $3, doc = doc || jsonb_build_object('status', $3::text, 'stoppedBy', $4::text), updated_at = now()
+		 WHERE project_id = $1 AND id = $2`, projectID, id, to, string(name)); err != nil {
 		return nil, fmt.Errorf("record app status: %w", err)
 	}
-	if _, err := tx.Exec(
-		`UPDATE app_deploys SET status = $3 WHERE project_id = $1 AND app_id = $2 AND status IN ($4, $5)`,
-		projectID, id, DeployStatusSuperseded, DeployStatusPending, DeployStatusRolling); err != nil {
-		return nil, fmt.Errorf("supersede unfinished deploys: %w", err)
+	if !nameOnly {
+		if err := supersedeUnfinished(tx, projectID, id); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit app transition: %w", err)
@@ -412,7 +458,7 @@ func (s *PostgresAppStore) Transition(projectID, id string, from []string, to st
 	if err != nil {
 		return nil, err
 	}
-	app.Status = to
+	app.Status, app.StoppedBy = to, name
 	return app, nil
 }
 

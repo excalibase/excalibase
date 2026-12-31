@@ -290,10 +290,6 @@ func (s *AppDeployService) publicURL(app *apphost.App) (string, error) {
 	return s.render.Route.Public().URL(app.Name, app.ProjectID)
 }
 
-func (s *AppDeployService) SetDomainSync(sync func(ctx context.Context, namespace string, app *apphost.App) error) {
-	s.domainSync = sync
-}
-
 func (s *AppDeployService) DeployApp(ctx context.Context, projectID, appID, actor string) (*apphost.Deploy, error) {
 	return s.DeployAppAs(ctx, projectID, appID, apphost.DeployOrigin{Actor: actor})
 }
