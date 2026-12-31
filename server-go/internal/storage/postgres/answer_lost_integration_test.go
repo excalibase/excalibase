@@ -73,19 +73,44 @@ func TestARetryIsCountedOnce(t *testing.T) {
 	}
 }
 
+// A claim that loses its answer, at the statement or at the commit, has taken its rows once and gives them back.
 func TestAClaimWhoseAnswerIsLostTakesNoSecondBatch(t *testing.T) {
-	lossy, sound, r := losing(t, "UPDATE due_work SET lease_owner")
+	for _, lost := range []string{"UPDATE due_work SET lease_owner", "COMMIT"} {
+		t.Run(lost, func(t *testing.T) { claimLosesItsAnswer(t, lost) })
+	}
+}
+
+func claimLosesItsAnswer(t *testing.T, lost string) {
+	lossy, sound, r := losing(t, lost)
 	ctx, now := context.Background(), time.Now()
 	for _, p := range []string{"a", "b", "c", "d"} {
 		if err := sound.SeedDueWork(ctx, storage.DueFunctionTasks, p, now.Add(-time.Second), now); err != nil {
 			t.Fatal(err)
 		}
 	}
+	countRowsTaken(t, sound)
 	r.Armed.Store(true)
 	got, err := lossy.ClaimDueWork(ctx, "me", now, time.Minute, 2, nil)
 	toldLost(t, r, err)
-	if held := number(t, sound, `SELECT count(*) FROM due_work WHERE lease_owner = 'me'`); held != 2 {
+	if taken := number(t, sound, `SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM rows_taken`); taken != 2 {
+		t.Errorf("rows were taken %d times, want one batch of 2", taken)
+	}
+	if held := number(t, sound, `SELECT count(*) FROM due_work WHERE lease_owner IS NOT NULL`); held != 0 || len(got) != 0 {
 		t.Errorf("%d rows held, %d of them known to the holder", held, len(got))
+	}
+}
+
+// countRowsTaken counts every time a row gets a holder, in a sequence: it also counts what was rolled back or given back.
+func countRowsTaken(t *testing.T, s *Store) {
+	t.Helper()
+	for _, q := range []string{
+		`CREATE SEQUENCE rows_taken`,
+		`CREATE FUNCTION count_taken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('rows_taken'); RETURN NEW; END $$`,
+		`CREATE TRIGGER count_taken BEFORE UPDATE ON due_work FOR EACH ROW WHEN (NEW.lease_owner IS NOT NULL) EXECUTE FUNCTION count_taken()`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
