@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
@@ -115,16 +116,18 @@ func scaleUp(value int64, awake time.Duration) int64 {
 
 // stateEvents reads the state changes that touch [from-1min, to): those whose
 // state still held at the start of that window, and those after it. The extra
-// minute lets a stretch that ended just before the slot round up into it.
+// minute lets a stretch that ended just before the slot round up into it. The databases are those of the slot itself:
+// one that was deleted since is not in database_instances any more, and it slept all the same.
 func stateEvents(ctx context.Context, q planbudget.Querier, orgID string, from, to time.Time) (map[string][]stateEvent, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT project_id, state, at FROM (
 			SELECT l.project_id, l.state, l.at, l.id,
 			       lead(l.at) OVER (PARTITION BY l.project_id ORDER BY l.at, l.id) AS next_at
-			FROM serverless_state_log l JOIN database_instances d ON d.project_id = l.project_id
-			WHERE d.org_id = $1) e
+			FROM serverless_state_log l
+			WHERE l.project_id IN (SELECT s->>'projectId' FROM usage_samples u, jsonb_array_elements(u.breakdown) s
+			                       WHERE u.org_id = $1 AND u.slot_start = $4)) e
 		WHERE e.at < $3 AND COALESCE(e.next_at, 'infinity') > $2
-		ORDER BY project_id, at, id`, orgID, from.Add(-stretchRound), to)
+		ORDER BY project_id, at, id`, orgID, from.Add(-stretchRound), to, from)
 	if err != nil {
 		return nil, fmt.Errorf("read the serverless state changes: %w", err)
 	}
@@ -214,24 +217,57 @@ func underSavepoint[T any](ctx context.Context, q planbudget.Querier, orgID stri
 	return value, nil
 }
 
-// settleServices bills the compute a closed slot left out: each database that
-// has a Full size gets it scaled to the minutes it was awake in [from, to). A state
-// that could not be read (unreadable) bills the whole slot. It returns the compute added.
-func settleServices(services []planbudget.ServiceUse, events map[string][]stateEvent, unreadable bool, from, to time.Time) ([]planbudget.ServiceUse, planbudget.Size) {
-	var added planbudget.Size
+// settleServices is what the databases of a closed slot owe: each one what it ran in [from, to), awake, added up. A
+// state that could not be read (unreadable) counts as awake. A pause is owed only by a database that is running again;
+// until then the slot keeps its runs and is looked at again.
+func settleServices(services []planbudget.ServiceUse, events map[string][]stateEvent, unreadable bool, running map[string]bool, from, to time.Time) ([]planbudget.ServiceUse, planbudget.Size) {
+	var owed planbudget.Size
+	settled, open := slices.Clone(services), false
 	for i, service := range services {
-		if service.Full == nil {
+		if service.Kind != planbudget.KindDatabase {
 			continue
 		}
-		billed := *service.Full
-		if !unreadable {
-			billed = scaleCompute(*service.Full, awakeShare(events[service.ProjectID], from, to))
+		known := events[service.ProjectID]
+		if unreadable {
+			known = nil
 		}
-		added.CPUMilli += billed.CPUMilli - service.Size.CPUMilli
-		added.MemoryBytes += billed.MemoryBytes - service.Size.MemoryBytes
-		services[i].Size, services[i].Full = billed, nil
+		settled[i].Ran = runsOf(service, from)
+		if running[service.ProjectID] {
+			settled[i].Ran = withPauses(settled[i].Ran) // kept: it may pause again while another database's pause still waits
+		}
+		billed, waits := costOf(settled[i].Ran, known, to)
+		open = open || waits
+		owed = owed.Add(billed)
+		settled[i].Size.CPUMilli, settled[i].Size.MemoryBytes = max(service.Size.CPUMilli, billed.CPUMilli), max(service.Size.MemoryBytes, billed.MemoryBytes)
+		settled[i].Full = nil
 	}
-	return services, added
+	for i := range settled {
+		if !open {
+			settled[i].Ran = nil
+		}
+	}
+	return settled, owed
+}
+
+// costOf is what one database's runs cost: the time it was awake at each size, as a share of the slot and rounded up
+// once, so parts that fill a slot cost the slot. waits says that a pause among them still waits for its end.
+func costOf(runs []planbudget.Run, events []stateEvent, slotEnd time.Time) (cost planbudget.Size, waits bool) {
+	awake := map[planbudget.Size]time.Duration{}
+	for _, run := range runs {
+		if run.Pausing {
+			waits = true
+			continue
+		}
+		end := slotEnd
+		if run.To != nil {
+			end = *run.To
+		}
+		awake[planbudget.Size{CPUMilli: run.CPUMilli, MemoryBytes: run.MemoryBytes}] += awakeShare(events, run.From, end)
+	}
+	for size, share := range awake {
+		cost = cost.Add(scaleCompute(size, share))
+	}
+	return cost, waits
 }
 
 type closedSlot struct {
@@ -242,13 +278,13 @@ type closedSlot struct {
 // settleClosedSlots bills the compute of the org's last three closed slots that
 // still wait for it, so a pass that failed is made up by the next. It never fails
 // the sample: what it cannot settle waits for the next pass.
-func settleClosedSlots(ctx context.Context, q planbudget.Querier, orgID string) {
-	if _, err := underSavepoint(ctx, q, orgID, func() (struct{}, error) { return struct{}{}, settleSlots(ctx, q, orgID) }); err != nil {
+func settleClosedSlots(ctx context.Context, q planbudget.Querier, orgID string, running map[string]bool) {
+	if _, err := underSavepoint(ctx, q, orgID, func() (struct{}, error) { return struct{}{}, settleSlots(ctx, q, orgID, running) }); err != nil {
 		log.Printf("WARN: credit meter: settle the closed slots of %s: %v; they are settled by a later sample", orgID, err)
 	}
 }
 
-func settleSlots(ctx context.Context, q planbudget.Querier, orgID string) error {
+func settleSlots(ctx context.Context, q planbudget.Querier, orgID string, running map[string]bool) error {
 	open, err := currentSlot(ctx, q)
 	if err != nil {
 		return err
@@ -262,16 +298,19 @@ func settleSlots(ctx context.Context, q planbudget.Querier, orgID string) error 
 		if readErr != nil {
 			log.Printf("WARN: credit meter: %v; %s's closed slot is billed in full", readErr, orgID)
 		}
-		// Only serverless databases settle here, so the awake compute is also the database share billing reads (EXC-998).
-		services, added := settleServices(slot.services, events, readErr != nil, slot.start, slot.start.Add(meterSlot))
+		// What the samples billed stays; the databases' share, which billing reads (EXC-998), rises to what they owe.
+		services, owed := settleServices(slot.services, events, readErr != nil, running, slot.start, slot.start.Add(meterSlot))
 		breakdown, err := json.Marshal(services)
 		if err != nil {
 			return err
 		}
 		if _, err := q.ExecContext(ctx, `
-			UPDATE usage_samples SET cpu_milli = cpu_milli + $3, memory_bytes = memory_bytes + $4, breakdown = $5,
-				database_cpu_milli = database_cpu_milli + $3, database_memory_bytes = database_memory_bytes + $4
-			WHERE org_id = $1 AND slot_start = $2`, orgID, slot.start, added.CPUMilli, added.MemoryBytes, breakdown); err != nil {
+			UPDATE usage_samples SET breakdown = $5,
+				cpu_milli = cpu_milli + GREATEST($3::bigint - database_cpu_milli, 0),
+				memory_bytes = memory_bytes + GREATEST($4::bigint - database_memory_bytes, 0),
+				database_cpu_milli = GREATEST(database_cpu_milli, $3::bigint),
+				database_memory_bytes = GREATEST(database_memory_bytes, $4::bigint)
+			WHERE org_id = $1 AND slot_start = $2`, orgID, slot.start, owed.CPUMilli, owed.MemoryBytes, breakdown); err != nil {
 			return fmt.Errorf("write the settled slot: %w", err)
 		}
 	}
@@ -282,7 +321,7 @@ func settleSlots(ctx context.Context, q planbudget.Querier, orgID string) error 
 func waitingSlots(ctx context.Context, q planbudget.Querier, orgID string, from, to time.Time) ([]closedSlot, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT slot_start, breakdown FROM usage_samples
-		WHERE org_id = $1 AND slot_start >= $2 AND slot_start < $3 AND breakdown::text LIKE '%"full"%'
+		WHERE org_id = $1 AND slot_start >= $2 AND slot_start < $3 AND breakdown @? '$[*] ? (exists(@.full) || exists(@.ran))'
 		ORDER BY slot_start FOR UPDATE`, orgID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("read the closed slots: %w", err)

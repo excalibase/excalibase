@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -266,11 +267,26 @@ type ServiceUse struct {
 	Unrecorded bool `json:"unrecorded,omitempty"`
 	// Waiting marks a database waiting for its deletion: it keeps its disk until it is gone.
 	Waiting bool `json:"-"`
+	// Status is the database's own; what it costs follows it, what room it holds does not always.
+	Status string `json:"-"`
 	// Databaseless marks the placeholder row of a project without a database.
 	Databaseless bool `json:"-"`
 	// Full is the size a serverless database's open slot left out (it bills the disk only until the slot closes);
 	// the credit meter settles it from the sleep log and clears it (EXC-996).
 	Full *Size `json:"full,omitempty"`
+	// Ran is when a database ran in the slot, once that is not simply all of it (EXC-1479). A server that does not know
+	// it bills Size and Full as before.
+	Ran []Run `json:"ran,omitempty"`
+}
+
+// Run is a part of a slot in which a database was up at one size; without To it lasts to the slot's end. One that is
+// Pausing is paid only if the database runs again before the slot is billed.
+type Run struct {
+	From        time.Time  `json:"from"`
+	To          *time.Time `json:"to,omitempty"`
+	CPUMilli    int64      `json:"cpuMilli"`
+	MemoryBytes int64      `json:"memoryBytes"`
+	Pausing     bool       `json:"pausing,omitempty"`
 }
 
 // Kinds of service an org's budget is spent on.
@@ -335,7 +351,7 @@ func databaseServices(ctx context.Context, q Querier, orgID string) ([]ServiceUs
 		}
 		unrecorded := db.Copies == 0 && !noDatabase && db.Status != string(domain.StatusDeleting)
 		services = append(services, ServiceUse{Kind: KindDatabase, Name: name, ProjectID: projectID, Size: ReservedDatabase(db), Unrecorded: unrecorded,
-			Waiting: db.Status == string(domain.StatusPendingDeletion), Databaseless: noDatabase})
+			Waiting: db.Status == string(domain.StatusPendingDeletion), Status: db.Status, Databaseless: noDatabase})
 		// A project waiting for its deletion is stopped, runtime included: it keeps its disk, not its CPU (EXC-1059).
 		if hasRuntime && db.Status != string(domain.StatusPendingDeletion) {
 			services = append(services, ServiceUse{Kind: KindFunctions, Name: name, ProjectID: projectID, Size: ReservedFunctions(tier)})
