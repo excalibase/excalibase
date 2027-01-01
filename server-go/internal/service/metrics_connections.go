@@ -46,6 +46,8 @@ func (s *MetricsService) collectConnections(ctx context.Context, inst *domain.Da
 	if !connectionsAnswered(primary) {
 		reason := connectionsUnreadable
 		metrics.ConnectionsUnavailableReason = &reason
+		s.lookAtPostgres(ctx, inst, inst.Infra.PostgresPrimaryPod(), metrics)
+		s.lookAtCopies(ctx, inst, tierInstances, metrics)
 		return
 	}
 	total, busiest := sumMetric(primary, backendsMetric), sumMetric(primary, backendsMetric)
@@ -54,14 +56,32 @@ func (s *MetricsService) collectConnections(ctx context.Context, inst *domain.Da
 		if err != nil {
 			continue
 		}
-		own := sumMetric(parseLabeledMetrics(replicaRaw), backendsMetric)
+		labeled := parseLabeledMetrics(replicaRaw)
+		if !connectionsAnswered(labeled) {
+			s.lookAtPostgres(ctx, inst, inst.Infra.PostgresPod(i), metrics)
+			continue
+		}
+		own := sumMetric(labeled, backendsMetric)
 		total += own
 		busiest = max(busiest, own)
 	}
 	metrics.ActiveConnections = intPtr(total)
 	metrics.IdleConnections = intPtr(sumMetricFiltered(primary, backendsMetric, "\"idle\""))
 	if hasLimit && limit > 0 {
-		share := float64(busiest*100) / limit
+		noteShare(metrics, float64(busiest*100)/limit)
+	}
+}
+
+// noteShare keeps the busiest server's share.
+func noteShare(metrics *domain.DatabaseMetrics, share float64) {
+	if metrics.ConnectionsUsedPercent == nil || *metrics.ConnectionsUsedPercent < share {
 		metrics.ConnectionsUsedPercent = &share
+	}
+}
+
+// lookAtCopies asks the other servers of a project whose first one gave no figure.
+func (s *MetricsService) lookAtCopies(ctx context.Context, inst *domain.DatabaseInstance, tierInstances int, metrics *domain.DatabaseMetrics) {
+	for i := 2; i <= tierInstances; i++ {
+		s.lookAtPostgres(ctx, inst, inst.Infra.PostgresPod(i), metrics)
 	}
 }

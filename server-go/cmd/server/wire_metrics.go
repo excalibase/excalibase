@@ -51,6 +51,7 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 		}
 	}
 	metrics.SetHistory(table, alerts)
+	metrics.SetOpenToAnyAddress(openToAnyAddress(cfg, sqlStore))
 	notifier := adminAlertNotifier(cfg, sqlStore, mail, alerts)
 	var checks service.SamplerGroup
 	if source, ok := k8sClient.(service.PodPressureSource); ok {
@@ -221,5 +222,26 @@ func mountMetricsEndpoint(r *chi.Mux, sqlStore storage.OrgStore, store storage.I
 			r.Use(custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
 			d.metricsKeysHandler.Routes(d.rlTokenCreate)(r)
 		})
+	}
+}
+
+// openToAnyAddress reads who may reach a project's database port: on Kubernetes the port's own row and its
+// address list, on a single host the operator's choice for the whole server.
+func openToAnyAddress(cfg config.AppConfig, sqlStore storage.PlatformStore) service.OpenToAnyAddress {
+	endpoints, hasEndpoints := sqlStore.(storage.DatabaseEndpointStore)
+	lists, hasLists := sqlStore.(storage.DBSourceAllowListStore)
+	return func(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+		if inst.DeploymentMode == domain.ModeDocker {
+			return cfg.DockerDBPublic, nil
+		}
+		if !hasEndpoints || !hasLists {
+			return false, nil
+		}
+		endpoint, err := endpoints.GetDatabaseEndpoint(ctx, inst.ProjectID)
+		if err != nil || !endpoint.IsPublic() {
+			return false, err
+		}
+		list, err := lists.GetDBSourceAllowList(ctx, inst.ProjectID)
+		return err == nil && list.Access != domain.DBSourceAccessListed, err
 	}
 }

@@ -20,7 +20,9 @@ type SingleHostFigures struct {
 	CPUCores    *float64
 	MemoryBytes *int64
 	Connections *DatabaseConnections
-	SizeBytes   *int64
+	// Full is a server that had no connection left to answer with (EXC-1471); nil when it answered.
+	Full      *FullLook
+	SizeBytes *int64
 }
 
 // DatabaseConnections are a Postgres server's client connections.
@@ -90,6 +92,9 @@ func (s *MetricsService) collectSingleHostMetrics(ctx context.Context, inst *dom
 		if figures.Connections.Max > 0 {
 			metrics.ConnectionsUsedPercent = float64Ptr(float64(figures.Connections.Total*100) / float64(figures.Connections.Max))
 		}
+	}
+	if figures.Full != nil {
+		noteLook(metrics, *figures.Full)
 	}
 	if figures.SizeBytes != nil {
 		fillDatabaseSize(metrics, *figures.SizeBytes, storageLimit)

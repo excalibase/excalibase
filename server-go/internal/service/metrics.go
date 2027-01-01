@@ -23,6 +23,8 @@ import (
 const metricsHistoryFile = "metrics-history.json"
 
 type MetricsService struct {
+	// openToAny says who can reach a full database (SetOpenToAnyAddress).
+	openToAny   OpenToAnyAddress
 	store       storage.InstanceStore
 	k8sClient   k8s.KubeClient
 	storagePath string
@@ -52,6 +54,8 @@ type MetricsService struct {
 	sizeEvery   time.Duration
 	sizeClock   func() time.Time
 	sizeProbeFn func(context.Context, *domain.DatabaseInstance) (int64, error)
+	// stillUnsignedAfter is the wait between the two looks at a full database (EXC-1471).
+	stillUnsignedAfter time.Duration
 }
 
 func NewMetricsService(store storage.InstanceStore, client k8s.KubeClient, storagePath string) *MetricsService {
@@ -60,6 +64,8 @@ func NewMetricsService(store storage.InstanceStore, client k8s.KubeClient, stora
 		k8sClient:   client,
 		storagePath: storagePath,
 		history:     make(map[string][]domain.DatabaseMetrics),
+
+		stillUnsignedAfter: StillUnsignedAfter,
 	}
 }
 
@@ -188,6 +194,7 @@ func (s *MetricsService) collectMySQLMetrics(ctx context.Context, inst *domain.D
 	s.collectDiskUsage(ctx, inst, volume, metrics)
 	s.collectUsage(ctx, inst, volume, metrics)
 	s.collectMySQLSize(ctx, inst, metrics)
+	s.collectMySQLConnections(ctx, inst, metrics)
 	if metrics.DiskUsagePercent == nil && metrics.CPUUsageCores == nil {
 		metrics.MetricsAvailable = false
 		reason := "the MySQL database's usage could not be read"

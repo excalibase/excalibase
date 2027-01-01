@@ -140,8 +140,8 @@ func TestMySQLMetricsReportTheDataVolumesUsage(t *testing.T) {
 	if m.DiskUsagePercent == nil || *m.DiskUsagePercent != 50 {
 		t.Fatalf("diskUsagePercent = %v (%v), want 50", m.DiskUsagePercent, m.UnavailableReason)
 	}
-	if len(execs) != 2 || execs[0] != "moco-my-mysql-0 df -P -k /var/lib/mysql" || !strings.Contains(execs[1], "moco-my-mysql-0 mysql ") {
-		t.Errorf("execs = %v, want df of mysqld's data directory, then the size probe", execs)
+	if len(execs) != 3 || execs[0] != "moco-my-mysql-0 df -P -k /var/lib/mysql" || !strings.Contains(execs[1], "moco-my-mysql-0 mysql ") {
+		t.Errorf("execs = %v, want df of mysqld's data directory, the size probe, then the connections", execs)
 	}
 }
 

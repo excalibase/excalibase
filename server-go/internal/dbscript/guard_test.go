@@ -17,18 +17,20 @@ var scriptFeeders = []string{"ExecInPodStdin", "ExecInContainerStdin", "mysqlBat
 	"containerSQL", "primarySQL", "rootBatch", "primaryBatch", "roleSQLExecer"}
 
 const (
-	needsAnswer = "the caller requires an answer the last statement prints, so an empty one is an error"
-	writeStop   = "every step of the write stop requires its t, 0 or 1"
-	runner      = "a runner: the calls that take it are judged"
-	roleSQL     = "role scripts end with their own marker, which runSuperuserRoleSQL requires; probes need their answer"
-	argument    = "the statement is a -c argument and stdin is empty"
-	marked      = "mysqlBatch ends every batch with its own marker and refuses an answer without it"
-	readAgain   = "a read before a change: a lost answer is read again by the next pass, and the change itself is marked"
+	needsAnswer  = "the caller requires an answer the last statement prints, so an empty one is an error"
+	writeStop    = "every step of the write stop requires its t, 0 or 1"
+	runner       = "a runner: the calls that take it are judged"
+	roleSQL      = "role scripts end with their own marker, which runSuperuserRoleSQL requires; probes need their answer"
+	argument     = "the statement is a -c argument and stdin is empty"
+	wholeCommand = "the whole script is the command's -c argument and stdin is empty, so it cannot arrive cut short"
+	marked       = "mysqlBatch ends every batch with its own marker and refuses an answer without it"
+	readAgain    = "a read before a change: a lost answer is read again by the next pass, and the change itself is marked"
 )
 
 // unmarked are the calls that feed a shell outside this package, as "file:function:callee", each with why half a
 // script cannot pass there: no access, data or "saved" message depends on the exit code alone.
 var unmarked = map[string]string{
+	"hostmonitor/database.go:lookAtFull:ExecInContainerStdin":                           wholeCommand,
 	"hostmonitor/database.go:probeMySQL:ExecInContainerStdin":                           needsAnswer,
 	"hostmonitor/database.go:probePostgres:ExecInContainerStdin":                        needsAnswer,
 	"service/backup_adapter_docker_retention.go:noteStartSegment:ExecInContainerStdin":  needsAnswer,

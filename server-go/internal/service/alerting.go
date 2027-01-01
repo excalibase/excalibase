@@ -162,7 +162,9 @@ type alertRule struct {
 	raiseAfter  int
 	closeBelow  float64
 	messageForm string
-	threshold   float64
+	// message is the whole text of a rule that names no figure.
+	message   string
+	threshold float64
 }
 
 // The usage rules (EXC-1144). CPU and memory are over 90% for five readings in a row (a reading is a
@@ -177,17 +179,47 @@ const (
 	cpuMetric         = "cpuUsagePercent"
 	memoryMetric      = "memoryUsagePercent"
 	connectionsMetric = "connectionsUsagePercent"
+	// strangersMetric is a database full of connections that never signed in, open to any address (EXC-1471).
+	strangersMetric  = "connectionsHeldByStrangers"
+	strangersMessage = "Connections that never sign in fill the database, so new logins can be refused. Allow only your own addresses to reach its port"
 )
 
 func usageRules(metrics *domain.DatabaseMetrics) []alertRule {
+	used, strangers := connectionReadings(metrics)
 	return []alertRule{
 		{metric: cpuMetric, label: "CPU", value: metrics.CPUUsagePercent, raiseAt: usageAlertThreshold,
 			raiseAfter: usageRaiseAfter, closeBelow: usageCloseBelow, messageForm: "%s usage at %.1f%%", threshold: usageAlertThreshold},
 		{metric: memoryMetric, label: "Memory", value: metrics.MemoryUsagePercent, raiseAt: usageAlertThreshold,
 			raiseAfter: usageRaiseAfter, closeBelow: usageCloseBelow, messageForm: "%s usage at %.1f%%", threshold: usageAlertThreshold},
-		{metric: connectionsMetric, label: "Connections", value: metrics.ConnectionsUsedPercent, raiseAt: connectionsRaiseAt, inclusive: true,
+		{metric: connectionsMetric, label: "Connections", value: used, raiseAt: connectionsRaiseAt, inclusive: true,
 			raiseAfter: connectionsRaise, closeBelow: usageCloseBelow, messageForm: "%s are %.0f%% used: new connections are refused at 100%%", threshold: connectionsRaiseAt},
+		{metric: strangersMetric, message: strangersMessage, value: strangers, raiseAt: connectionsRaiseAt, inclusive: true,
+			raiseAfter: connectionsRaise, closeBelow: usageCloseBelow, threshold: connectionsRaiseAt},
 	}
+}
+
+// connectionReadings feeds one of the two connection alerts with each reading: the customer's own, or the
+// strangers'. A warning already open stays until a reading closes it, so a database that fills up with the
+// customer's own connections first and with strangers later shows both. No figure is a reading for neither.
+func connectionReadings(metrics *domain.DatabaseMetrics) (used, strangers *float64) {
+	if metrics.ConnectionsUsedPercent == nil {
+		return nil, nil
+	}
+	if metrics.ConnectionsHeldUnsigned {
+		return nil, metrics.ConnectionsUsedPercent
+	}
+	if metrics.ConnectionsUnsure {
+		// A reading at the closing line breaks the row of strangers' readings and closes nothing.
+		return metrics.ConnectionsUsedPercent, float64Ptr(usageCloseBelow)
+	}
+	return metrics.ConnectionsUsedPercent, float64Ptr(0)
+}
+
+func (r alertRule) text() string {
+	if r.message != "" {
+		return r.message
+	}
+	return fmt.Sprintf(r.messageForm, r.label, *r.value)
 }
 
 func (r alertRule) breached() bool {
@@ -219,7 +251,7 @@ func (s *AlertingService) CheckMetrics(metrics *domain.DatabaseMetrics) {
 				ID:        fmt.Sprintf("%s-%s-%d", rule.metric, metrics.ProjectID, time.Now().UnixNano()),
 				ProjectID: metrics.ProjectID,
 				Severity:  "WARNING",
-				Message:   fmt.Sprintf(rule.messageForm, rule.label, *rule.value),
+				Message:   rule.text(),
 				Metric:    rule.metric,
 				Value:     rule.value,
 				Threshold: float64Ptr(rule.threshold),
