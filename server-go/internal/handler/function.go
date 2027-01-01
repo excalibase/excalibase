@@ -1170,6 +1170,9 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
+	if h.writePausedCrash(w, fn.ProjectID, auth, resp) {
+		return
+	}
 	writeRuntimeResponse(w, fn.ProjectID, resp)
 }
 
