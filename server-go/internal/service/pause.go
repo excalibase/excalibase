@@ -659,7 +659,7 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 		return nil, err
 	}
 	ctx = watchLease(ctx)
-	release, err := s.hold(ctx, projectID, OperationResume)
+	release, err := s.hold(ctx, projectID, resumeOperation(dropped))
 	if err != nil {
 		return nil, err
 	}

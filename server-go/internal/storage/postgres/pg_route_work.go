@@ -367,10 +367,11 @@ func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn
 	return err == nil, err
 }
 
-// lockForDelete locks what a delete of the project removes, an open job first, as every click of a kind on the queue does, then the database row.
+// lockForDelete locks what a delete of the project removes: the org, then an open job, then the database row. A click of a kind
+// on the queue that writes a deletion takes them in the same order, the org before StartRouteTx.
 // It answers the row's container.
 func lockForDelete(tx *sql.Tx, projectID string) (container sql.NullString, err error) {
-	// The org first, as an add and a deletion's claim take it.
+	// As an add and a deletion's claim take it.
 	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
 		return container, fmt.Errorf("lock the org before a delete: %w", err)
 	}

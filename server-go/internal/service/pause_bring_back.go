@@ -62,6 +62,15 @@ func (s *PauseService) startResume(ctx context.Context, projectID string, done f
 	})
 }
 
+// resumeOperation is what a resume names as it takes the lease. One that drops a deletion is a delete taken back: it goes
+// past an open job, for RESUMING is newer than the word of that job.
+func resumeOperation(dropped bool) ProjectOperation {
+	if dropped {
+		return OperationDeletionBack
+	}
+	return OperationResume
+}
+
 // givenBackIfRefused is what a refused resume puts back: the row as it was, without a deletion already dropped.
 func givenBackIfRefused(asked domain.DatabaseInstance, dropped bool) domain.DatabaseInstance {
 	if dropped {
