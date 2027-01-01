@@ -10,6 +10,7 @@ import { DeployPolicyCard } from '../../../containers/DeployPolicyCard';
 import { describeTier } from '../../../containers/appCopy';
 import { hasErrors, initialValues, toAppSubmission, validateAppForm, type AppFormErrors, type AppFormValues } from '../../../containers/appFormModel';
 import { Field } from '../add/Field';
+import { parseStartCommand, writeStartCommand } from '../add/startCommand';
 import { Notice, Section } from '../sections';
 import { DeleteAppCard } from './DeleteAppCard';
 import { DiskSettings } from './DiskSettings';
@@ -29,27 +30,33 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
   // The app these edits were started from. A newer one that arrives meanwhile never replaces the draft.
   const [base, setBase] = useState<App>(app);
   const [values, setValues] = useState<AppFormValues>(() => initialValues(app));
-  const [errors, setErrors] = useState<AppFormErrors>({});
+  const [command, setCommand] = useState(() => writeStartCommand(app.args ?? []));
+  const [errors, setErrors] = useState<AppFormErrors & { command?: string }>({});
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const changed = app.version !== base.version;
   const set = (patch: Partial<AppFormValues>) => { setSaved(false); setValues((v) => ({ ...v, ...patch })); };
   const maxReplicas = values.diskEnabled ? 1 : describeTier(app.tier).maxReplicas;
   const databaseName = instance?.databaseName || undefined;
-  const reset = (from: App) => { setBase(from); setValues(initialValues(from)); setErrors({}); setFailure(null); setSaved(false); };
+  const reset = (from: App) => { setBase(from); setValues(initialValues(from)); setCommand(writeStartCommand(from.args ?? [])); setErrors({}); setFailure(null); setSaved(false); };
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (update.isPending) return;
     const found = validateAppForm(values, maxReplicas, databaseName);
     // Only the fields this form shows are held to the rules; a variable or a name set elsewhere is not its business.
-    const mine = Object.fromEntries(EDITABLE.flatMap((key) => (found[key] ? [[key, found[key]]] : []))) as AppFormErrors;
+    const mine = Object.fromEntries(EDITABLE.flatMap((key) => (found[key] ? [[key, found[key]]] : []))) as typeof errors;
+    const start = parseStartCommand(command);
+    if ('error' in start) mine.command = start.error;
     setErrors(mine);
-    if (hasErrors(mine)) return;
+    if (hasErrors(mine) || 'error' in start) return;
     setFailure(null);
     // The version the draft was made from: if the app moved on, the server refuses it instead of losing the other change.
-    update.mutate({ ...toAppSubmission(values, databaseName, base.internal === true), version: base.version }, {
-      onSuccess: (written) => { setSaved(true); setBase((b) => ({ ...b, version: written.version ?? b.version })); },
+    const submission = toAppSubmission(values, databaseName, base.internal === true);
+    // Sent only when it was changed here.
+    const input = command === writeStartCommand(base.args ?? []) ? submission.input : { ...submission.input, args: start.args };
+    update.mutate({ ...submission, input, version: base.version }, {
+      onSuccess: (written) => { setSaved(true); setBase((b) => ({ ...b, args: start.args, version: written.version ?? b.version })); },
       onError: (err) => setFailure(apiErrorMessage(err, 'The changes were not saved')),
     });
   };
@@ -86,6 +93,9 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
               <input id="app-set-health" className="inp font-mono" value={values.healthCheckPath} disabled={disabled} onChange={(e) => set({ healthCheckPath: e.target.value })} />
             </Field>
           )}
+          <Field id="app-set-start" label="Start command" hint="Empty uses the image's own." error={errors.command}>
+            <input id="app-set-start" className="inp font-mono" value={command} placeholder="Use the image default" disabled={disabled} onChange={(e) => { setSaved(false); setCommand(e.target.value); }} />
+          </Field>
         </div>
         <DiskSettings values={values} errors={errors} disabled={disabled} onChange={set} />
         <RegistryNote projectId={projectId} image={values.image} />

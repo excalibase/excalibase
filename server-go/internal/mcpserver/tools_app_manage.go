@@ -24,6 +24,7 @@ type updateAppArgs struct {
 	SetEnv                  []envSetting `json:"set_env,omitempty" jsonschema:"literal environment variables to add or replace by name; the others are kept"`
 	RemoveEnv               []string     `json:"remove_env,omitempty" jsonschema:"names of environment variables to remove"`
 	DatabaseEnv             []string     `json:"database_env,omitempty" jsonschema:"variables to fill from the project's own database at deploy time, e.g. DATABASE_URL (Postgres: DATABASE_URL, PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD; MySQL: DATABASE_URL, MYSQL_HOST, MYSQL_PORT, MYSQL_DATABASE, MYSQL_USER, MYSQL_PASSWORD, MYSQL_SSL_CA, the CA PEM a client verifies the server with); the credential never passes through MCP"`
+	StartCommand            []string     `json:"start_command,omitempty" jsonschema:"the words that replace the image's CMD, e.g. [\"node\",\"server.js\"]; an empty list goes back to the image's own; a roll back keeps the command of its version"`
 	PreDeployCommand        []string     `json:"pre_deploy_command,omitempty" jsonschema:"arguments that replace the image's CMD in a one-off container of the new image, run with the app's variables before a deploy switches, e.g. [\"npm\",\"run\",\"migrate\"]; if it fails the deploy stops and the previous one keeps serving; an empty list removes it"`
 	PreDeployTimeoutSeconds *int         `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; 0 is the default of 300"`
 	DeployTimeoutSeconds    *int         `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; 0 is the platform default"`
@@ -38,7 +39,7 @@ type updateAppArgs struct {
 
 func appManageTools() []entry {
 	return []entry{
-		tool("update_app", "Change a container app's image or tag, port, replicas (within the plan), health check path, a pre-deploy command (for example migrations: it runs once before traffic moves, and a failure keeps the previous deploy serving), how long a deploy may take, environment variables, the database variables it reads (database_env, e.g. DATABASE_URL for a backend), or the project's private network between apps. "+
+		tool("update_app", "Change a container app's image or tag, port, replicas (within the plan), health check path, start command, a pre-deploy command (for example migrations: it runs once before traffic moves, and a failure keeps the previous deploy serving), how long a deploy may take, environment variables, the database variables it reads (database_env, e.g. DATABASE_URL for a backend), or the project's private network between apps. "+
 			"Only what you pass changes; variables not named are kept and secrets stay as they are. A change reaches the running app on the next deploy_app.", writeTool, updateApp),
 		tool("delete_app", "Delete one container app: it stops, and the CORS origins added for it (its own address, its custom domains) go with it. Other apps, the database and the rest of the CORS list are untouched. "+
 			"An app that has a disk is refused: its data would be lost, so that one is deleted in Studio. "+diskNote+confirmNote, writeTool, deleteApp),
@@ -52,7 +53,7 @@ type storedApp struct {
 }
 
 func (in updateAppArgs) changesApp() bool {
-	return in.Image != "" || in.Port != 0 || in.Replicas != nil || in.HealthCheckPath != "" || in.changesEnv() || in.changesDeployPolicy()
+	return in.Image != "" || in.Port != 0 || in.Replicas != nil || in.HealthCheckPath != "" || in.StartCommand != nil || in.changesEnv() || in.changesDeployPolicy()
 }
 
 func (in updateAppArgs) changesDeployPolicy() bool {
@@ -74,7 +75,7 @@ func updateApp(ctx context.Context, c *call, in updateAppArgs) (any, error) {
 		return nil, err
 	}
 	if !in.changesApp() && in.PrivateNetwork == nil {
-		return nil, errors.New("nothing to change: pass image, port, replicas, health_check_path, pre_deploy_command, pre_deploy_timeout_seconds, deploy_timeout_seconds, deploy_strategy, standby_minutes, set_env, remove_env, database_env or private_network")
+		return nil, errors.New("nothing to change: pass image, port, replicas, health_check_path, start_command, pre_deploy_command, pre_deploy_timeout_seconds, deploy_timeout_seconds, deploy_strategy, standby_minutes, set_env, remove_env, database_env or private_network")
 	}
 	out := map[string]any{}
 	if in.changesApp() {
@@ -128,6 +129,9 @@ func patchApp(ctx context.Context, c *call, projectID, path string, in updateApp
 	}
 	if in.HealthCheckPath != "" {
 		body["healthCheckPath"] = in.HealthCheckPath
+	}
+	if in.StartCommand != nil {
+		body["args"] = in.StartCommand
 	}
 	if in.PreDeployCommand != nil {
 		body["preDeployCommand"] = in.PreDeployCommand

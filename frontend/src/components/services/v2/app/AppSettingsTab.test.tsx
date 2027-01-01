@@ -170,7 +170,7 @@ describe('what v1 Settings showed and the new tab must too', () => {
     world.app = { ...world.app, internalPorts: [{ port: 6379, protocol: 'TCP' }], args: ['--port', '8080'] };
     renderApp('settings');
     expect(await screen.findByText('http://api, api:6379')).toBeInTheDocument();
-    expect(screen.getByText('--port 8080')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Start command/)).toHaveValue('--port 8080');
   });
 
   test('an internal service has no http address, only its ports, and no Arguments row when there are none', async () => {

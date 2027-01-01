@@ -17,10 +17,11 @@ const (
 
 type createAppArgs struct {
 	projectArg
-	Name            string `json:"name" jsonschema:"the app's name; it becomes part of its public address"`
-	Image           string `json:"image" jsonschema:"the image to run, e.g. ghcr.io/team/web:main; a tag is pinned to its digest on deploy"`
-	Port            int    `json:"port,omitempty" jsonschema:"the port the image serves HTTP on; 8080 when left out"`
-	HealthCheckPath string `json:"health_check_path,omitempty" jsonschema:"a path that answers 200 when the app is ready, e.g. /healthz"`
+	Name            string   `json:"name" jsonschema:"the app's name; it becomes part of its public address"`
+	Image           string   `json:"image" jsonschema:"the image to run, e.g. ghcr.io/team/web:main; a tag is pinned to its digest on deploy"`
+	Port            int      `json:"port,omitempty" jsonschema:"the port the image serves HTTP on; 8080 when left out"`
+	HealthCheckPath string   `json:"health_check_path,omitempty" jsonschema:"a path that answers 200 when the app is ready, e.g. /healthz"`
+	StartCommand    []string `json:"start_command,omitempty" jsonschema:"the words that replace the image's CMD, e.g. [\"node\",\"server.js\"]; the image's own when left out"`
 	// The deploy checks of update_app (EXC-907), so an app can have them from its first deploy.
 	PreDeployCommand        []string `json:"pre_deploy_command,omitempty" jsonschema:"arguments that replace the image's CMD in a one-off container of the new image, run with the app's variables before a deploy switches, e.g. [\"npm\",\"run\",\"migrate\"]; if it fails the deploy stops and the previous one keeps serving"`
 	PreDeployTimeoutSeconds int      `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; the default is 300"`
@@ -45,6 +46,9 @@ func createApp(ctx context.Context, c *call, in createAppArgs) (any, error) {
 	body := map[string]any{"name": in.Name, "image": in.Image, "port": port, "replicas": 1}
 	if in.HealthCheckPath != "" {
 		body["healthCheckPath"] = in.HealthCheckPath
+	}
+	if len(in.StartCommand) > 0 {
+		body["args"] = in.StartCommand
 	}
 	if len(in.PreDeployCommand) > 0 {
 		body["preDeployCommand"] = in.PreDeployCommand

@@ -36,7 +36,7 @@ const NO_LOGIN: NewLogin = { registry: '', username: '', password: '' };
 // Step 2 of adding an app from an image: what to run, how to reach it, and what it starts with.
 export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel, onCreated, onPartial, onDeployFailed, onBusy }: Props) {
   const queryClient = useQueryClient();
-  const [values, setValues] = useState(() => ({ ...initialValues(), name }));
+  const [values, setValues] = useState(() => initialValues());
   const [command, setCommand] = useState('');
   const [choice, setChoice] = useState(PUBLIC_IMAGE);
   const [login, setLogin] = useState(NO_LOGIN);
@@ -80,7 +80,7 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
     event.preventDefault();
     if (busy) return;
     setFailure(null);
-    const all = draft ? { ...values, env: [...values.env, draft] } : values;
+    const all = { ...values, name, env: draft ? [...values.env, draft] : values.env };
     const start = parseStartCommand(command);
     const found: typeof errors = validateAppForm(all, 1, databaseName);
     if ('error' in start) found.command = start.error;
