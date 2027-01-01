@@ -27,10 +27,10 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
   const micros = microsFromDollars(amount);
   const overCap = micros !== null && micros > MAX_ACTION_MICROS;
   const problem = amount !== '' && (micros === null ? 'Enter an amount like 25 or 12.50.' : overCap && `One action may move at most ${dollars(MAX_ACTION_MICROS)}.`);
-  const expiryProblem = direction === 'add' && expiry.problem;
+  const expiryWrong = direction === 'add' && expiry.wrong;
 
   const confirm = async (reason: string) => {
-    if (micros === null || overCap || expiryProblem) return;
+    if (micros === null || overCap || expiryWrong) return;
     try {
       await change.mutateAsync({
         orgId, key, reason, stepUpCode: code, amountMicros: direction === 'add' ? micros : -micros,
@@ -48,7 +48,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
       description="Adds credit to the organization or takes some back. Written to the audit log in the same step."
       confirmLabel={direction === 'add' ? 'Add credit' : 'Take back credit'}
       danger={direction === 'take'}
-      busy={change.isPending || micros === null || overCap || Boolean(expiryProblem) || !isStepUpCode(code)}
+      busy={change.isPending || micros === null || overCap || expiryWrong || !isStepUpCode(code)}
       error={change.error ? serverErrorMessage(change.error, 'The credit change failed') : undefined}
       onConfirm={confirm}
       onCancel={onCancel}
@@ -72,7 +72,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
             <input className={FIELD} type="date" {...expiry.field} />
           </label>
         )}
-        {expiryProblem && <p role="alert" className="text-sm text-bad-text">{expiryProblem}</p>}
+        {expiryWrong && expiry.problem && <p id={expiry.problemId} role="alert" className="text-sm text-bad-text">{expiry.problem}</p>}
         <StepUpField value={code} onChange={setCode} />
       </div>
     </ReasonDialog>

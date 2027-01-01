@@ -17,16 +17,33 @@
   --text-tertiary:    #5f6675;  /* 5:1 on the light surfaces */
   --bg-input:         #ffffff;
   /* State colours: the text is at least 4.5:1 on the light surfaces */
-  --ok-text:          #146c34;
+  --ok-text:          #125c2c;
   --ok-surface:       #ecfdf3;
   --ok-border:        #a6dfbb;
-  --warn-text:        #854d0e;
+  --warn-text:        #78450c;
   --warn-surface:     #fef7e6;
   --warn-header:      #fdf0d0;
   --warn-border:      #efd08f;
   --bad-text:         #a81b1b;
   --bad-surface:      #fef2f2;
   --bad-border:       #f3bcbc;
+  /* Coloured text and icons (text-red-400 and so on): dark here, pale in the dark look */
+  --on-red-300:        #8f1616;
+  --on-red-400:        #a01818;
+  --on-red-500:        #a01818;
+  --on-amber-200:      #6f3f0b;
+  --on-amber-300:      #6f3f0b;
+  --on-amber-400:      #78450c;
+  --on-amber-500:      #78450c;
+  --on-yellow-400:     #78450c;
+  --on-orange-400:     #8a3410;
+  --on-green-400:      #125c2c;
+  --on-green-500:      #125c2c;
+  --on-emerald-400:    #125c2c;
+  --on-blue-300:       #1e40af;
+  --on-blue-400:       #1d48c8;
+  --on-sky-400:        #075985;
+  --on-color-error:    #a01818;
   color-scheme: light;
   /* Accent — RGB channels so bg-accent-primary/10 etc. work */
   --accent-primary:       147 51 234;   /* purple-600 */
@@ -63,6 +80,22 @@
   --accent-primary-hover: 185 164 255;  /* #b9a4ff link and focus */
   --purple-400:           185 164 255;  /* #b9a4ff */
   --purple-300:           201 185 255;  /* #c9b9ff */
+  --on-red-300:        #fca5a5;
+  --on-red-400:        #f87171;
+  --on-red-500:        #f87171;
+  --on-amber-200:      #fde68a;
+  --on-amber-300:      #fcd34d;
+  --on-amber-400:      #fbbf24;
+  --on-amber-500:      #f59e0b;
+  --on-yellow-400:     #facc15;
+  --on-orange-400:     #fb923c;
+  --on-green-400:      #4ade80;
+  --on-green-500:      #22c55e;
+  --on-emerald-400:    #34d399;
+  --on-blue-300:       #93c5fd;
+  --on-blue-400:       #60a5fa;
+  --on-sky-400:        #38bdf8;
+  --on-color-error:    #f87171;
   color-scheme: dark;
 }
 

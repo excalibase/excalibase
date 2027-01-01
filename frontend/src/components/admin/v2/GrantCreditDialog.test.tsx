@@ -66,6 +66,7 @@ describe('Grant credit dialog', () => {
     await fill('5', 'goodwill after the outage');
     const expiry = screen.getByLabelText('Expires on (UTC, optional)');
     fireEvent.change(expiry, { target: { value: '202612-12-04' } });
+    fireEvent.blur(expiry);
     expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
     expect(expiry).toHaveValue('202612-12-04');
     expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
@@ -79,8 +80,12 @@ describe('Grant credit dialog', () => {
   test('a half typed expiry never means credit without one', async () => {
     setup();
     await fill('5', 'goodwill after the outage');
-    halfType(screen.getByLabelText('Expires on (UTC, optional)'), true);
+    const expiry = screen.getByLabelText('Expires on (UTC, optional)');
+    halfType(expiry, true);
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
+    fireEvent.blur(expiry);
     expect(screen.getByRole('alert')).toHaveTextContent(/not a complete date/);
+    expect(expiry).toHaveAccessibleDescription(/not a complete date/);
     expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
 
     await userEvent.selectOptions(screen.getByLabelText('Action'), 'take');

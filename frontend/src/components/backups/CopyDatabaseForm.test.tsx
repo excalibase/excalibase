@@ -93,6 +93,7 @@ describe('CopyDatabaseForm', () => {
     await userEvent.click(screen.getByRole('radio', { name: /time/i }));
     const time = screen.getByLabelText(/Copy at/i);
     fireEvent.change(time, { target: { value: '12026-12-04T12:00' } });
+    fireEvent.blur(time);
     expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
     expect(time).toHaveValue('12026-12-04T12:00');
     expect(submit()).toBeDisabled();
@@ -108,8 +109,10 @@ describe('CopyDatabaseForm', () => {
     await userEvent.type(screen.getByLabelText(/New project name/i), 'then');
     await userEvent.click(screen.getByRole('radio', { name: /time/i }));
     halfType(screen.getByLabelText(/Copy at/i), true);
-    expect(screen.getByRole('alert')).toHaveTextContent(/not a complete date/);
     expect(submit()).toBeDisabled();
+    fireEvent.blur(screen.getByLabelText(/Copy at/i));
+    expect(screen.getByRole('alert')).toHaveTextContent(/not a complete date/);
+    expect(screen.getByLabelText(/Copy at/i)).toBeInvalid();
 
     await userEvent.click(screen.getByRole('radio', { name: /As it is now/i }));
     expect(submit()).toBeEnabled();

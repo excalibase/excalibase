@@ -98,21 +98,21 @@ export function RequestCharts({ charts, range }: { readonly charts: Charts; read
       <ChartCard title="Error rate">
         <LineChart data={errorRateSeries(charts)}>
           {axes('%')}
-          <Line type="monotone" dataKey="clientErrors" name="4xx and GraphQL errors" stroke="#f0c674" dot={false} strokeWidth={2} />
-          <Line type="monotone" dataKey="serverErrors" name="5xx" stroke="#ffb4b4" dot={false} strokeWidth={2} />
+          <Line type="monotone" dataKey="clientErrors" name="4xx and GraphQL errors" stroke="var(--warn-text)" dot={false} strokeWidth={2} />
+          <Line type="monotone" dataKey="serverErrors" name="5xx" stroke="var(--bad-text)" dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
       <ChartCard title="Latency" aside={<Segmented options={REQUEST_FAMILIES} value={family} onChange={setFamily} label={(n) => FAMILY_LABELS[n]} name="Latency surface" />}>
         <LineChart data={latencySeries(charts, family)}>
           {axes(' ms')}
           <Line type="monotone" dataKey="p50" name="p50" stroke="#3b82f6" dot={false} strokeWidth={2} />
-          <Line type="monotone" dataKey="p95" name="p95" stroke="#b9a4ff" dot={false} strokeWidth={2} />
+          <Line type="monotone" dataKey="p95" name="p95" stroke="rgb(var(--purple-400))" dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
       <ChartCard title="Realtime">
         <LineChart data={realtimeSeries(charts)}>
           {axes()}
-          <Line type="monotone" dataKey="connections" name="Open connections" stroke="#7ee2a8" dot={false} strokeWidth={2} />
+          <Line type="monotone" dataKey="connections" name="Open connections" stroke="var(--ok-text)" dot={false} strokeWidth={2} />
           <Line type="monotone" dataKey="messages" name="Messages delivered" stroke="#6946e6" dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>

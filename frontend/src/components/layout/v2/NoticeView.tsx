@@ -3,9 +3,9 @@ import { cn } from '../../../utils/cn';
 import type { ActiveNotice, NoticeLevel } from '../../../api/notices';
 
 const LEVEL: Record<NoticeLevel, { tone: string; icon: typeof Info; label: string }> = {
-  info: { tone: 'border-blue-500/30 bg-blue-500/10 text-blue-800 dark:text-blue-300', icon: Info, label: 'Notice' },
-  warning: { tone: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300', icon: AlertTriangle, label: 'Warning' },
-  incident: { tone: 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-300', icon: OctagonAlert, label: 'Incident' },
+  info: { tone: 'border-blue-500/30 bg-blue-500/10 text-blue-300', icon: Info, label: 'Notice' },
+  warning: { tone: 'border-amber-500/40 bg-amber-500/10 text-amber-300', icon: AlertTriangle, label: 'Warning' },
+  incident: { tone: 'border-red-500/40 bg-red-500/10 text-red-300', icon: OctagonAlert, label: 'Incident' },
 };
 
 // Only an https address becomes a link; anything else is left out rather than trusted.

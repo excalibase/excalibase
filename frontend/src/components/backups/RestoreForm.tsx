@@ -13,7 +13,7 @@ import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
-import { formatInstant, parseInstant } from '../../utils/instant';
+import { formatInstant, parseInstant, withLocalTimes } from '../../utils/instant';
 import { useSdkKeys, type SdkKey } from '../../api/sdkKeys';
 import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
 import { shownBackupId } from '../../utils/backupName';
@@ -55,10 +55,10 @@ function describeRestore(result: RestoreResult): { tone: RestoreTone; message: s
         message: inPlace ? "Restore completed. This project's data has been restored." : 'Restore completed. The new project is ready.',
       };
     case 'FAILED':
-      return { tone: 'error', message: `The restore failed: ${result.failureReason || 'no reason was recorded.'}` };
+      return { tone: 'error', message: `The restore failed: ${withLocalTimes(result.failureReason || 'no reason was recorded.')}` };
     default:
       return result.failureReason
-        ? { tone: 'error', message: `The restore failed: ${result.failureReason}` }
+        ? { tone: 'error', message: `The restore failed: ${withLocalTimes(result.failureReason)}` }
         : { tone: 'ok', message: result.message || 'Restore started.' };
   }
 }
@@ -223,8 +223,8 @@ function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
         className={inputClass}
         {...bounds}
       />
-      {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
-      {time.value !== '' && !mysql && !time.problem && <p className="text-xs text-accent-primary mt-1">Point-in-Time Recovery mode enabled</p>}
+      {time.problem && <p id={time.problemId} role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
+      {time.value !== '' && !mysql && !time.wrong && <p className="text-xs text-accent-primary-hover mt-1">Point-in-Time Recovery mode enabled</p>}
     </div>
   );
 }
@@ -306,7 +306,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
   const nothingToGoBackTo = leftToLatest && latestBackup === null;
-  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.problem;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.wrong;
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -320,7 +320,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
     const request: RestoreRequest = backupId ? { ...base, backupId } : base;
     restore.mutate(request, {
       onError: (e: unknown) =>
-        setRefusal({ message: serverErrorMessage(e, 'The restore was not started'), code: serverErrorCode(e) }),
+        setRefusal({ message: withLocalTimes(serverErrorMessage(e, 'The restore was not started')), code: serverErrorCode(e) }),
     });
   }
 

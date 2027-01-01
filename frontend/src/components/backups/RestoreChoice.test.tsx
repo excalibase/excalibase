@@ -50,6 +50,9 @@ describe('the choice of where to restore', () => {
     await userEvent.type(screen.getByLabelText(/New project name/), 'orders copy');
     const time = screen.getByLabelText(/Target Time/);
     fireEvent.change(time, { target: { value: '202612-12-04T12:00' } });
+    expect(screen.getByRole('button', { name: 'Restore to Point in Time' })).toBeDisabled();
+    expect(screen.queryByText(/mode enabled/)).not.toBeInTheDocument();
+    fireEvent.blur(time);
     expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
     expect(time).toHaveValue('202612-12-04T12:00');
     expect(screen.getByRole('button', { name: 'Restore to Point in Time' })).toBeDisabled();
@@ -69,16 +72,47 @@ describe('the choice of where to restore', () => {
     const time = screen.getByLabelText(/Target Time/);
 
     halfType(time, true);
-    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
     expect(button).toBeDisabled();
     expect(screen.queryByText(/Goes back to the backup from/)).not.toBeInTheDocument();
     expect(screen.queryByText(/none is lost/)).not.toBeInTheDocument();
+    fireEvent.blur(time);
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
     await userEvent.click(button);
     expect(api.post).not.toHaveBeenCalled();
 
     halfType(time, false);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(button).toBeEnabled();
+  });
+
+  test('a time is called wrong only once the field is left, and a screen reader hears it with the field', () => {
+    renderForm({ initialMode: 'new_project' });
+    const time = screen.getByLabelText(/Target Time/);
+    halfType(time, true);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(time).not.toBeInvalid();
+
+    fireEvent.blur(time);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(time).toBeInvalid();
+    expect(time).toHaveAccessibleDescription(screen.getByRole('alert').textContent!);
+
+    halfType(time, false);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    halfType(time, true);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('a half typed time that is emptied in one go switches the button on at once', async () => {
+    renderForm({ initialMode: 'new_project', latestBackup: { id: 'b1', at: '2026-12-03T12:00:00Z' } });
+    await userEvent.type(screen.getByLabelText(/New project name/), 'orders');
+    const time = screen.getByLabelText(/Target Time/);
+    halfType(time, true);
+    expect(screen.getByRole('button', { name: 'Restore to Point in Time' })).toBeDisabled();
+
+    Object.defineProperty(time, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.input(time);
+    expect(screen.getByRole('button', { name: 'Restore Latest Backup' })).toBeEnabled();
   });
 
   test("a full plan is said in the server's words and number, and the server still decides", async () => {
