@@ -32,7 +32,9 @@ type AccountDeletionWork interface {
 
 // DeletionSweeperConfig wires the sweeper. Work and Lock are required.
 type DeletionSweeperConfig struct {
-	Work DeletionSweepWork
+	// Older holds the whole tick: old backups and accounts go by our rows too.
+	Older RemovalGate
+	Work  DeletionSweepWork
 	// Retention, when set, deletes backups past retention for engines that
 	// never delete their own (MySQL on MOCO).
 	Retention BackupRetentionWork
@@ -46,6 +48,7 @@ type DeletionSweeperConfig struct {
 // DeletionSweeper hard-deletes projects whose grace period has ended and
 // purges kept backups whose retention has ended, on the leading replica only.
 type DeletionSweeper struct {
+	older      RemovalGate
 	work       DeletionSweepWork
 	retention  BackupRetentionWork
 	accounts   AccountDeletionWork
@@ -61,7 +64,7 @@ type DeletionSweeper struct {
 
 // NewDeletionSweeper builds the sweeper; it does nothing until Start.
 func NewDeletionSweeper(c DeletionSweeperConfig) *DeletionSweeper {
-	s := &DeletionSweeper{work: c.Work, retention: c.Retention, accounts: c.Accounts, leadership: NewLeadership(c.Lock), interval: c.Interval, logger: c.Logger}
+	s := &DeletionSweeper{older: c.Older, work: c.Work, retention: c.Retention, accounts: c.Accounts, leadership: NewLeadership(c.Lock), interval: c.Interval, logger: c.Logger}
 	if s.interval <= 0 {
 		s.interval = DefaultDeletionSweepInterval
 	}
@@ -123,6 +126,9 @@ func (s *DeletionSweeper) tick(parent context.Context) {
 		return
 	}
 	if !leader {
+		return
+	}
+	if !s.older.mayRemove(ctx) {
 		return
 	}
 	deletions := s.work.RunDueDeletions(ctx)

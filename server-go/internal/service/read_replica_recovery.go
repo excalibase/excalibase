@@ -61,6 +61,9 @@ func (s *ProvisioningService) holdReplicaBuild(ctx context.Context, replicaID st
 // RecoverInterruptedReplicas settles the replicas whose build died: PROVISIONING with a build lease nobody
 // holds. A build alive on another pod holds its lease and is left alone.
 func (s *ProvisioningService) RecoverInterruptedReplicas(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to recover interrupted replicas: %v", err)

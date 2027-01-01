@@ -207,6 +207,9 @@ func isFailedRestore(inst *domain.DatabaseInstance) bool {
 // answers with the projects it finished. Projects run side by side, each backing
 // off on its own while it keeps failing.
 func (s *ProvisioningService) RetryFailedRollbacks(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to retry failed rollbacks: %v", err)

@@ -390,7 +390,11 @@ func cancelledStatus(inst *domain.DatabaseInstance) string {
 
 // holdLifecycle takes the per-project lease deletion, pause and resume share.
 func (s *ProvisioningService) holdLifecycle(ctx context.Context, projectID string) (func(), error) {
-	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationDeletion)
+	return s.holdLifecycleFor(ctx, projectID, OperationDeletion)
+}
+
+func (s *ProvisioningService) holdLifecycleFor(ctx context.Context, projectID string, op ProjectOperation) (func(), error) {
+	release, claimed, err := s.claimer().Claim(ctx, projectID, op)
 	if err != nil {
 		return nil, fmt.Errorf("claim project %s: %w", projectID, err)
 	}
@@ -502,7 +506,7 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 		return nil, ErrBackupPurgeNotConfigured
 	}
 	ctx = watchLease(ctx)
-	release, err := s.holdLifecycle(ctx, inst.ProjectID)
+	release, err := s.holdLifecycleFor(ctx, inst.ProjectID, OperationDeletionChange)
 	if err != nil {
 		return nil, err
 	}
@@ -541,7 +545,7 @@ func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID stri
 		return err
 	}
 	ctx = watchLease(ctx)
-	release, err := s.holdLifecycle(ctx, projectID)
+	release, err := s.holdLifecycleFor(ctx, projectID, OperationDeletionChange)
 	if err != nil {
 		return err
 	}
@@ -689,6 +693,9 @@ type DeletionSweepReport struct {
 // RunDueDeletions hard-deletes every project whose grace period has ended,
 // and retries a scheduled deletion whose teardown stopped part way.
 func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweepReport {
+	if !s.older.mayRemove(ctx) {
+		return DeletionSweepReport{}
+	}
 	var report DeletionSweepReport
 	all, err := s.store.FindAll()
 	if err != nil {

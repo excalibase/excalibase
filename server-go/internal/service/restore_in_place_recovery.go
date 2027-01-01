@@ -19,6 +19,9 @@ import (
 // gone, so it turns none ACTIVE but one whose run had recorded that it was
 // opening the database (EXC-1370): all of that is done before the record.
 func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to recover interrupted in-place restores: %v", err)

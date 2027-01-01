@@ -36,6 +36,9 @@ func (s *ProvisioningService) settleFailedContainerAdd(ctx context.Context, proj
 // failed add is, with the interruption as the reason. Run at start; a build alive on another replica
 // holds its lease and is left alone.
 func (s *ProvisioningService) RecoverInterruptedContainerAdds(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	if s.containers == nil {
 		return nil
 	}

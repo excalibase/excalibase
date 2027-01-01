@@ -112,6 +112,7 @@ type MajorUpgradeProjects interface {
 // MajorUpgradeConfig wires a MajorUpgradeService. Every field but NewID,
 // Now and Observers is required.
 type MajorUpgradeConfig struct {
+	Older     RemovalGate
 	Runs      storage.MajorUpgradeStore
 	Instances storage.InstanceStore
 	Projects  MajorUpgradeProjects

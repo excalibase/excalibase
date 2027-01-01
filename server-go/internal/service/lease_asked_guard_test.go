@@ -20,7 +20,7 @@ type leaseGuard struct {
 }
 
 // leaseHelpers take the lease for their caller, who is the run.
-var leaseHelpers = []string{"hold", "holdLifecycle"}
+var leaseHelpers = []string{"hold", "holdLifecycle", "holdLifecycleFor"}
 
 // rowReads begin the names of the store's calls that write nothing. Any other call is a write.
 var rowReads = []string{"Find", "Count", "Check", "DatabaseKeyEverIssued", "OrgSlotHolders"}
