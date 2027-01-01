@@ -158,24 +158,11 @@ func (s *Store) SampleOrg(ctx context.Context, orgID string) error {
 
 // ObserveOrgUsage is the plan budget's observer: it samples the org inside the
 // step's own transaction, before the step changes anything, so a service that
-// is paused or resized still counts for the slot it ran in. A failure rolls
-// back to a savepoint and is only logged: it must never refuse or abort the step.
+// is paused or resized still counts for the slot it ran in. It has the limits of
+// the sample that follows the step's change, and never refuses or aborts the step.
 func (s *Store) ObserveOrgUsage(ctx context.Context, tx planbudget.Querier, orgID string) {
 	defer s.sampleAfterStep(orgID)
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT usage_sample`); err != nil {
-		log.Printf("WARN: credit meter: sample before a step for %s: %v", orgID, err)
-		return
-	}
-	if err := s.sampleOrgUsage(ctx, tx, orgID); err != nil {
-		log.Printf("WARN: credit meter: sample before a step for %s: %v", orgID, err)
-		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT usage_sample`); rollbackErr != nil {
-			log.Printf("WARN: credit meter: roll back the sample for %s: %v", orgID, rollbackErr)
-		}
-		return
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT usage_sample`); err != nil {
-		log.Printf("WARN: credit meter: release the sample for %s: %v", orgID, err)
-	}
+	s.sampleInStep(ctx, tx, orgID)
 }
 
 // postStepTries and postStepRetryEvery bound how long a post-step sample waits for the step to commit.

@@ -29,9 +29,10 @@ func (s *Store) samplesSteps(ctx context.Context, orgID string) bool {
 	return orgID != "" && s.budget.Observes(ctx)
 }
 
-// sampleInStep samples the org inside the step's own transaction once the step has written its change, so the two are
-// saved together and a pause ends the bill, and a resume begins it, at the moment of the step. The caller holds the org
-// lock. It never fails the step: an error rolls back to a savepoint, is logged and counted, and is left to a later sample.
+// sampleInStep samples the org inside the step's own transaction: before the step changes anything, so what it stops
+// counts for the slot it ran in, and once it has written its change, so the two are saved together and a pause ends the
+// bill, and a resume begins it, at the moment of the step. The caller holds the org lock. It never fails the step: an
+// error rolls back to a savepoint, is logged and counted, and is left to a later sample.
 func (s *Store) sampleInStep(ctx context.Context, tx planbudget.Querier, orgID string) bool {
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT step_sample`); err != nil {
 		stepSampleFailed(orgID, err)
