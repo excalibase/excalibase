@@ -21,12 +21,19 @@ type Look = keyof typeof LOOKS;
 type Rgb = readonly number[];
 type Palette = Record<string, unknown>;
 
+// What to do when a colour is refused; each line under it names the class and a file that uses it.
+const TEXT_HELP = 'Too pale or too dark to read (at least 4.5 is needed). Take a shade that is in use already, or give the new one a value per look: textColor in tailwind.config.js and its --on-… variable in index.css, under :root and .dark.';
+const OPACITY_HELP = 'These text colours are variables without an opacity: take a plain shade, or text-text-tertiary for a quieter text.';
+const LABEL_HELP = 'The label cannot be read on its button (at least 4.5 is needed), also with the pointer on it: a darker button for a white label, or text-gray-900 on a bright one. text-gray-900 is only for a filled button.';
+const DARK_HELP = 'This stays dark in the light look: take a surface of the theme (bg-bg-tertiary, bg-surface-card) or a tint such as bg-red-500/10.';
+
 const SURFACES = ['bg-primary', 'bg-secondary', 'bg-tertiary', 'surface-card', 'surface-hover'];
 // Colours that are shown together: amber text stands on an amber or a yellow tint.
 const KINDS = [/red|error|bad/, /amber|yellow|orange|warn/, /green|emerald|ok-/, /blue|sky/, /purple|accent/];
 const kindOf = (name: string) => KINDS.findIndex((kind) => kind.test(name));
-// Labels of filled surfaces, whose own colour decides: a button, and the tooltip in the page's colours the other way round.
-const NOT_MEASURED = new Set(['white', 'black', 'transparent', 'current', 'inherit', 'bg-primary']);
+// Labels of filled buttons are measured against the button's own colour. The tooltip has the page's colours the other way round.
+const LABELS = ['white', 'gray-900'];
+const NOT_MEASURED = new Set([...LABELS, 'black', 'transparent', 'current', 'inherit', 'bg-primary']);
 
 let textColors: Palette;
 let backgrounds: Palette;
@@ -49,7 +56,7 @@ function variable(look: Look, name: string): string {
 
 function rgb(look: Look, value: string): Rgb {
   const named = /var\(--([\w-]+)\)/.exec(value);
-  const plain = named ? variable(look, named[1]) : value;
+  const plain = (named ? variable(look, named[1]) : value).replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
   if (plain.startsWith('#')) return [1, 3, 5].map((i) => parseInt(plain.slice(i, i + 2), 16));
   const channels = plain.match(/\d+/g);
   if (!channels || channels.length < 3) throw new Error(`no colour: ${value}`);
@@ -98,7 +105,7 @@ describe.each(Object.keys(LOOKS) as Look[])('in the %s look', (look) => {
     const texts = [...inUse(look, 'text', textColors)].filter(([name]) => !NOT_MEASURED.has(name));
     expect(texts.length).toBeGreaterThan(12);
     // These colours carry no opacity of their own: text-red-400/70 would fall back to the colour around it.
-    expect(texts.map(([name]) => name).filter((name) => name.includes('/'))).toEqual([]);
+    expect(texts.filter(([name]) => name.includes('/')).map(([name, file]) => `text-${name} (${file})`), OPACITY_HELP).toEqual([]);
     const pale = texts.flatMap(([text, file]) => {
       const color = rgb(look, lookup(textColors, text.split('/')[0])!);
       const under = surfaces.flatMap((surface) => [surface, ...tints.filter((tint) => kindOf(tint) === kindOf(text)).map((tint) => {
@@ -106,9 +113,20 @@ describe.each(Object.keys(LOOKS) as Look[])('in the %s look', (look) => {
         return { name: `${tint} on ${surface.name}`, color: over(rgb(look, lookup(backgrounds, name)!), Number(alpha) / 100, surface.color) };
       })]);
       const worst = under.map(({ name, color: below }) => ({ name, ratio: contrast(color, below) })).sort((a, b) => a.ratio - b.ratio)[0];
-      return worst.ratio < 4.5 ? [`text-${text} on ${worst.name}: ${worst.ratio.toFixed(2)} (${file})`] : [];
+      return !(worst.ratio >= 4.5) ? [`text-${text} on ${worst.name}: ${worst.ratio.toFixed(2)} (${file})`] : [];
     });
-    expect(pale).toEqual([]);
+    expect(pale, TEXT_HELP).toEqual([]);
+  });
+
+  test('a label is readable on its filled button, with the pointer on it too', () => {
+    const labelled = LABELS.flatMap((label) => classLists.filter(({ classes }) => classes.some((name) => name.replace('!', '') === `text-${label}`))
+      .map(({ file, classes }) => ({ file, label, fills: shown(look, 'bg', classes, backgrounds).filter((name) => !name.includes('/')) })));
+    const filled = labelled.flatMap(({ file, label, fills }) => fills.map((name) => ({ file, label, name })));
+    expect(filled.length).toBeGreaterThan(8);
+    const unreadable = filled.map((fill) => ({ ...fill, ratio: contrast(rgb(look, lookup(textColors, fill.label)!), rgb(look, lookup(backgrounds, fill.name)!)) }))
+      .filter(({ ratio }) => !(ratio >= 4.5)).map(({ file, label, name, ratio }) => `text-${label} on bg-${name}: ${ratio.toFixed(2)} (${file})`);
+    const unfilled = labelled.filter(({ label, fills }) => label !== 'white' && fills.length === 0).map(({ file, label }) => `text-${label} without a filled button (${file})`);
+    expect([...unreadable, ...unfilled], LABEL_HELP).toEqual([]);
   });
 
   test('a line of a chart stands out from its card', () => {
@@ -122,6 +140,6 @@ describe.each(Object.keys(LOOKS) as Look[])('in the %s look', (look) => {
 test('no surface stays dark in the light look', () => {
   // A dim layer behind a dialog is meant to be dark; a pointer over a button only shades it.
   const wrong = classLists.filter(({ classes }) => !classes.includes('inset-0')).flatMap(({ file, classes }) =>
-    classes.filter((name) => /^bg-(black(\/[1-9]\d)?|\[#[0-3].*\]|[a-z]+-9[05]0)$/.test(name)).map((name) => `${name} (${file})`));
-  expect(wrong).toEqual([]);
+    classes.filter((name) => /^bg-(black(\/[1-9]\d)?|\[#[0-3].*\]|[a-z]+-(800|9[05]0))$/.test(name)).map((name) => `${name} (${file})`));
+  expect(wrong, DARK_HELP).toEqual([]);
 });

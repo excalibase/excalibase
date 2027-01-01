@@ -271,7 +271,7 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
           <button
             onClick={() => resumeProject.mutate(project.projectId)}
             disabled={resumeProject.isPending}
-            className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-gray-900 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
             data-testid="resume-project-btn"
           >
             {resumeProject.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlayCircle className="w-4 h-4" />}
@@ -286,7 +286,7 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
           <button
             onClick={() => pauseProject.mutate({ projectId: project.projectId })}
             disabled={pauseProject.isPending || project.status !== 'ACTIVE'}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-gray-900 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
             data-testid="pause-project-btn"
           >
             {pauseProject.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PauseCircle className="w-4 h-4" />}
@@ -417,7 +417,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
               onClick={onDelete}
               disabled={protectedFromDeletion || !mayDelete}
               title={mayDelete ? undefined : NOT_ALLOWED}
-              className="flex items-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               data-testid="delete-project-btn"
             >
               <Trash2 className="w-4 h-4" /> {ofSeveral ? `Delete database ${ofSeveral.self.name}` : 'Delete Project'}

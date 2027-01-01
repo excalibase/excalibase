@@ -24,7 +24,7 @@ export function DatabaseOverviewHeader({ instance }: { readonly instance: Databa
       </div>
       <Link
         to={`/project/${instance.projectId}/sql`}
-        className="inline-flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-primary-hover focus:outline-none focus:ring-2 focus:ring-accent-primary"
+        className="inline-flex items-center gap-2 rounded-lg bg-accent-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-accent-primary"
       >
         <Terminal className="h-4 w-4" /> Open SQL editor
       </Link>

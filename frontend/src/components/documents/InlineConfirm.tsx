@@ -34,7 +34,7 @@ export function InlineConfirm({ label, question, busy = false, onConfirm }: Inli
           onConfirm();
           setAsking(false);
         }}
-        className="px-2 py-0.5 rounded bg-red-600 text-white hover:bg-red-500 disabled:opacity-50"
+        className="px-2 py-0.5 rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
       >
         Delete
       </button>
