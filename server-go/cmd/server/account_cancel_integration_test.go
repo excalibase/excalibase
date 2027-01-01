@@ -308,6 +308,23 @@ func TestCancel_InTheMiddleOfALongWait(t *testing.T) {
 	}
 }
 
+// queuedByALostServer leaves the account as a server does that is lost while it stops the project: the project is on the
+// account's list, and the lease on it has run out.
+func (w *cancelWorld) queuedByALostServer() {
+	w.t.Helper()
+	ctx := context.Background()
+	claim, err := w.store.ClaimScheduling(ctx, leaver)
+	if err != nil || claim == nil {
+		w.t.Fatalf("claim: %v, %v", claim, err)
+	}
+	if err := w.store.SetQueued(ctx, claim, leaverDB, true); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.pg.DB().Exec(`UPDATE account_deletions SET busy_until = now() - interval '1 minute', busy_since = now() - interval '1 day' WHERE user_id = $1`, leaver); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // A project without a database records its deletion while it reads ACTIVE. Its server was lost right then: a cancel
 // takes the record back, and without one the deletion is finished.
 func TestCancel_OfAProjectWithoutADatabaseWhoseServerWasLost(t *testing.T) {
@@ -317,6 +334,7 @@ func TestCancel_OfAProjectWithoutADatabaseWhoseServerWasLost(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.askToLeave()
+		w.queuedByALostServer()
 		inst, at := w.row(), time.Now().UTC()
 		inst.PauseReason, inst.DeletionScheduledAt = service.PauseReasonDeletion, &at
 		if err := w.pg.Update(inst); err != nil {
