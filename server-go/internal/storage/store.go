@@ -286,6 +286,9 @@ func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (boo
 	if err := CheckNotBuilding(inst.ProjectID, inst.Status, inst.IsReadReplica(), lastMoved(inst), time.Now()); err != nil {
 		return false, err
 	}
+	if err := CheckNotProtected(inst.ProjectID, inst.Status, inst.DeletionProtection != nil && *inst.DeletionProtection); err != nil {
+		return false, err
+	}
 	effective := inst.DeletionDeleteBackups
 	switch {
 	case deleteBackups == nil:

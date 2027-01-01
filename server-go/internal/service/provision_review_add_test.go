@@ -103,7 +103,7 @@ func TestFailedAdd_ARowAlreadyStuckOnAFailedPurgeHeals(t *testing.T) {
 }
 
 // Writing back the row read before a long removal would undo whatever changed
-// meanwhile; deletion protection takes no lease.
+// meanwhile. A click on the protection waits for its turn; a write that takes no lease does not.
 type holdingRemoval struct {
 	*failingExecCluster
 	entered, release chan struct{}
@@ -131,11 +131,19 @@ func TestRetryFailedRollbacks_DoesNotUndoAWriteMadeWhileItRan(t *testing.T) {
 		t.Fatal(err)
 	}
 	mock.DeleteCRDError = nil
+	if err := svc.SetDeletionProtection(created.ProjectID, true); err != nil {
+		t.Fatal(err)
+	}
 	cluster.armed.Store(true)
 	done := make(chan []string, 1)
 	go func() { done <- svc.RetryFailedRollbacks(context.Background()) }()
 	<-cluster.entered
-	if err := svc.SetDeletionProtection(created.ProjectID, true); err != nil {
+	if err := svc.SetDeletionProtection(created.ProjectID, false); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("the switch beside the removal: %v", err)
+	}
+	meanwhile, _ := store.FindByProjectID(created.ProjectID)
+	meanwhile.DeletionProtection = boolPtr(false)
+	if err := store.Update(meanwhile); err != nil {
 		t.Fatal(err)
 	}
 	close(cluster.release)
@@ -144,8 +152,8 @@ func TestRetryFailedRollbacks_DoesNotUndoAWriteMadeWhileItRan(t *testing.T) {
 	}
 
 	row, _ := store.FindByProjectID(created.ProjectID)
-	if row.DeletionProtection == nil || !*row.DeletionProtection {
-		t.Fatal("the sweep undid deletion protection set while it ran")
+	if isProtected(row) {
+		t.Fatal("the sweep undid a write made while it ran")
 	}
 	requireCleanRollback(t, row)
 }

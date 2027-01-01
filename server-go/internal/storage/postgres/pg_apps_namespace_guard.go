@@ -43,6 +43,16 @@ func lockOrgOfDatabase(ctx context.Context, tx *sql.Tx, projectID string) error 
 // a pause under way, a project already paused, and an upgrade left open.
 var recordingDeletion = []string{string(domain.StatusPausing), string(domain.StatusPaused), string(domain.StatusUpgrading)}
 
+// bareRecordingSQL is the same for a project without a database, which has nothing to pause and reads ACTIVE. Only
+// for that: a running database may still carry the reason of a deletion given up long ago.
+const bareRecordingSQL = `(d.no_database AND d.status = 'ACTIVE')`
+
+// recordsDeletion reports a row that says, by its pause reason, that its deletion is under way.
+func recordsDeletion(inst *domain.DatabaseInstance) bool {
+	return inst.PauseReason == pauseReasonDeletion && (slices.Contains(recordingDeletion, inst.Status) ||
+		inst.NoDatabase && inst.Status == string(domain.StatusActive))
+}
+
 // guardDeletionWrite runs before a row is written. The writes that change what the project's own database
 // may do take the org lock an add takes: its schedule, the deletion recorded before it, and a sibling's cancel.
 func guardDeletionWrite(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
@@ -52,7 +62,7 @@ func guardDeletionWrite(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseIn
 			return err
 		}
 		return guardDeletionSchedule(ctx, tx, inst.ProjectID)
-	case inst.PauseReason == pauseReasonDeletion && slices.Contains(recordingDeletion, inst.Status):
+	case recordsDeletion(inst):
 		return guardPauseForDeletion(ctx, tx, inst.ProjectID)
 	case domain.IsDeletionStatus(inst.Status):
 		return nil
@@ -67,6 +77,9 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before scheduling a deletion: %w", err)
 	}
+	if err := refuseProtectedRow(ctx, tx, projectID); err != nil {
+		return err
+	}
 	stopped, err := stoppedForDeletion(ctx, tx, projectID)
 	if err != nil || stopped {
 		return err
@@ -74,12 +87,14 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
 }
 
+const stoppedForDeletionSQL = `SELECT (d.status = ANY($3) OR ` + bareRecordingSQL + `) AND COALESCE(d.pause_reason, '') = $2 FROM database_instances d WHERE d.project_id = $1`
+
 // stoppedForDeletion reports whether the row is already stopped for its deletion: its recorded pause says so. The
 // recording was admitted by the guard; refusing the schedule now would leave it paused with nothing scheduled. The
 // claim at the end of the grace period decides again, and refuses while a sibling stays.
 func stoppedForDeletion(ctx context.Context, tx *sql.Tx, projectID string) (bool, error) {
 	var stopped bool
-	err := tx.QueryRowContext(ctx, `SELECT status = ANY($3) AND pause_reason = $2 FROM database_instances WHERE project_id = $1`,
+	err := tx.QueryRowContext(ctx, stoppedForDeletionSQL, // NOSONAR: a constant statement, the values are bound
 		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&stopped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -98,6 +113,9 @@ func guardPauseForDeletion(ctx context.Context, tx *sql.Tx, projectID string) er
 	}
 	underWay, err := stoppedForDeletion(ctx, tx, projectID)
 	if err != nil || underWay {
+		return err
+	}
+	if err := refuseProtectedRow(ctx, tx, projectID); err != nil {
 		return err
 	}
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
@@ -211,17 +229,19 @@ func refuseAppsNamespaceWithSiblings(q execQuerier, projectID string, decided, g
 	return &storage.AppsNamespaceHeldError{ProjectID: projectID, HeldBy: sibling}
 }
 
+const appsDatabaseLeavesSQL = `
+		SELECT EXISTS (
+			SELECT 1 FROM database_instances d
+			JOIN projects p ON p.id = d.container_id AND p.namespace = d.namespace
+			WHERE d.container_id = $1
+			  AND (d.status = ANY($2) OR (d.pause_reason = $3 AND (d.status = ANY($4) OR ` + bareRecordingSQL + `))))`
+
 // refuseWhileAppsDatabaseLeaves refuses an add to a container whose own-namespace database is on its way
 // out: scheduled, being deleted, or recorded for a deletion that has not been scheduled yet. The
 // namespace the project's apps run in goes with it. The caller holds the org lock.
 func refuseWhileAppsDatabaseLeaves(ctx context.Context, tx *sql.Tx, containerID string) error {
 	var leaving bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM database_instances d
-			JOIN projects p ON p.id = d.container_id AND p.namespace = d.namespace
-			WHERE d.container_id = $1
-			  AND (d.status = ANY($2) OR (d.pause_reason = $3 AND d.status = ANY($4))))`,
+	err := tx.QueryRowContext(ctx, appsDatabaseLeavesSQL, // NOSONAR: a constant statement, the values are bound
 		containerID, pq.Array(leavingStatuses), pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&leaving)
 	if err != nil {
 		return fmt.Errorf("check the project's own database: %w", err)

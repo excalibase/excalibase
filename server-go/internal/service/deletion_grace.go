@@ -33,7 +33,7 @@ var (
 	ErrNotScheduledForDeletion = errors.New("project is not scheduled for deletion")
 	// ErrScheduledForDeletion is returned when a change is asked of a project
 	// in its deletion grace period.
-	ErrScheduledForDeletion = errors.New("project is scheduled for deletion; cancel the deletion first")
+	ErrScheduledForDeletion = errors.New("This project is being deleted. Cancel the delete first")
 	// ErrDeletionStopFailed means the project could not be stopped for its
 	// grace period, so it was not scheduled and nothing was deleted.
 	ErrDeletionStopFailed = errors.New("project could not be stopped for deletion")
@@ -283,13 +283,7 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 		return true, nil, err
 	}
 	if inst.NoDatabase {
-		// No database to stop: the grace period keeps the project's files,
-		// stopped apps and settings. An add fills a project without a database, so none stands beside it.
-		if err := s.stopForDeletion(context.WithoutCancel(ctx), projectID); err != nil {
-			s.restoreServing(ctx, projectID)
-			return true, nil, err
-		}
-		scheduled, err := s.markPendingDeletion(ctx, projectID, opts)
+		scheduled, err := s.scheduleWithoutDatabase(ctx, projectID, opts)
 		return true, scheduled, err
 	}
 	if upgrading {
@@ -355,7 +349,7 @@ func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, in
 }
 
 func deletionStopError(err error) error {
-	if errors.Is(err, ErrDeletionStopFailed) {
+	if errors.Is(err, ErrDeletionStopFailed) || errors.Is(err, ErrDeletionProtected) {
 		return err
 	}
 	// A sibling added meanwhile refused the stop before anything stopped: the caller is told which, as is.
@@ -532,8 +526,18 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 // starts again; its apps stay paused until somebody starts them: the ones that ran are named (EXC-1373).
 // A deleted project gave its plan slot up, so restoring it needs a free one.
 func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID string) error {
-	return s.cancelDeletion(ctx, projectID, true)
+	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return err
+	}
+	err := s.cancelAccountsDeletion(ctx, projectID, true) // also one that is recorded and not scheduled yet
+	if errors.Is(err, ErrProjectOperationRunning) {
+		return errCancelWhileBusy
+	}
+	return err
 }
+
+// errCancelWhileBusy answers a cancel while something still holds the project, the stop of its delete above all.
+var errCancelWhileBusy = busyRefusal{"This project is still busy. Try to cancel the delete again in a few minutes"}
 
 // cancelDeletion is CancelDeletion, with the deletion protection it leaves the project with.
 func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID string, protect bool) error {

@@ -27,6 +27,8 @@ var (
 	mayNameKinds = map[string]string{
 		"DueAccountClose": "the name itself", "DueAccountOpen": "the name itself", "UseQueue": "says which kinds this server takes",
 		"Handle": "reads the kind of a claimed row", "NoteStop": "noteIf goes through onAccount", "NoteOpening": "noteIf goes through onAccount",
+		// They only note a pass, which reads the owner's standing when it runs (EXC-1589).
+		"GrantOrgOwnerInTx": "in the transfer's transaction", "moveOwnerBack": "in the undo's transaction",
 	}
 )
 

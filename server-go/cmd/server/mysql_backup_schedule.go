@@ -22,11 +22,11 @@ const mysqlBackupScheduleLockID int64 = 0x6168_0acb_1084_5c0d
 
 // startMySQLBackupScheduleSweep starts the sweep where MOCO serves MySQL and
 // reports whether it did.
-func startMySQLBackupScheduleSweep(lock storage.LeaderLock, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore) bool {
+func startMySQLBackupScheduleSweep(lock storage.LeaderLock, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore, claimer service.ProjectOperationClaimer) bool {
 	if mysql == nil {
 		return false
 	}
-	go service.NewMySQLBackupScheduleSweep(mysql, store, service.NewLeadership(lock)).Run(context.Background(), mysqlBackupScheduleSweepInterval)
+	go service.NewMySQLBackupScheduleSweep(mysql, store, service.NewLeadership(lock), claimer).Run(context.Background(), mysqlBackupScheduleSweepInterval)
 	log.Printf("MySQL backups: projects move to the daily schedule (checked every %s)", mysqlBackupScheduleSweepInterval)
 	return true
 }
@@ -48,9 +48,9 @@ func startMySQLStatementBudgetSweep(lock storage.LeaderLock, mode domain.Deploym
 // MySQL project: the egress wait of their runs, their daily schedule and the statement limit, which the
 // single host has too.
 func startMySQLBackupSweeps(sqlStore storage.PlatformStore, mysql *provisioner.MySQLProvisioner,
-	host *provisioner.DockerMySQLProvisioner, store storage.InstanceStore) {
+	host *provisioner.DockerMySQLProvisioner, store storage.InstanceStore, claimer service.ProjectOperationClaimer) {
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), mysql, store)
-	startMySQLBackupScheduleSweep(leaderLock(sqlStore, mysqlBackupScheduleLockID), mysql, store)
+	startMySQLBackupScheduleSweep(leaderLock(sqlStore, mysqlBackupScheduleLockID), mysql, store, claimer)
 	if mysql != nil {
 		startMySQLStatementBudgetSweep(leaderLock(sqlStore, mysqlStatementBudgetLockID), domain.ModeK8s, mysql, store)
 	}

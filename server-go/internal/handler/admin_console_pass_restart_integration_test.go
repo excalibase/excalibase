@@ -258,8 +258,8 @@ func (f *releaseFixture) server(life int) *adminconsole.SuspensionService {
 	guard := orgguard.New(f.store, console.OwnerSuspendedOrgs).WithSuspendedUsers(console.SuspendedUsers)
 	svc := adminconsole.NewSuspensionService(mortalStore{console, m}, mortalApps{f.deploys, m}, f.store)
 	for _, step := range []adminconsole.ServingStep{
-		service.NewSuspendedSites(f.sites, f.store, guard),
-		service.NewSuspendedWorkloads(f.deploys, f.store, guard),
+		service.NewSuspendedSites(f.sites, f.store, guard, nil),
+		service.NewSuspendedWorkloads(f.deploys, f.store, guard, nil),
 		service.NewSuspendedEndpoints(f.store, f.port, guard, service.NewInProcessOperationClaimer()),
 	} {
 		svc.AddServingSteps(mortalStep{step, m})

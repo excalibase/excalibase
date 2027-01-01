@@ -46,8 +46,8 @@ func (s watchedStep) Restore(ctx context.Context, p string) error {
 // productionSteps are the serving steps by constructor; suspension_steps_wired_test.go fails when one is wired that is not here.
 func (f *releaseFixture) productionSteps(guard *orgguard.Guard) map[string]adminconsole.ServingStep {
 	return map[string]adminconsole.ServingStep{
-		"NewSuspendedSites":     service.NewSuspendedSites(f.sites, f.store, guard),
-		"NewSuspendedWorkloads": service.NewSuspendedWorkloads(f.deploys, f.store, guard),
+		"NewSuspendedSites":     service.NewSuspendedSites(f.sites, f.store, guard, nil),
+		"NewSuspendedWorkloads": service.NewSuspendedWorkloads(f.deploys, f.store, guard, nil),
 		"NewSuspendedEndpoints": service.NewSuspendedEndpoints(f.store, f.port, guard, service.NewInProcessOperationClaimer()),
 	}
 }

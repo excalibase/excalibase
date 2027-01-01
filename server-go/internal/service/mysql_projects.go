@@ -233,12 +233,12 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 	if inst.DeploymentMode == domain.ModeDocker {
 		return s.upgradeSingleHostMySQL(ctx, inst, release, version, image)
 	}
-	defer release()
 	mysql, err := s.mysqlProvisioner()
-	if err != nil {
-		return err
+	if err == nil {
+		err = mysql.PinImage(ctx, inst.Namespace, projectID, image)
 	}
-	if err := mysql.PinImage(ctx, inst.Namespace, projectID, image); err != nil {
+	release() // before the follower starts: its record takes the lease itself
+	if err != nil {
 		return err
 	}
 	namespace, from := inst.Namespace, inst.MySQLVersion
@@ -246,10 +246,16 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 		if err := mysql.AwaitImage(context.WithoutCancel(ctx), namespace, projectID, image); err != nil {
 			// The row keeps the old version, so asking again follows the same rollout.
 			log.Printf("WARN: mysql upgrade of %s to %s not observed complete: %v", projectID, version, err)
+			_, release, holdErr := s.holdProject(context.WithoutCancel(ctx), projectID, OperationUpgrade, requireActive)
+			if holdErr != nil {
+				log.Printf("WARN: mysql upgrade of %s: not noted as unfinished: %v", projectID, holdErr)
+				return
+			}
+			defer release()
 			s.noteUnfinishedMySQLUpgrade(projectID, from, version)
 			return
 		}
-		if err := s.recordMySQLRollout(projectID, from, version); err != nil {
+		if err := s.recordMySQLRollout(context.WithoutCancel(ctx), projectID, from, version); err != nil {
 			log.Printf("ERROR: mysql upgrade of %s: %v", projectID, err)
 		}
 	})
@@ -258,7 +264,12 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 
 // recordMySQLRollout records a rollout seen complete. The row is read again, and one that another upgrade
 // has moved off from meanwhile is left as it is.
-func (s *ProvisioningService) recordMySQLRollout(projectID, from, version string) error {
+func (s *ProvisioningService) recordMySQLRollout(ctx context.Context, projectID, from, version string) error {
+	_, release, err := s.holdProject(ctx, projectID, OperationUpgrade, requireActive)
+	if err != nil {
+		return fmt.Errorf(errRecordMySQL, version, err)
+	}
+	defer release()
 	current, err := s.store.FindByProjectID(projectID)
 	if err != nil {
 		return fmt.Errorf(errRecordMySQL, version, err)

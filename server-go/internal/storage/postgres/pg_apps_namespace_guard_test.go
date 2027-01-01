@@ -154,6 +154,49 @@ func TestNoDatabaseIsAddedWhileTheAppsNamespaceDatabaseLeaves(t *testing.T) {
 	}
 }
 
+// A project without a database records its deletion while it reads ACTIVE: an add in that moment is refused, a deletion
+// beside another database is too, and the schedule after the record is not.
+func TestADeletionRecordedWithoutADatabaseIsGuarded(t *testing.T) {
+	record := func(inst *domain.DatabaseInstance) { inst.NoDatabase, inst.PauseReason = true, pauseReasonDeletion }
+	t.Run("an add", func(t *testing.T) {
+		store, org := budgetOrg(t, 4000)
+		bare := instanceRow("proj-bare", org)
+		bare.NoDatabase = true
+		if err := store.Create(bare); err != nil {
+			t.Fatal(err)
+		}
+		container, err := store.ProjectForDatabase(context.Background(), bare.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record(bare)
+		if err := store.Update(bare); err != nil {
+			t.Fatal(err)
+		}
+		late := inNamespace("proj-late", org, org+"-proj-late")
+		if err := addMore(store, container.ID, late); !errors.Is(err, storage.ErrProjectDeleting) {
+			t.Fatalf("add: got %v, want ErrProjectDeleting", err)
+		}
+		if err := setStatus(t, store, bare, domain.StatusPendingDeletion); err != nil {
+			t.Fatalf("schedule after the record: %v", err)
+		}
+	})
+	t.Run("beside another database", func(t *testing.T) {
+		store, first, _, _ := legacyWithSibling(t)
+		record(first)
+		if err := store.Update(first); !errors.Is(err, storage.ErrDatabaseHoldsProjectApps) {
+			t.Fatalf("record: got %v, want ErrDatabaseHoldsProjectApps", err)
+		}
+	})
+}
+
+// A running database may carry the reason of a deletion that was given up: it refuses nothing.
+func TestARunningDatabaseWithAnOldDeletionReasonDoesNotStopAnAdd(t *testing.T) {
+	if err := addBesideALeavingDatabase(t, domain.StatusActive, pauseReasonDeletion); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+}
+
 func TestADatabasePausedForAnotherReasonDoesNotStopAnAdd(t *testing.T) {
 	if err := addBesideALeavingDatabase(t, domain.StatusPaused, "idle"); err != nil {
 		t.Fatalf("add beside an idle-paused database: %v", err)

@@ -142,6 +142,8 @@ func forceClaim(svc *ProvisioningService, projectID string) (bool, error) {
 	}
 	claimed := inst.Clone()
 	claimed.Status = "ACTIVE" // bypass the busy guard, as the stale rule does
+	off := false
+	claimed.DeletionProtection = &off // no deletion claims a protected project
 	if err := svc.store.Update(claimed); err != nil {
 		return false, err
 	}

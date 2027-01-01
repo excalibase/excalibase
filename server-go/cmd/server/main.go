@@ -753,7 +753,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store)
+	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store, a.claimer)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
@@ -933,7 +933,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	// A suspension also takes the account's sites, functions and public database
 	// ports offline (EXC-845); the database endpoint step joins in runServer.
 	servingGuard := newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore)
-	suspensions.AddServingSteps(service.NewSuspendedSites(sitesSvc, store, servingGuard), service.NewSuspendedWorkloads(appDeploySvc, store, servingGuard))
+	suspensions.AddServingSteps(service.NewSuspendedSites(sitesSvc, store, servingGuard, a.claimer), service.NewSuspendedWorkloads(appDeploySvc, store, servingGuard, a.claimer))
 	oauthHandler, trustVerify := buildStudioOAuthHandlers(cfg, vc, sqlStore, authHandler, emailSender)
 	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{

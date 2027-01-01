@@ -179,5 +179,9 @@ func (p projectLifecycle) ProjectStatus(_ context.Context, projectID string) (st
 	if err != nil || inst == nil {
 		return "", err
 	}
+	// One without a database has no status of its own for it, and a cancel must take its deletion back too.
+	if service.StopsForDeletion(inst) {
+		return string(domain.StatusPausing), nil
+	}
 	return inst.Status, nil
 }

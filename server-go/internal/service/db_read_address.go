@@ -273,6 +273,10 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 	if err := r.requirePublicPort(ctx, inst); err != nil {
 		return err
 	}
+	before, err := r.inner.endpoints.GetDatabaseEndpointForRole(ctx, inst.ProjectID, domain.DBEndpointRoleReader)
+	if err != nil {
+		return err
+	}
 	reader, err := r.inner.endpoints.AllocateDatabaseEndpointPort(
 		ctx, inst.ProjectID, domain.DBEndpointRoleReader, r.inner.ports, r.inner.quarantine)
 	if err != nil {
@@ -283,6 +287,10 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 	}
 	// The primary port may have closed meanwhile; never leave a read port open on its own.
 	if err := r.requirePublicPort(ctx, inst); err != nil {
+		if before.IsPublic() {
+			// An open read port keeps its number while the primary one is closed.
+			return errors.Join(err, r.withdrawReader(ctx, inst))
+		}
 		return errors.Join(err, r.closeReader(ctx, inst))
 	}
 	if _, err := r.store.SetDatabaseEndpointRolePublic(ctx, inst.ProjectID, domain.DBEndpointRoleReader, true); err != nil {

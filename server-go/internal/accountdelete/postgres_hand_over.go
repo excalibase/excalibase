@@ -24,12 +24,14 @@ const (
 	// Who targetMemberSQL takes, among the people membership says can run the org.
 	handOverPeopleSQL = `SELECT u.id, u.email FROM users u WHERE u.id = ANY($1) AND u.id <> $2 AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id)`
 	// What the hand over brought back is protected from deletion once it is the new owner's, as after a cancel.
-	protectHandedOverSQL = `UPDATE database_instances SET deletion_protection = true WHERE org_id = $2 AND status NOT IN ('PENDING_DELETION', 'DELETING', 'BACKUPS_PENDING_DELETE') AND project_id IN (SELECT unnest(queued_projects) FROM account_deletions WHERE user_id = $1)`
+	protectHandedOverSQL = `UPDATE database_instances SET deletion_protection = true WHERE org_id = $2 AND status NOT IN ('PENDING_DELETION', 'DELETING', 'BACKUPS_PENDING_DELETE') AND project_id IN (SELECT unnest(queued_projects || scheduled_projects) FROM account_deletions WHERE user_id = $1)`
 	// How the list names what a taker is now.
-	shownOwner        = "owner"
-	shownAdmin        = "admin"
-	readTakersFailed  = "read who can take the org: %w"
-	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), ARRAY(SELECT COALESCE(NULLIF(i.project_name, ''), i.project_id) FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
+	shownOwner       = "owner"
+	shownAdmin       = "admin"
+	readTakersFailed = "read who can take the org: %w"
+	// As a cancel does: also a listed project whose schedule lost its answer, found by its mark.
+	heldByDeletionSQL = `(i.project_id = ANY(d.queued_projects) OR (i.project_id = ANY(d.scheduled_projects) AND ` + markedForDeletionSQL + `))`
+	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND ` + heldByDeletionSQL + ` ORDER BY i.project_id), ARRAY(SELECT COALESCE(NULLIF(i.project_name, ''), i.project_id) FROM database_instances i WHERE i.org_id = $2 AND ` + heldByDeletionSQL + ` ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
 	stillScheduledSQL = `SELECT ARRAY_AGG(COALESCE(NULLIF(project_name, ''), project_id) ORDER BY project_id), MAX(deletion_due_at) FROM database_instances WHERE org_id = $1 AND status = $2`
 	dropOrgProjectSQL = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
 )

@@ -250,7 +250,7 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 	// teardown already owns is skipped: the store refuses general writes to
 	// it, and its deletion was decided when the claim was taken.
 	switch err := h.clearDeletionProtection(inst); {
-	case errors.Is(err, storage.ErrProjectStatusChanged):
+	case errors.Is(err, storage.ErrProjectStatusChanged), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, service.ErrScheduledForDeletion):
 		httpError(w, errDropProjectChanged, http.StatusConflict)
 		return
 	case err != nil:
@@ -388,9 +388,7 @@ func (h *AdminHandler) clearDeletionProtection(inst *domain.DatabaseInstance) er
 	if domain.IsDeletionStatus(inst.Status) || inst.DeletionProtection == nil || !*inst.DeletionProtection {
 		return nil
 	}
-	falseVal := false
-	inst.DeletionProtection = &falseVal
-	return h.store.UpdateIfStatus(inst, inst.Status)
+	return h.provSvc.SetDeletionProtection(inst.ProjectID, false)
 }
 
 func extractUserID(r *http.Request) string {

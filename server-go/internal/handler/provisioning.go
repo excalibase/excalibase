@@ -500,6 +500,9 @@ func (h *ProvisioningHandler) SetDeletionProtection(w http.ResponseWriter, r *ht
 		return
 	}
 	if err := h.svc.SetDeletionProtection(projectID, *body.Enabled); err != nil {
+		if writeIfPoolBusy(w, err) {
+			return
+		}
 		status := http.StatusBadRequest
 		if errors.Is(err, service.ErrScheduledForDeletion) || errors.Is(err, storage.ErrProjectStatusChanged) ||
 			errors.Is(err, storage.ErrProjectBusy) {

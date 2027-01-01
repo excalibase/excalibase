@@ -21,13 +21,14 @@ type BackupScheduleMover interface {
 // hours has a BackupPolicy that nothing else rewrites, so the leader does it
 // once and then checks it on every pass, like the egress wait sweep.
 type MySQLBackupScheduleSweep struct {
+	claimer   ProjectOperationClaimer
 	mover     BackupScheduleMover
 	instances storage.InstanceStore
 	leader    *Leadership
 }
 
-func NewMySQLBackupScheduleSweep(mover BackupScheduleMover, instances storage.InstanceStore, leader *Leadership) *MySQLBackupScheduleSweep {
-	return &MySQLBackupScheduleSweep{mover: mover, instances: instances, leader: leader}
+func NewMySQLBackupScheduleSweep(mover BackupScheduleMover, instances storage.InstanceStore, leader *Leadership, claimer ProjectOperationClaimer) *MySQLBackupScheduleSweep {
+	return &MySQLBackupScheduleSweep{mover: mover, instances: instances, leader: leader, claimer: claimerOrInProcess(claimer)}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -85,12 +86,20 @@ func (s *MySQLBackupScheduleSweep) move(ctx context.Context, inst *domain.Databa
 			log.Printf("backups of %s moved from %q to %q", inst.ProjectID, inst.BackupSchedule, schedule)
 		}
 	}
-	return s.record(inst.ProjectID, schedule)
+	return s.record(ctx, inst.ProjectID, schedule)
 }
 
 // record writes the schedule on the project's row, read again so that nothing
 // another writer changed since the pass began is put back.
-func (s *MySQLBackupScheduleSweep) record(projectID, schedule string) error {
+func (s *MySQLBackupScheduleSweep) record(ctx context.Context, projectID, schedule string) error {
+	release, claimed, err := claimerOrInProcess(s.claimer).Claim(ctx, projectID, OperationMaintenance)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil // busy: the next pass does it
+	}
+	defer release()
 	row, err := s.instances.FindByProjectID(projectID)
 	if err != nil || row == nil || row.BackupSchedule == schedule {
 		return err

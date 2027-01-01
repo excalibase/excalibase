@@ -249,8 +249,8 @@ func newReleaseFixture(t *testing.T) *releaseFixture {
 	guard := orgguard.New(f.store, console.OwnerSuspendedOrgs).WithSuspendedUsers(console.SuspendedUsers)
 	f.suspensions = adminconsole.NewSuspensionService(f.hstore, hookedApps{f.deploys, f.hooks}, hookedAudit{f.store, f.hstore})
 	for _, step := range []adminconsole.ServingStep{
-		service.NewSuspendedSites(f.sites, f.store, guard),
-		service.NewSuspendedWorkloads(f.deploys, f.store, guard),
+		service.NewSuspendedSites(f.sites, f.store, guard, nil),
+		service.NewSuspendedWorkloads(f.deploys, f.store, guard, nil),
 		service.NewSuspendedEndpoints(f.store, f.port, guard, service.NewInProcessOperationClaimer()),
 	} {
 		f.suspensions.AddServingSteps(hookedStep{step, f.hooks})

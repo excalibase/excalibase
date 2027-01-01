@@ -60,6 +60,9 @@ func (s *ProvisioningService) recordDeletionRequest(projectID string, opts Depro
 	inst.DeletionScheduledAt = &at
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
 	recordLastBackupChoice(inst, opts.WithoutLastBackup)
+	if narrow, ok := s.store.(storage.DeletionRequestRecorder); ok {
+		return narrow.RecordDeletionRequest(inst)
+	}
 	return s.store.UpdateIfStatus(inst, inst.Status)
 }
 
@@ -91,10 +94,13 @@ func (s *ProvisioningService) scheduleRecordedDeletions(ctx context.Context, lis
 		if ctx.Err() != nil {
 			return
 		}
-		if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
+		finish := s.scheduleRecordedDeletion
+		if bareDeletionRecorded(inst) {
+			finish = s.finishBareDeletion
+		} else if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
 			continue
 		}
-		if err := s.scheduleRecordedDeletion(ctx, inst.ProjectID); err != nil && !errors.Is(err, ErrProjectOperationRunning) {
+		if err := finish(ctx, inst.ProjectID); err != nil && !errors.Is(err, ErrProjectOperationRunning) {
 			log.Printf("deletion sweep: schedule the recorded deletion of %s: %v", inst.ProjectID, err)
 		}
 	}
