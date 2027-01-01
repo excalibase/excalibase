@@ -121,3 +121,18 @@ func TestUndo_TakesADenyOffTheReturnedOwner(t *testing.T) {
 		t.Fatalf("the returned owner is %q", role)
 	}
 }
+
+// The owner who gets an organization back is noted for the pass that opens its ports (EXC-1589).
+func TestUndo_NotesThePortsOfAReturnedOrganizationToOpen(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.people("helper")
+	seedOrgWithOwner(t, p.store, returnOrg, "mail-a")
+	p.addMember(returnOrg, "helper", domain.OrgRoleOwner, "mail-a")
+	p.handOver(returnOrg, "mail-a", "helper", p.now)
+	mustExec(t, p.store, `DELETE FROM due_work`)
+	p.moveAddress("mail-a")
+	p.undo("mail-a")
+	if p.count(`SELECT count(*) FROM due_work WHERE kind = $1 AND project_id = $2`, storage.DueAccountOpen, "mail-a") != 1 {
+		t.Fatal("nothing noted to open the returned organization's ports")
+	}
+}

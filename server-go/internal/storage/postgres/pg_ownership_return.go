@@ -7,6 +7,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -126,6 +127,8 @@ func moveOwnerBack(ctx context.Context, tx *sql.Tx, scope revokeScope, org hande
 		return err
 	}
 	undone.OwnershipTaken = append(undone.OwnershipTaken, taken)
-	_, err := tx.ExecContext(ctx, returnOrgSQL, org.id, scope.userID, scope.now)
-	return err
+	if _, err := tx.ExecContext(ctx, returnOrgSQL, org.id, scope.userID, scope.now); err != nil {
+		return err
+	}
+	return noteAccountWorkTx(ctx, tx, storage.DueAccountOpen, scope.userID, adminconsole.FinishQuiet)
 }
