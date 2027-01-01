@@ -765,8 +765,8 @@ What happens, in order:
 4. If the purge fails (R2 outage, sealed vault, ...), the deprovision is
    **not** rolled back. The row is kept with `status: BACKUPS_PENDING_DELETE`
    and `failureReason: backup purge failed: ...` as a retry marker; it is
-   removed once the purge succeeds. Deleting twice is safe: an empty prefix
-   is a successful no-op.
+   removed last. Deleting twice is safe: an empty prefix is a successful
+   no-op.
 
 Retry a pending purge (same Admin role as DELETE; `409` if the project is
 still live, `404` once the row is gone):
@@ -2573,7 +2573,7 @@ Where the IPv6 settings below are set, each public database gets a /128 of its o
 
 Always on. A failed operation retries itself and staff are told when it cannot:
 
-- A teardown whose backup purge failed (`BACKUPS_PENDING_DELETE`) is purged again by the rollback sweep, every 5 minutes at first and doubling to an hour, under the project lease. The admin `POST /backups/purge` still works.
+- A teardown whose backup purge failed (`BACKUPS_PENDING_DELETE`) is purged again by the rollback sweep, every 5 minutes at first and doubling to an hour, under the project lease; the project's record is removed last. The admin `POST /backups/purge` still works.
 - A project stuck in `PAUSING` or `RESUMING` is retried on every plan, and also with `EXCALIBASE_AUTOPAUSE_ENABLED=false`; the sweep then judges no project idle. The wait between tries is kept on the project row, as before. One whose server stopped is taken up within about a minute; the wait between tries is for those that failed.
 - After `EXCALIBASE_SELFHEAL_ALERT_AFTER` failed attempts (default 5) a CRITICAL platform alert is raised, `selfheal.stuck:<project>` or `selfheal.retry:<project>`, and mailed to the platform admins like the backup-credential alert. It closes when the project recovers or is gone. Retries go on at the ceiling after the alert.
 - `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` (default 900, at least 5) is how often due project deletions and due backup purges are looked for. A deletion finishes at the next sweep after its grace period; a test host sets a short one.

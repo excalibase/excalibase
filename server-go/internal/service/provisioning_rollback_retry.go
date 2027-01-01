@@ -275,7 +275,8 @@ func (s *ProvisioningService) retryProjectRollback(ctx context.Context, projectI
 // retryRollback judges the row again under the project's lease, which excludes
 // a delete, a pause or a new add that started since the listing.
 func (s *ProvisioningService) retryRollback(ctx context.Context, projectID string) error {
-	teardown, err := s.retryUnderLease(ctx, projectID)
+	opts := DeprovisionOptions{}
+	teardown, err := s.retryUnderLease(ctx, projectID, &opts)
 	if err != nil || !teardown {
 		return err
 	}
@@ -284,12 +285,14 @@ func (s *ProvisioningService) retryRollback(ctx context.Context, projectID strin
 	if s.vault != nil && s.vault.Sealed() {
 		return errRollbackInProgress
 	}
-	// Takes the lease itself. The copy's namespace has been seen to go, so what
-	// is left is the row and the rest of a normal delete.
-	return s.DeprovisionWithOptions(ctx, projectID, DeprovisionOptions{})
+	// Takes the lease itself. The copy's namespace, or the backups, have been seen
+	// to go, so what is left is the row and the rest of a normal delete.
+	return s.finishOwedTeardown(ctx, projectID, opts)
 }
 
-func (s *ProvisioningService) retryUnderLease(ctx context.Context, projectID string) (teardown bool, err error) {
+// retryUnderLease does what may be done under the lease, and says whether the normal
+// delete is owed after it; opts then carries what that delete removes.
+func (s *ProvisioningService) retryUnderLease(ctx context.Context, projectID string, opts *DeprovisionOptions) (teardown bool, err error) {
 	inst, release, err := s.holdProject(ctx, projectID, OperationRollbackRetry, func(string, string) error { return nil })
 	if err != nil {
 		return false, err
@@ -313,7 +316,9 @@ func (s *ProvisioningService) retryUnderLease(ctx context.Context, projectID str
 	case leftoverRestoreDeletion:
 		return true, nil
 	case leftoverBackupPurge:
-		return false, s.retryBackupPurge(attemptCtx, inst)
+		opts.DeleteBackups = DeleteBackupsOption(true)
+		_, err := s.purgePendingBackups(attemptCtx, inst)
+		return err == nil, err
 	default:
 		return false, nil
 	}
