@@ -31,7 +31,6 @@ var superuserPsqlAllowed = map[string]string{
 	"server-go/internal/provisioner/docker_postgresql_memory_guard.go: psql -U postgres -v ON_ERROR_STOP=1":                           "ALTER SYSTEM only: no name to look up",
 	"server-go/internal/service/held_backup_documentdb.go: host=/var/run/postgresql user=postgres":                                    "pg_basebackup: a replication connection runs no SQL",
 	"server-go/internal/service/replica_promote.go: psql -U postgres":                                                                 "superuserPsql: its callers start the script with PinnedSearchPath",
-	"server-go/internal/service/restore_access.go: psql -U postgres -d <DatabaseName> -q -t -A -v ON_ERROR_STOP=1 -f -":               "postgresKeyRevokesSQL starts the script with PinnedSearchPath",
 }
 
 var (

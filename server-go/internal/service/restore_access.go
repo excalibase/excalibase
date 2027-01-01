@@ -214,19 +214,37 @@ func (s *ProvisioningService) applyKeyRevokes(ctx context.Context, inst *domain.
 	return revokedKeyLines(out)
 }
 
+// accessBatchLockLimit replaces the short lock limit of the pinned options, the last one named being the one that
+// counts. An error of this batch leaves the project offline, so it waits for a lock: an autovacuum cutting a table
+// shorter, or a batch still running for a server that was lost, holds one for a moment. Not without end, so that a
+// lock nobody releases ends in an error.
+const accessBatchLockLimit = "lock_timeout=5min"
+
+// accessBatchDurable has the batch answer only once what it did is on disk.
+const accessBatchDurable = "synchronous_commit=on"
+
 func (s *ProvisioningService) postgresAccessBatch(ctx context.Context, inst *domain.DatabaseInstance, script string) (string, error) {
 	// With no name psql would look in another database, find no keys and report success.
 	if inst.DatabaseName == "" {
 		return "", errors.New("the project has no database name on record")
 	}
-	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-d", inst.DatabaseName, "-q", "-t", "-A", "-v", psqlStopOnError, "-f", "-"}
-	switch {
-	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
-		return s.containerPsql(ctx, inst.Namespace, psql, script)
-	case s.k8sClient != nil:
-		return s.podPsql(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), psql, script)
+	onHost := inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil
+	if !onHost && s.k8sClient == nil {
+		return "", ErrCredentialRotationUnavailable
 	}
-	return "", ErrCredentialRotationUnavailable
+	// The database's owner may have attached settings that stop the batch (EXC-1451). It is sent once: a second
+	// run would no longer name the keys the first one revoked, and their tokens would stay valid.
+	pod := ""
+	if !onHost {
+		pod = inst.Infra.PostgresPrimaryPod()
+	}
+	version := probeServerVersionNum(ctx, s.roleSQLExecer(inst.Namespace, pod), inst.DatabaseName)
+	connection := conninfoWith(inst.DatabaseName, version, []string{accessBatchLockLimit, accessBatchDurable})
+	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-d", connection, "-q", "-t", "-A", "-v", psqlStopOnError, "-f", "-"}
+	if onHost {
+		return s.containerPsql(ctx, inst.Namespace, psql, script)
+	}
+	return s.podPsql(ctx, inst.Namespace, pod, psql, script)
 }
 
 // postgresAccessSessionSQL lets a batch write to a database left read only, with no trigger running in it.
