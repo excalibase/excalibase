@@ -108,6 +108,7 @@ var knownProjectWalks = []string{
 	"pause_announce.go AnnounceRecent",
 	"paused_backups_reconcile.go ReconcilePausedBackups",
 	"platform_schema_reconcile.go ReconcileProjectRoles",
+	"pod_slots.go podsOfOtherResumes",
 	"provisioning.go GetAllInstances",
 	"provisioning_create_recovery.go RecoverInterruptedCreates",
 	"provisioning_database.go RecoverInterruptedDatabaseAdds",

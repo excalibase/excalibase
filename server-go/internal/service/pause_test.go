@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -296,6 +297,28 @@ func TestPauseService_Resume_ProceedsWhenPodSlotsCannotBeRead(t *testing.T) {
 	}
 	if pauser.resumeCalls != 1 {
 		t.Errorf("resumeCalls = %d, want 1", pauser.resumeCalls)
+	}
+}
+
+type unlistedStore struct{ storage.InstanceStore }
+
+func (unlistedStore) FindAll() ([]*domain.DatabaseInstance, error) { return nil, errors.New("down") }
+
+// The other resumes cannot be listed: the resume still counts its own pods, and goes on when they fit.
+func TestAResumeGoesOnWhenTheOtherResumesCannotBeListed(t *testing.T) {
+	for free, want := range map[int64]error{10: nil, 1: ErrNoPodSlots} {
+		_, store, pauser, _ := setupPauseTest(t)
+		store.Create(&domain.DatabaseInstance{
+			ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
+			DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
+		})
+		svc := NewPauseService(PauseServiceConfig{Instances: unlistedStore{store},
+			Pausers: map[domain.DeploymentMode]provisioner.Pauser{domain.ModeK8s: pauser}})
+		svc.SetPodSlots(&fakePodSource{capacity: k8s.ClusterCapacity{AllocatablePods: free}}, nil)
+
+		if err := svc.Resume(context.Background(), "p1"); !errors.Is(err, want) {
+			t.Errorf("%d free: Resume = %v, want %v", free, err, want)
+		}
 	}
 }
 
