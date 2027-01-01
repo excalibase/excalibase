@@ -247,7 +247,7 @@ export function DeleteScheduledNowModal({ open, project, onClose, onConfirm, loa
       open={open}
       onClose={onClose}
       onConfirm={() => onConfirm(found.state === 'ready' ? { lastDatabase: !several } : {})}
-      title={several ? `Delete database ${several.self.name} now` : 'Delete now'}
+      title={several ? `Delete database ${several.self.name} now` : "Delete now"}
       message={several
         ? severalMessage(several, project.projectId, 'now')
         : `This permanently deletes "${project.projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`}
