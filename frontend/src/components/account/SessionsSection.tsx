@@ -82,7 +82,7 @@ export function SessionsSection() {
 
   return (
     <div className="space-y-3">
-      <p className="text-text-secondary text-sm">Browsers signed in to your account. Access keys are not listed here; manage them on the Access tokens page.</p>
+      <p className="text-text-secondary text-sm">Browsers signed in to your account. Access keys are not listed here; manage them on the Access keys page.</p>
       <ul>
         {load.sessions.map((session) => (
           <SessionRow key={session.id} session={session} busy={busy} onSignOut={() => void signOut(session.id)} />

@@ -246,6 +246,26 @@ describe('Danger zone', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/deletion/cancel'));
   });
 
+  test('a project scheduled for deletion says it once: the cards the server refuses are gone, and back after a cancel', async () => {
+    plane.config = { appHosting: true };
+    plane.routes['/projects/p1/shared-variables/'] = { projectId: 'p1', valuesVisible: true, canChange: true, max: 50, variables: [] };
+    const refused = ['/projects/p1/app-network', '/projects/p1/shared-variables/', '/projects/p1/cors'];
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    await settle();
+    for (const card of ['shared-variables-card', 'cors-origins-card', 'connect-section', 'minor-upgrade-card', 'cluster-settings-card', 'read-address-card']) {
+      expect(screen.queryByTestId(card), card).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByText(/scheduled for deletion/)).toHaveLength(1);
+    const urls = vi.mocked(api.get).mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => refused.some((path) => url.startsWith(path)))).toEqual([]);
+    expect(screen.getByTestId('cancel-deletion-btn')).toBeInTheDocument();
+    cleanup();
+    await open({ status: 'PAUSED' });
+    for (const card of ['shared-variables-card', 'cors-origins-card', 'connect-section', 'minor-upgrade-card', 'cluster-settings-card']) {
+      expect(await screen.findByTestId(card), card).toBeInTheDocument();
+    }
+  });
+
   test('a project waiting out its 7 days can be deleted now after typing its id, backups included', async () => {
     await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
     await userEvent.click(await screen.findByTestId('delete-now-btn'));

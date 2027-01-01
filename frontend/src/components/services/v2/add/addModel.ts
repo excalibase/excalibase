@@ -24,8 +24,12 @@ const ALL: readonly AddChoice[] = [
   { kind: 'sibling', label: 'Another database', detail: 'A second database in this project, with its own data and login. Next: engine and name.', cta: 'Continue' },
 ];
 
+// The server refuses every new service of a project waiting to be deleted.
+export const isScheduledForDeletion = (services: ProjectServices): boolean => services.project?.status === 'PENDING_DELETION';
+
 // Only what this install offers and this caller may create.
 export function addChoices(services: ProjectServices): AddChoice[] {
+  if (isScheduledForDeletion(services)) return [];
   const offered: Record<AddKind, boolean> = {
     database: services.canAdmin && services.project?.noDatabase === true && services.project.canAddDatabase === true,
     app: services.canDevelop && services.appHosting,
@@ -82,6 +86,9 @@ export interface Unavailable {
 // Why an old create link cannot open its dialog; null when it can.
 export function unavailableReason(kind: AddKind, services: ProjectServices): Unavailable | null {
   if (addChoices(services).some((choice) => choice.kind === kind)) return null;
+  if (isScheduledForDeletion(services)) {
+    return { testId: 'add-service-leaving', text: 'This project is scheduled for deletion, so nothing can be added to it. Cancel the deletion first.' };
+  }
   if (kind === 'database' && isAddingDatabase(services.project)) {
     return { testId: 'add-database-being-added', text: 'A database is already being added to this project.' };
   }
