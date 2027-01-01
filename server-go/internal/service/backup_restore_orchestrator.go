@@ -466,6 +466,10 @@ func (o *RestoreOrchestrator) StartSweeper(ctx context.Context, leader LeaderChe
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				// A stop may be there as well, and select takes either.
+				if ctx.Err() != nil {
+					return
+				}
 				o.sweepIfLeader(ctx, leader)
 			}
 		}

@@ -281,11 +281,11 @@ func (s *Service) StartSweeper(ctx context.Context, leader Leader, every time.Du
 	go func() {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
-		for {
+		// A stop and a tick may both be there, and select takes either: only this look keeps a stop from being passed over.
+		for ctx.Err() == nil {
 			s.sweepIfLeader(ctx, leader)
 			select {
 			case <-ctx.Done():
-				return
 			case <-ticker.C:
 			}
 		}
