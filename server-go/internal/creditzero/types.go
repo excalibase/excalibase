@@ -20,6 +20,10 @@ var ErrNotCredits = errors.New("not a service for credit to pause")
 // past its grace, or its owner suspended.
 var ErrNoLongerDue = fmt.Errorf("%w: the org is no longer due a credit pause", ErrNotCredits)
 
+// ErrNoPlace is a pause or resume that found the platform busy before it began: no failure of the
+// service, and the next pass asks again.
+var ErrNoPlace = errors.New("no place is free for it now")
+
 // Kinds of service the credit pauses.
 const (
 	KindDatabase = "database"
@@ -52,6 +56,10 @@ type Service struct {
 	// MemoryBytes is what the service reserves while it runs.
 	MemoryBytes int64
 	CreatedAt   time.Time
+}
+
+func (s Service) row() Paused {
+	return Paused{Kind: s.Kind, ProjectID: s.ProjectID, ContainerID: s.ContainerID, ServiceID: s.ServiceID, Name: s.Name}
 }
 
 // Holdings is the compute an org reserves, and the services of it that can be paused.
@@ -121,6 +129,9 @@ func (p Paused) Key() string {
 	return p.Kind + "/" + owner + "/" + p.ServiceID
 }
 
+// stale is a row with no job left: its service is not paused for credit, nor about to be.
+func (p Paused) stale() bool { return p.State == HoldReleased || p.State == HoldGone }
+
 // Store is what the enforcer reads and writes. Every time in it is the database clock.
 type Store interface {
 	Now(ctx context.Context) (time.Time, error)
@@ -146,8 +157,10 @@ type Store interface {
 type Workloads interface {
 	// Pause runs admitted under the service's own lease, just before it acts, and
 	// stops if it fails. It returns ErrNotCredits when it found the service not
-	// running, or not one to pause, and so changed nothing.
+	// running, or not one to pause, and so changed nothing, and ErrNoPlace when the
+	// platform was too busy to begin.
 	Pause(ctx context.Context, row Paused, admitted func() error) error
+	// Resume returns ErrNoPlace rather than wait for long.
 	Resume(ctx context.Context, row Paused) error
 }
 
