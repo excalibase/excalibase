@@ -14,12 +14,23 @@ const (
 	userAuditLimit   = 10
 )
 
+// accountWorkOpenSQL says whether the closing or the opening the account's standing asks for still goes on. The row alone
+// does not: a pass that found all done keeps it until keep_until, due then, with no error. Before that the row is due
+// sooner, held, or has an error; a release may also rest past keep_until before it starts an app again, and an app is owed
+// its start until it runs or is given up, also when the start is due and no server has taken it yet.
+const accountWorkOpenSQL = `EXISTS (SELECT 1 FROM due_work w WHERE w.project_id = u.id
+	        AND w.kind = CASE WHEN s.user_id IS NULL THEN 'account_open' ELSE 'account_close' END
+	        AND (w.lease_owner IS NOT NULL OR w.last_error <> '' OR w.due_at < w.keep_until
+	             OR (s.user_id IS NULL AND EXISTS (SELECT 1 FROM abuse_suspension_apps r
+	                 WHERE r.user_id = u.id AND r.start_after < 'infinity'))))`
+
 const userProfileSQL = `
 	SELECT u.id, u.email, u.username, u.role, ` + statusExpr + `, u.email_verified_at, u.created_at, u.last_login_at, u.last_login_ip,
 	       s.user_id IS NOT NULL, COALESCE(s.reason, ''), COALESCE(s.reason_code, ''), s.suspended_at,
 	       (SELECT count(*) FROM abuse_suspension_apps g JOIN apps p ON p.id = g.app_id AND p.status <> 'ACTIVE'
 	        AND NOT (p.status = 'PAUSED' AND COALESCE(p.doc->>'stoppedBy', '') = 'owner')
-	        WHERE g.user_id = u.id AND g.start_after = 'infinity')
+	        WHERE g.user_id = u.id AND g.start_after = 'infinity'),
+	       ` + accountWorkOpenSQL + `
 	FROM users u
 	LEFT JOIN abuse_suspensions s ON s.user_id = u.id
 	WHERE u.id = $1`
@@ -76,7 +87,7 @@ func (a *AdminConsole) readProfile(ctx context.Context, userID string, detail *a
 	profile := &detail.Profile
 	err := a.db.QueryRowContext(ctx, userProfileSQL, userID).Scan(
 		&profile.ID, &profile.Email, &profile.Username, &profile.Role, &profile.Status, &verified, &signedUp, &lastLogin, &lastIP,
-		&detail.Suspension.Suspended, &detail.Suspension.Reason, &detail.Suspension.ReasonCode, &suspendedAt, &detail.Suspension.AppsGivenUp)
+		&detail.Suspension.Suspended, &detail.Suspension.Reason, &detail.Suspension.ReasonCode, &suspendedAt, &detail.Suspension.AppsGivenUp, &detail.Suspension.Unfinished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return adminconsole.ErrUserNotFound
 	}
