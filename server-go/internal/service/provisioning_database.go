@@ -192,6 +192,9 @@ func (s *ProvisioningService) AddDatabase(ctx context.Context, projectID string,
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return nil, err
 	}
+	if err := s.refuseBesideDatabaseOf(ctx, projectID); err != nil {
+		return nil, err
+	}
 	// The caller waits for the answer but does not own the build or its lease.
 	ctx = context.WithoutCancel(ctx)
 	add, release, err := s.admitDatabaseAdd(ctx, projectID, req)
@@ -209,6 +212,9 @@ func (s *ProvisioningService) AddDatabase(ctx context.Context, projectID string,
 // named. A process that dies mid-build is recovered at the next start.
 func (s *ProvisioningService) AddDatabaseInBackground(ctx context.Context, projectID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return nil, err
+	}
+	if err := s.refuseBesideDatabaseOf(ctx, projectID); err != nil {
 		return nil, err
 	}
 	// The lease outlives this request, so it is not tied to the caller.
