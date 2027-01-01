@@ -164,6 +164,7 @@ describe('Lifecycle', () => {
   test('an active project can be paused', async () => {
     await open();
     await userEvent.click(screen.getByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/pause', expect.anything(), expect.anything()));
   });
 
@@ -197,6 +198,7 @@ describe('Lifecycle', () => {
     vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'Backup storage is full' } } });
     await open();
     await userEvent.click(screen.getByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     expect(await screen.findByTestId('lifecycle-error')).toHaveTextContent('Backup storage is full');
   });
 });

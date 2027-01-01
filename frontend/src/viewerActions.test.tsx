@@ -124,8 +124,8 @@ const button = (name: RegExp): Control => ['button', name];
 
 const CASES: readonly Case[] = [
   { name: 'patch upgrade', need: 'admin', node: <MinorUpgradeCard project={project} />, controls: [button(/upgrade to newest patch/i)] },
-  { name: 'pause', need: 'admin', node: <LifecycleCard project={project} />, controls: [button(/pause project/i)] },
-  { name: 'resume', need: 'admin', node: <LifecycleCard project={{ ...project, status: 'PAUSED' }} />, controls: [button(/resume project/i)] },
+  { name: 'pause', need: 'admin', node: <LifecycleCard project={project} />, controls: [button(/pause database/i)] },
+  { name: 'resume', need: 'admin', node: <LifecycleCard project={{ ...project, status: 'PAUSED' }} />, controls: [button(/resume database/i)] },
   { name: 'cancel deletion', need: 'owner', node: <DangerCard project={pendingDeletion} protectedFromDeletion={false} onDelete={() => {}} deleting={false} deleteError={null} />, controls: [button(/cancel deletion/i)] },
   { name: 'cancel deletion (database panel)', need: 'owner', node: <DangerZone project={pendingDeletion} protectedFromDeletion={false} onDelete={() => {}} deleting={false} deleteError={null} />, controls: [button(/cancel deletion/i)] },
   { name: 'API keys', need: 'developer', node: <SdkKeysV2 />, controls: [button(/generate key/i), button(/^revoke$/i)] },

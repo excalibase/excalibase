@@ -151,7 +151,8 @@ describe('Projects page', () => {
     mountWith({ projects: [] }, <ProjectsPage />);
     expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
     expect((await screen.findAllByRole('link', { name: /new project/i }))[0]).toHaveAttribute('href', '/provision');
-    expect(screen.getByText(/A paused project keeps its data/)).toBeInTheDocument();
+    expect(screen.getByText(/A paused project keeps its data/)).toHaveTextContent("Still counted in your usage: the database's disk; running apps, until you pause each one; the functions runtime, if the project has one.");
+    expect(screen.queryByText(/costs nothing/)).not.toBeInTheDocument();
   });
 
   test('uses no cluster wording', async () => {

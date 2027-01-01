@@ -1,12 +1,13 @@
-import { DELETION_CONTINUES, deletionUnfinished, pausedSentence, stoppedPartWay } from '../utils/pausedSentence';
+import { DELETION_CONTINUES, deletionUnfinished } from '../utils/pausedSentence';
 import { failureHeadline } from '../utils/stageLabels';
 import { ProvisionFailure } from '../components/shared/ProvisionFailure';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle, PauseCircle, PlayCircle } from 'lucide-react';
+import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api/client';
-import { useCancelDeletion, useDeprovisionDatabase, usePauseProject, useResumeProject, useSetDeletionProtection } from '../hooks/useProvisioning';
+import { useCancelDeletion, useDeprovisionDatabase, useSetDeletionProtection } from '../hooks/useProvisioning';
+import { LifecycleCard } from '../components/project/v2/settings/LifecycleCard';
 import { RestoreNotice } from '../components/RestoreNotice';
 import { useKnownSiblings } from '../api/projectDatabases';
 import { DeleteDatabaseModal } from '../components/containers/DeleteDatabaseModal';
@@ -211,7 +212,7 @@ export function SettingsPage() {
       </div>
       )}
 
-      <LifecycleSection project={project} />
+      <LifecycleCard project={project} />
       </>)}
 
       <DangerZone
@@ -235,65 +236,6 @@ export function SettingsPage() {
         legacyMessage={`This stops "${projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
         loading={deprovision.isPending}
       />
-    </div>
-  );
-}
-
-// Pause and resume; the pre-pause backup runs on the server.
-function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
-  const pauseProject = usePauseProject();
-  const resumeProject = useResumeProject();
-  const failure = pauseProject.error ?? resumeProject.error;
-  const stopped = stoppedPartWay(project);
-  return (
-    <div className="rounded-lg border border-border-primary bg-surface-card p-4" data-testid="lifecycle-section">
-      <h4 className="text-sm font-medium text-text-primary mb-2">Lifecycle</h4>
-      {(pauseProject.isPending || resumeProject.isPending) && (
-        <p className="text-xs text-text-secondary mb-3" data-testid="lifecycle-pending" role="status">
-          {pauseProject.isPending
-            ? 'Pausing: taking a backup, then stopping the database. This can take a few minutes.'
-            : 'Resuming: starting the database. This can take a few minutes.'}
-        </p>
-      )}
-      {failure && (
-        <p className="text-xs text-red-400 mb-3 break-words" data-testid="lifecycle-error" role="alert">
-          {projectOperationMessage(failure, 'The project could not be changed')}
-        </p>
-      )}
-      {project.status === 'PAUSED' || stopped !== undefined ? (
-        <>
-          <p className="text-xs text-text-secondary mb-3">
-            {stopped ?? pausedSentence(project)}
-            {project.lastActiveAt && (
-              <> Last active: {formatInstant(project.lastActiveAt)}.</>
-            )}
-          </p>
-          <button
-            onClick={() => resumeProject.mutate(project.projectId)}
-            disabled={resumeProject.isPending}
-            className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-gray-900 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-            data-testid="resume-project-btn"
-          >
-            {resumeProject.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlayCircle className="w-4 h-4" />}
-            Resume Project
-          </button>
-        </>
-      ) : (
-        <>
-          <p className="text-xs text-text-secondary mb-3">
-            Pause stops the database workload after taking a backup. Data persists; you can Resume anytime.
-          </p>
-          <button
-            onClick={() => pauseProject.mutate({ projectId: project.projectId })}
-            disabled={pauseProject.isPending || project.status !== 'ACTIVE'}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-gray-900 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-            data-testid="pause-project-btn"
-          >
-            {pauseProject.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PauseCircle className="w-4 h-4" />}
-            Pause Project
-          </button>
-        </>
-      )}
     </div>
   );
 }

@@ -115,10 +115,30 @@ test.describe('Project Pause / Resume', () => {
     // Listen before the click: a fast answer would be gone by the time a later waitForResponse looks.
     const paused = page.waitForResponse(`**/api/provision/${PROJECT}/pause`);
     await pauseBtn.click();
+    await page.getByRole('button', { name: 'Yes, pause' }).click();
     await paused;
     // The mutation hook fires; assert the POST body is the documented shape.
     const body = captured.body as { reason?: string } | undefined;
     expect(body?.reason).toBe('manual');
+  });
+
+  test('on a phone held sideways the title and both buttons of the question stay on the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await mockProjectStatus(page, { status: 'ACTIVE' });
+    await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', appHosting: true, features: {} } }));
+    await page.route(`**/api/projects/${PROJECT}/apps/`, (route) => route.fulfill({
+      json: Array.from({ length: 12 }, (_, i) => ({
+        id: `app-${i}`, projectId: PROJECT, name: `app-${i}`, image: 'x', port: 80, replicas: 1, tier: 'FREE', status: 'ACTIVE', version: 1,
+        env: [{ name: 'DB', kind: 'reference', reference: { sourceKind: 'database', sourceName: 'app', variable: 'DATABASE_URL' } }],
+      })),
+    }));
+    await page.goto(SETTINGS_URL);
+    await page.getByTestId('pause-project-btn').click();
+    const question = page.getByRole('dialog', { name: 'Pause this database?' });
+    await expect(question.getByRole('link', { name: 'app-0', exact: true })).toBeAttached();
+    for (const part of [question.getByRole('heading'), question.getByRole('button', { name: 'Cancel' }), question.getByRole('button', { name: 'Yes, pause' })]) {
+      await expect(part).toBeInViewport({ ratio: 1 });
+    }
   });
 
   test('PAUSED project shows Resume button + reason text + last-active', async ({ page }) => {
@@ -136,7 +156,7 @@ test.describe('Project Pause / Resume', () => {
     // The Pause button must NOT be visible when project is paused —
     // mutually exclusive UI.
     await expect(page.getByTestId('pause-project-btn')).not.toBeVisible();
-    await expect(page.getByText('This project is paused (idle).', { exact: false })).toBeVisible();
+    await expect(page.getByText('This database is paused (idle).', { exact: false })).toBeVisible();
     await expect(page.getByText('idle_7d', { exact: false })).toHaveCount(0);
   });
 

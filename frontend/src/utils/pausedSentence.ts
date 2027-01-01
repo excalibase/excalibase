@@ -21,12 +21,17 @@ export function stoppedPartWay({ status, canResume, failureMessage }: Pick<Datab
   return failureMessage ?? 'This project did not finish pausing. Resume the project to bring it back online.';
 }
 
-// What a paused project says of itself. A deletion that was asked for and not yet scheduled is finished by the platform.
+// What a paused database says of itself. A deletion that was asked for and not yet scheduled is finished by the platform.
 export function pausedSentence({ pauseReason, deletionScheduledAt }: Pick<DatabaseInstance, 'pauseReason' | 'deletionScheduledAt'>): string {
   if (pauseReason === 'deletion' && deletionScheduledAt) {
     return "This project's deletion is not finished yet; it goes on by itself. Resume the project to keep it.";
   }
   const words = pauseReasonWords(pauseReason);
   const because = words ? ` (${words})` : '';
-  return `This project is paused${because}. Click Resume to bring it back online.`;
+  return `This database is paused${because}. Click Resume to bring it back online.`;
 }
+
+// What a paused database's project still uses: the list of the pause card, and the one sentence of the projects page.
+export const STILL_COUNTS = ["The database's disk", 'Running apps, until you pause each one', 'The functions runtime, if the project has one'];
+const asPart = (item: string) => item.charAt(0).toLowerCase() + item.slice(1);
+export const STILL_COUNTS_SENTENCE = `Still counted in your usage: ${STILL_COUNTS.map(asPart).join('; ')}.`;

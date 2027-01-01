@@ -18,7 +18,7 @@ import { DangerZone } from '../../../pages/SettingsPage';
 import { DeleteDatabaseModal } from '../../containers/DeleteDatabaseModal';
 import { isDeletionProtected } from '../../../utils/deletionProtection';
 import { databaseSize } from '../../../utils/databaseSize';
-import { ConfirmModal } from '../../ui/ConfirmModal';
+import { PauseEffects, PauseQuestion } from '../../project/v2/settings/PauseDatabase';
 import { formatWhen } from '../../containers/appCopy';
 import { ToneBadge } from '../../containers/ContainerBits';
 import { databaseServiceStatus } from '../serviceStatus';
@@ -104,25 +104,6 @@ function LastBackup({ projectId }: { readonly projectId: string }) {
   );
 }
 
-const GOES_DOWN = [
-  'Every connection to the database',
-  'The GraphQL and REST API',
-  'Apps in this project that use DATABASE_URL will fail until you resume',
-  'Scheduled backups cannot run while paused',
-];
-const STAYS = ['All data and existing backups', 'Your keys, users and settings', 'Other services in the project'];
-
-function List({ title, items }: { readonly title: string; readonly items: readonly string[] }) {
-  return (
-    <div>
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">{title}</h4>
-      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-text-secondary">
-        {items.map((item) => <li key={item}>{item}</li>)}
-      </ul>
-    </div>
-  );
-}
-
 function PauseCard({ project }: { readonly project: DatabaseInstance }) {
   const { canAdmin, isLoading } = useProjectRole(project.projectId);
   const pause = usePauseProject();
@@ -151,12 +132,7 @@ function PauseCard({ project }: { readonly project: DatabaseInstance }) {
           ? 'The database is stopped. Your data and backups are kept. Resuming starts it again, which can take a few minutes.'
           : 'Pausing stops the database to save credits. A backup is taken first, and your data and backups are kept. Resuming takes a few minutes.')}
       </p>
-      {!paused && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <List title="What goes down" items={GOES_DOWN} />
-          <List title="What stays" items={STAYS} />
-        </div>
-      )}
+      {!paused && <PauseEffects />}
       {pausedForCredit && (
         <p className="text-sm text-amber-400">Paused because your credit is used up. It starts again by itself when credit is added. {addCreditText(supportEmail)}</p>
       )}
@@ -180,14 +156,7 @@ function PauseCard({ project }: { readonly project: DatabaseInstance }) {
       >
         <Icon className={busy ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden="true" /> {paused ? 'Resume database' : 'Pause database'}
       </button>
-      <ConfirmModal
-        open={asking}
-        onClose={() => setAsking(false)}
-        onConfirm={confirmPause}
-        title="Pause this database?"
-        message="Connections and the API stop until you resume. A backup is taken first and your data is kept."
-        confirmLabel="Yes, pause"
-      />
+      <PauseQuestion project={project} open={asking} onClose={() => setAsking(false)} onConfirm={confirmPause} />
       {!canAdmin && !isLoading && <p className="text-xs text-text-tertiary">Only an admin of this organization can do this. Ask an admin.</p>}
       {autoPauseDays > 0 && (
         <p className="text-xs text-text-tertiary">On this plan a database with no activity for {autoPauseDays} days is paused automatically.</p>

@@ -21,6 +21,7 @@ import { useProjectGate } from '../../hooks/useProjectGate';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
 import { listedProjects } from '../../utils/deletionState';
+import { STILL_COUNTS_SENTENCE } from '../../utils/pausedSentence';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
 import { APPS_STAGE, type Stage } from '../../utils/stage';
 
@@ -209,7 +210,7 @@ export function ProjectsPage() {
         }
       />
       <p className="max-w-2xl text-sm text-text-secondary">
-        A paused project keeps its data and costs nothing while idle. Resume it from here or from its settings page. Deleting a project removes its services, backups and keys after a 7-day grace period, and asks you to type the project name first.
+        A paused project keeps its data. {STILL_COUNTS_SENTENCE} Resume it from here or from its settings page. Deleting a project removes its services, backups and keys after a 7-day grace period, and asks you to type the project name first.
       </p>
     </div>
   );
