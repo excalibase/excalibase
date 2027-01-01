@@ -31,9 +31,10 @@ var goesWithout = func() map[string]string {
 			"replica_promote_async.go recordPromotionStart", "replica_promote_async.go recordPromotionFailure",
 			"replica_promote_async.go recordPromotionDone",
 		},
-		"handed to the pause, which calls it under its own lease":                    {"deletion_goes_on.go restoreServing"},
-		"one transaction of its own, refused for a protected project":                {"deletion_goes_on.go recordDeletionRequest"},
-		"a function's deploy; the delete stops the runtime once more after its mark": {"deno_runtime.go restartAndReconcile"},
+		"handed to the pause, which calls it under its own lease":                                     {"deletion_goes_on.go restoreServing"},
+		"one transaction of its own, refused for a protected project":                                 {"deletion_goes_on.go recordDeletionRequest"},
+		"staff's hand over of a stuck account: one transaction, refused while a project is scheduled": {"postgres_hand_over.go HandOverStuck"},
+		"a function's deploy; the delete stops the runtime once more after its mark":                  {"deno_runtime.go restartAndReconcile"},
 	} {
 		for _, way := range ways {
 			out[way] = reason
@@ -138,7 +139,7 @@ func (g *gate) spreadInStore(row map[*types.Func]bool) {
 func (g *gate) findActs(row map[*types.Func]bool) {
 	g.spreadInStore(row)
 	for f := range row {
-		if f.Exported() && f.Type().(*types.Signature).Recv() != nil {
+		if f.Pkg().Path() != ourModule+"internal/storage/postgres" || f.Exported() && f.Type().(*types.Signature).Recv() != nil {
 			g.acts[f] = true
 		}
 	}

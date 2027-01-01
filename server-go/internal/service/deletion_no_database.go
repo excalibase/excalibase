@@ -140,8 +140,8 @@ func (s *ProvisioningService) startAndDropRecord(ctx context.Context, projectID 
 }
 
 // holdBareDeletion takes the lease of a project whose deletion is recorded and reads it again; nil when it no longer is.
-func (s *ProvisioningService) holdBareDeletion(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
-	release, err := s.holdLifecycle(ctx, projectID)
+func (s *ProvisioningService) holdBareDeletion(ctx context.Context, projectID string, op ProjectOperation) (*domain.DatabaseInstance, func(), error) {
+	release, err := s.holdLifecycleFor(ctx, projectID, op)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -161,7 +161,7 @@ var recordedStopLimit = graceStopTimeout
 // in time, is given back.
 func (s *ProvisioningService) finishBareDeletion(ctx context.Context, projectID string) error {
 	ctx = watchLease(ctx)
-	inst, release, err := s.holdBareDeletion(ctx, projectID)
+	inst, release, err := s.holdBareDeletion(ctx, projectID, OperationDeletion)
 	if err != nil || inst == nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func refusedForGood(err error) bool {
 // dropBareDeletion takes back a recorded deletion that a cancelled account deletion asked for.
 func (s *ProvisioningService) dropBareDeletion(ctx context.Context, projectID string) error {
 	ctx = watchLease(ctx)
-	inst, release, err := s.holdBareDeletion(ctx, projectID)
+	inst, release, err := s.holdBareDeletion(ctx, projectID, OperationDeletionChange)
 	if err != nil || inst == nil {
 		return err
 	}

@@ -504,7 +504,11 @@ var busyWith = map[string]string{
 }
 
 func (s *ProvisioningService) refuseBusy(ctx context.Context, projectID string) error {
-	if inst, err := s.getInstanceBounded(ctx, projectID); err == nil && busyWith[inst.Status] != "" {
+	inst, err := s.getInstanceBounded(ctx, projectID)
+	if err == nil && (deletionRecorded(inst) || bareDeletionRecorded(inst)) {
+		return busyRefusal{ErrScheduledForDeletion.Error()}
+	}
+	if err == nil && busyWith[inst.Status] != "" {
 		return busyRefusal{fmt.Sprintf("This project is being %s. Try again when it is done", busyWith[inst.Status])}
 	}
 	return fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
