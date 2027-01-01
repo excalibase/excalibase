@@ -55,7 +55,7 @@ func (r *hourRig) playPair(c hourCase, both func(event string) string) {
 		r.another("c", "PAUSED")
 		r.quiet()
 	}
-	mustExec(r.t, r.store, `DELETE FROM usage_samples WHERE org_id IN ($1, $2)`, r.org, r.beside)
+	r.forgetTheSetup()
 	for _, events := range c.slots {
 		var turned []string
 		for _, event := range strings.Fields(events) {

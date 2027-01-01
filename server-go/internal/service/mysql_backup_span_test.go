@@ -92,7 +92,7 @@ func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 	const m, s = time.Minute, time.Second
 	lost := []loggedChange{{bears: 20 * m, made: 10 * m}, {bears: 11 * m, made: 11 * m}}
 	honest := []loggedChange{{bears: 10 * m, made: 10 * m}, {bears: 11 * m, made: 11 * m}}
-	big := []loggedChange{{bears: 10 * m, made: 10 * m, size: 40*mib - 19}, {bears: 11 * m, made: 11 * m}}
+	big := []loggedChange{{bears: 10 * m, made: 10 * m, size: 25*mib - 19}, {bears: 11 * m, made: 11 * m}}
 	for name, tc := range map[string]struct {
 		dated     func(key string) time.Time
 		lost, big []time.Duration
@@ -125,7 +125,7 @@ func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 func (p replayPath) requireTooLarge(t *testing.T, log []byte, wanted time.Duration, named ...time.Duration) {
 	t.Helper()
 	touched, err := p.ask(t, log, p.base.Add(wanted))
-	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "a single change of 40 MB") || touched {
+	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "a single change of 25 MB") || touched {
 		t.Fatalf("err %v, touched %v", err, touched)
 	}
 	if !strings.Contains(err.Error(), "You can restore to ") || !strings.HasSuffix(err.Error(), "Restoring exactly a backup is never limited this way.") {

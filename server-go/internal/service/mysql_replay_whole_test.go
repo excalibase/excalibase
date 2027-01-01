@@ -119,7 +119,7 @@ func replayPaths(dated ...func(key string) time.Time) []replayPath {
 			lab.files.dated = date
 			lab.restoreReady(t)
 			lab.ship(t)
-			lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(log)))
+			lab.files.put(lab.shipped()+"binlog.000004.gz", packedLog(string(log)))
 			_, err := lab.adapter.Restore(ctx, lab.source, restoreRequest(wantedAt(wanted)))
 			return lab.mock.Namespaces[restoredNS], err
 		}},
@@ -294,7 +294,7 @@ func TestMySQLInPlaceLeavesChangesOfTheBackupToTheSecondLook(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lab := newMySQLShipLab(t)
 			lab.ship(t)
-			lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(logSince(base, append([]loggedChange{tc.later}, after...)))))
+			lab.files.put(lab.shipped()+"binlog.000004.gz", packedLog(string(logSince(base, append([]loggedChange{tc.later}, after...)))))
 			target, err := lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, halfPastTwelve())
 			if !tc.first {
 				requireLostRefusal(t, err, base, tc.later.made)
@@ -330,7 +330,7 @@ func TestMySQLRefusalsNameOnlyTimesThatWorkForBothReasons(t *testing.T) {
 	lab.ship(t)
 	lab.files.put(k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))+bigRunKey,
 		mocoBinlogs(t, logSince(at(6, 0), []loggedChange{{bears: 370 * m, made: 10 * m}, {bears: 11 * m, made: 11 * m}})))
-	lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(logSince(at(12, 0), []loggedChange{{bears: day, made: -10 * m}, {bears: 5 * m, made: 5 * m}}))))
+	lab.files.put(lab.shipped()+"binlog.000004.gz", packedLog(string(logSince(at(12, 0), []loggedChange{{bears: day, made: -10 * m}, {bears: 5 * m, made: 5 * m}}))))
 	_, err = lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, domain.RestoreRequest{TargetTime: zoned(at(6, 30))})
 	requireLostRefusal(t, err, at(6, 0), 10*m)
 

@@ -20,6 +20,7 @@ func TestProbeOpensAMySQLRecordAsMySQL(t *testing.T) {
 	}
 	probe := NewVaultDatabaseProbe(&probeVault{creds: creds})
 	probe.timeout = time.Second
+	askOnce(probe)
 	err := probe.Probe(context.Background(), "dst")
 	if err == nil || !strings.Contains(err.Error(), "query restored database") {
 		t.Fatalf("err %v, want the MySQL query to have been tried", err)
