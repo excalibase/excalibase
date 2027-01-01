@@ -70,14 +70,14 @@ describe('add database form engines', () => {
     expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/mysql/catalog')).toBe(false);
   });
 
-  test('MySQL is marked Beta on its tile, and the sentence is said once it is chosen', async () => {
+  test('MySQL is marked Alpha on its tile, and the sentence is said once it is chosen', async () => {
     stub();
     await open();
-    const mysql = await screen.findByRole('button', { name: 'MySQL Beta' });
-    expect(screen.getByTestId('add-engine-POSTGRESQL')).not.toHaveTextContent('Beta');
-    expect(screen.queryByText('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.')).not.toBeInTheDocument();
+    const mysql = await screen.findByRole('button', { name: 'MySQL Alpha' });
+    expect(screen.getByTestId('add-engine-POSTGRESQL')).not.toHaveTextContent(/Alpha|Beta/);
+    expect(screen.queryByText('MySQL is in alpha, an early stage. Things can change, so do not keep important data in it yet. For production, we recommend Postgres. After one very large change, you can restore to a moment before it or to a backup taken after it.')).not.toBeInTheDocument();
     fireEvent.click(mysql);
-    expect(screen.getByRole('status')).toHaveTextContent('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
+    expect(screen.getByRole('status')).toHaveTextContent('MySQL is in alpha, an early stage. Things can change, so do not keep important data in it yet. For production, we recommend Postgres. After one very large change, you can restore to a moment before it or to a backup taken after it.');
   });
 
   test('only the chosen engine is pressed and styled as selected', async () => {

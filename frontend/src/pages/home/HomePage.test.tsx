@@ -241,9 +241,9 @@ describe('Recently visited widget, MySQL', () => {
     expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent(/^shop › Containers AlphaPostgres$/);
   });
 
-  test('marks a MySQL page Beta and leaves the others alone', () => {
+  test('marks a MySQL page Alpha and leaves the others alone', () => {
     render(<MemoryRouter><RecentlyVisitedWidget visits={[{ to: '/a', title: 'shop › Tables', kind: 'MySQL' }, { to: '/b', title: 'desk › Tables', kind: 'Postgres' }]} /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent('MySQL Beta');
-    expect(screen.getByRole('link', { name: /desk/ })).not.toHaveTextContent('Beta');
+    expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent('MySQL Alpha');
+    expect(screen.getByRole('link', { name: /desk/ })).not.toHaveTextContent(/Alpha|Beta/);
   });
 });

@@ -69,7 +69,7 @@ describe('DeployFunctionV2', () => {
     mount();
     expect(await screen.findByRole('heading', { level: 1, name: 'Deploy a function' })).toBeInTheDocument();
     expect(screen.getByText('Beta')).toBeVisible();
-    expect(screen.getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+    expect(screen.getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them. Test a change before you rely on it.');
   });
 
   test('an install with no function runtime says so and asks for nothing', async () => {
