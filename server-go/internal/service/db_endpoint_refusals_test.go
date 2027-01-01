@@ -35,9 +35,9 @@ func TestOpeningThePortOfAProjectOnItsWayOutNeedsAnActiveProject(t *testing.T) {
 	}
 }
 
-// When the owner's standing cannot be read (its second question, the creator's account), a change is refused
-// and the port that is already open stays open: a failed read is never a reason to cut customers off.
-func TestAnUnreadableCreatorStandingRefusesTheChangeAndLeavesThePortOpen(t *testing.T) {
+// When the standing of the organisation's owner, the one that counts for a public port, cannot be read, a change
+// is refused and the port that is already open stays open: a failed read is never a reason to cut customers off.
+func TestAnUnreadableOwnerStandingRefusesTheChangeAndLeavesThePortOpen(t *testing.T) {
 	h := newEndpointHarness(t, "ACTIVE")
 	h.withAllowList(true)
 	ctx := context.Background()
@@ -48,8 +48,9 @@ func TestAnUnreadableCreatorStandingRefusesTheChangeAndLeavesThePortOpen(t *test
 
 	instances := fakestore.NewInstances()
 	instances.Create(&domain.DatabaseInstance{ProjectID: endpointProject, OrgID: "org-a", OwnerID: "user-a", Status: "ACTIVE"})
-	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }).
-		WithSuspendedUsers(func(context.Context) (map[string]bool, error) { return nil, errors.New("users list unreadable") })
+	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) {
+		return nil, errors.New("owners' standing unreadable")
+	})
 	h.svc.SetOrgGuard(guard)
 
 	if _, err := h.svc.SetPublic(ctx, endpointProject, true); !errors.Is(err, orgguard.ErrCheckUnavailable) {
