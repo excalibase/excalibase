@@ -173,7 +173,7 @@ func endRequestsWith(ctx context.Context) func(*rest.Config) *rest.Config {
 	return func(config *rest.Config) *rest.Config {
 		config.Wrap(func(next http.RoundTripper) http.RoundTripper {
 			return requestFunc(func(req *http.Request) (*http.Response, error) {
-				if err := ctx.Err(); err != nil {
+				if err := timeOver(ctx); err != nil {
 					return nil, err
 				}
 				// Not cancelled on return: the answer's body is read after it.
@@ -184,6 +184,15 @@ func endRequestsWith(ctx context.Context) func(*rest.Config) *rest.Config {
 		})
 		return config
 	}
+}
+
+// timeOver is ctx.Err(), but a deadline that has passed counts at once: Helm
+// times its wait by itself and can give up before the timer of ctx has run.
+func timeOver(ctx context.Context) error {
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		<-ctx.Done()
+	}
+	return ctx.Err()
 }
 
 type requestFunc func(*http.Request) (*http.Response, error)

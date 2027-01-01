@@ -254,6 +254,36 @@ func TestUninstallHelmChart_APartThatStaysEndsWithTheCallersTime(t *testing.T) {
 	h.wantLeft(t, 0)
 }
 
+// lateContext ends a moment after its deadline, as a context does when its timer runs late.
+type lateContext struct {
+	deadline time.Time
+	done     chan struct{}
+}
+
+func (c lateContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c lateContext) Done() <-chan struct{}       { return c.done }
+func (c lateContext) Value(any) any               { return nil }
+
+func (c lateContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// Helm times its wait by itself, so it can give up before the caller's context has ended.
+func TestUninstallHelmChart_ADeadlineThatHasPassedCountsBeforeItsTimerRan(t *testing.T) {
+	h := newHelmCluster(t)
+	h.stays = true
+	late := lateContext{deadline: time.Now().Add(time.Second), done: make(chan struct{})}
+	time.AfterFunc(1500*time.Millisecond, func() { close(late.done) })
+	err := h.remove(late, t)
+	h.wantLeft(t, 1)
+	wantOutOfTime(t, err)
+}
+
 func TestUninstallHelmChart_ASilentClusterEndsWithTheSameTime(t *testing.T) {
 	for name, c := range map[string]struct {
 		silent string
