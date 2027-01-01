@@ -1,3 +1,4 @@
+import { isDeployInProgress } from '../../api/apps';
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
 import { restartableDeployId, SwitchBackButton, warmDeployId } from './SwitchBackButton';
 import { CanaryBanner } from './CanaryBanner';
@@ -152,6 +153,13 @@ function OutputBlock({
 export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
   const report = deploy.spec?.report;
   if (!report) return null;
+  if (report.imageRetry && isDeployInProgress(deploy.status)) {
+    return (
+      <p className="mt-3 text-sm text-text-secondary" data-testid="image-retry">
+        The image could not be fetched at the first try. It is being fetched again.
+      </p>
+    );
+  }
   const run = report.preDeploy;
   if (run?.status === 'running' && deploy.status === 'pending') {
     return (

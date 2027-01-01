@@ -4,17 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -250,30 +248,10 @@ func (r *Runner) start(ctx context.Context, buildID, step string) error {
 
 // pull fetches a build image; the refs are pinned by digest unless the operator mirrors them.
 func (r *Runner) pull(ctx context.Context, ref string) error {
-	stream, err := r.engine.ImagePull(ctx, ref, image.PullOptions{})
-	if err != nil {
+	if err := imagepull.Twice(ctx, r.engine, ref, ""); err != nil {
 		return fmt.Errorf("%w: pull %s: %v", sitebuilds.ErrImagePull, ref, err)
 	}
-	defer stream.Close()
-	decoder := json.NewDecoder(stream)
-	for {
-		var message struct {
-			Error       string `json:"error"`
-			ErrorDetail struct {
-				Message string `json:"message"`
-			} `json:"errorDetail"`
-		}
-		err := decoder.Decode(&message)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("%w: pull %s: %v", sitebuilds.ErrImagePull, ref, err)
-		}
-		if detail := strings.TrimSpace(message.Error + " " + message.ErrorDetail.Message); detail != "" {
-			return fmt.Errorf("%w: pull %s: %s", sitebuilds.ErrImagePull, ref, detail)
-		}
-	}
+	return nil
 }
 
 // readyToken is 128 random bits; the build step never sees it.

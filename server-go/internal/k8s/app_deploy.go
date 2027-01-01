@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -355,8 +356,8 @@ func (c *Client) applyCiliumPolicy(ctx context.Context, namespace string, desire
 	return nil
 }
 
-// These reasons never resolve on their own, so they fail the wait immediately
-// instead of waiting out the full timeout.
+// These reasons fail the wait immediately instead of waiting out the full timeout.
+// The pods come from settledPods, so a fetch that will be tried again is not among them.
 var badImageReasons = map[string]bool{
 	"ImagePullBackOff":           true,
 	"ErrImagePull":               true,
@@ -375,7 +376,8 @@ func (c *Client) WaitForAppRollout(ctx context.Context, namespace, name, deployI
 func (c *Client) waitForApp(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	applied := false
+	applied, fetchFailed := false, ""
+	waitCtx = OnImageRetry(waitCtx, func(why string) { fetchFailed = why })
 	err := wait.PollUntilContextCancel(waitCtx, appRolloutPollInterval, true, func(pollCtx context.Context) (bool, error) {
 		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(pollCtx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -400,6 +402,9 @@ func (c *Client) waitForApp(ctx context.Context, namespace, name, deployID strin
 	}
 	if !applied {
 		return fmt.Errorf("%w: %s never ran this deploy's workload within %s", ErrAppRollout, name, timeout)
+	}
+	if fetchFailed != "" {
+		return fmt.Errorf("%w: %s %s", ErrAppRollout, name, fetchFailed)
 	}
 	return fmt.Errorf("%w: %s did not become ready within %s", ErrAppRollout, name, timeout)
 }
@@ -478,15 +483,13 @@ func (c *Client) badPod(ctx context.Context, namespace string, dep *appsv1.Deplo
 		runtimeClass = *dep.Spec.Template.Spec.RuntimeClassName
 	}
 	now := time.Now()
-	for _, pod := range pods.Items {
-		if !hasOwner(pod.OwnerReferences, rs.UID) {
-			continue
-		}
+	own := slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return !hasOwner(pod.OwnerReferences, rs.UID) })
+	for _, pod := range c.settledPods(ctx, namespace, own) {
 		if reason, message, bad := podProblem(pod, runtimeClass, now); bad {
 			return reason, message, true
 		}
 		if awaitingProbe(pod, now) {
-			if reason, message, bad := probeRejection(pod, c.probeEvents(ctx, namespace, pod.Name), now); bad {
+			if reason, message, bad := probeRejection(pod, c.podEvents(ctx, namespace, pod.Name, eventUnhealthy), now); bad {
 				return reason, message, true
 			}
 		}

@@ -57,6 +57,29 @@ type Engine interface {
 	ImagePull(ctx context.Context, ref string, options image.PullOptions) (io.ReadCloser, error)
 }
 
+// againAfter is the pause before the second try of Twice.
+const againAfter = 3 * time.Second
+
+// Puller is the part of the Docker client one pull needs.
+type Puller interface {
+	ImagePull(ctx context.Context, ref string, options image.PullOptions) (io.ReadCloser, error)
+}
+
+// Twice pulls ref, and once more when the registry did not answer properly; a refusal is told at once (EXC-1549).
+func Twice(ctx context.Context, engine Puller, ref, registryAuth string) error {
+	err := pullOnce(ctx, engine, ref, registryAuth)
+	if err == nil || refusal(err) {
+		return err
+	}
+	log.Printf("imagepull: %s is pulled again after: %v", ref, err)
+	select {
+	case <-ctx.Done():
+		return err
+	case <-time.After(againAfter):
+	}
+	return pullOnce(ctx, engine, ref, registryAuth)
+}
+
 // Ensure makes sure the engine holds ref, pulling it when it does not and
 // trying up to attempts times, waiting pause between tries. A registry that
 // resets a connection is outside our code, so only the pull is retried.
@@ -66,7 +89,7 @@ func Ensure(ctx context.Context, engine Engine, ref string, attempts int, pause 
 	}
 	var last, previous error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		if last = pullOnce(ctx, engine, ref); last == nil {
+		if last = pullOnce(ctx, engine, ref, ""); last == nil {
 			if attempt > 1 {
 				log.Printf("imagepull: %s pulled on attempt %d after: %v", ref, attempt, previous)
 			}
@@ -114,13 +137,27 @@ func shortThrottle(err error) time.Duration {
 // worse: bad credentials, a missing image, and a registry that is throttling
 // for longer than shortThrottle waits.
 func permanent(err error) bool {
-	if errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) || errdefs.IsInvalidArgument(err) ||
-		errdefs.IsNotFound(err) || errdefs.IsResourceExhausted(err) {
-		return true
-	}
+	return errdefs.IsResourceExhausted(err) || throttled(strings.ToLower(err.Error())) || refusal(err)
+}
+
+func throttled(text string) bool {
+	return strings.Contains(text, "toomanyrequests") || strings.Contains(text, "too many requests")
+}
+
+// refusal is an answer of the registry that stays the same however often it is asked.
+func refusal(err error) bool {
+	return !throttled(strings.ToLower(err.Error())) && (errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) ||
+		errdefs.IsInvalidArgument(err) || errdefs.IsNotFound(err) || Refused(err.Error()))
+}
+
+// Refused says whether a failed pull's text is the registry's refusal: no such image, or no right to it.
+func Refused(text string) bool {
 	// A refused socket ("permission denied") is the local daemon, not a registry.
-	text := strings.ReplaceAll(strings.ToLower(err.Error()), "permission denied", "")
-	for _, marker := range []string{"toomanyrequests", "too many requests", "manifest unknown", "unauthorized", "denied", "name unknown"} {
+	text = strings.ReplaceAll(strings.ToLower(text), "permission denied", "")
+	if throttled(text) {
+		return false
+	}
+	for _, marker := range []string{"manifest unknown", "unauthorized", "denied", "name unknown", "forbidden", "not found", "no match for platform"} {
 		if strings.Contains(text, marker) {
 			return true
 		}
@@ -137,8 +174,8 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func pullOnce(ctx context.Context, engine Engine, ref string) error {
-	stream, err := engine.ImagePull(ctx, ref, image.PullOptions{})
+func pullOnce(ctx context.Context, engine Puller, ref, registryAuth string) error {
+	stream, err := engine.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: registryAuth})
 	if err != nil {
 		return err
 	}

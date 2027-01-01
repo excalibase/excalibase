@@ -589,7 +589,7 @@ func (s *AppDeployService) watchWith(ctx context.Context, deploy apphost.Deploy,
 		s.dropGapMeter(deploy.ID)
 		return
 	}
-	rolloutCtx, cancelCause := context.WithCancelCause(context.WithoutCancel(ctx))
+	rolloutCtx, cancelCause := context.WithCancelCause(s.notingImageRetries(context.WithoutCancel(ctx), &deploy))
 	cancel := func() { cancelCause(nil) }
 	entry := &activeRollout{deployID: deploy.ID, revision: deploy.Revision, cancel: cancel, done: make(chan struct{})}
 	deploy.Fenced = func() bool { return fenced(rolloutCtx) }

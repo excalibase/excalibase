@@ -99,6 +99,9 @@ func (b *buildJobs) Status(ctx context.Context, buildID string) (sitebuilds.RunS
 	if err != nil {
 		return sitebuilds.RunStatus{}, err
 	}
+	if pod != nil {
+		pod = &b.client.settledPods(ctx, b.namespace, []corev1.Pod{*pod})[0]
+	}
 	return interpretBuild(job, pod, b.kindOf), nil
 }
 
