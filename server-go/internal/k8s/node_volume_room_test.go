@@ -49,14 +49,14 @@ func seedLVMNodes(t *testing.T, c *Client, nodes ...*unstructured.Unstructured) 
 func TestNodeVolumeRoom_IsTheLargestVolumeEachServerCanTake(t *testing.T) {
 	c, _, _ := lvmRoomClient(lvmClass("tenant", map[string]string{"volgroup": "excalibase-tenants"}))
 	seedLVMNodes(t, c,
-		lvmNode("stg1", vgWithFree("excalibase-tenants", "35Gi"), vgWithFree("other", "400Gi")),
-		lvmNode("stg2", vgWithFree("excalibase-tenants", "49Gi")),
-		lvmNode("stg3", vgWithFree("excalibase-tenants", "40Gi")))
+		lvmNode("node-a", vgWithFree("excalibase-tenants", "32Gi"), vgWithFree("other", "400Gi")),
+		lvmNode("node-b", vgWithFree("excalibase-tenants", "46Gi")),
+		lvmNode("node-c", vgWithFree("excalibase-tenants", "41Gi")))
 	room, err := c.NodeVolumeRoom(context.Background(), "tenant")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int64{"stg1": 35 * gib, "stg2": 49 * gib, "stg3": 40 * gib}
+	want := map[string]int64{"node-a": 32 * gib, "node-b": 46 * gib, "node-c": 41 * gib}
 	for node, bytes := range want {
 		if room[node] != bytes {
 			t.Errorf("room[%s] = %d, want %d (only the class's volume group counts, the largest one)", node, room[node], bytes)
@@ -87,13 +87,13 @@ func pendingClaim(name, class, node, size string) *corev1.PersistentVolumeClaim 
 
 func TestNodeVolumeRoom_TakesOffClaimsAlreadyPlacedOnAServerButNotCreatedYet(t *testing.T) {
 	c, _, _ := lvmRoomClient(lvmClass("tenant", map[string]string{"volgroup": "vg"}),
-		pendingClaim("join", "tenant", "stg3", "30Gi"),
-		pendingClaim("elsewhere", "other-class", "stg3", "5Gi"),
+		pendingClaim("join", "tenant", "node-c", "30Gi"),
+		pendingClaim("elsewhere", "other-class", "node-c", "5Gi"),
 		pendingClaim("unplaced", "tenant", "", "5Gi"))
-	seedLVMNodes(t, c, lvmNode("stg3", vgWithFree("vg", "40Gi")))
+	seedLVMNodes(t, c, lvmNode("node-c", vgWithFree("vg", "40Gi")))
 	room, err := c.NodeVolumeRoom(context.Background(), "tenant")
-	if err != nil || room["stg3"] != 10*gib {
-		t.Fatalf("room = %v, %v; want 10Gi (40Gi less the 30Gi claim waiting on stg3)", room, err)
+	if err != nil || room["node-c"] != 10*gib {
+		t.Fatalf("room = %v, %v; want 10Gi (40Gi less the 30Gi claim waiting on node-c)", room, err)
 	}
 }
 

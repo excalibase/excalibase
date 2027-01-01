@@ -38,8 +38,8 @@ func TestOfTwoCreatesAtOnceOnlyWhatFitsIsApplied(t *testing.T) {
 		return disk
 	}
 	recorded(c, building("a"), building("b"))
-	seedLVMNodes(t, c, lvmNode("stg1", vgOf("50Gi", "50Gi")))
-	servers(t, c, server("stg1", corev1.NodeSpec{}))
+	seedLVMNodes(t, c, lvmNode("node-a", vgOf("50Gi", "50Gi")))
+	servers(t, c, server("node-a", corev1.NodeSpec{}))
 
 	var wait sync.WaitGroup
 	results := make([]error, 2)
@@ -69,8 +69,8 @@ func TestAPutBackClusterIsNotRefusedForRoom(t *testing.T) {
 	c, _, _ := lvmRoomClient(tenantLVMClass())
 	c.SetStorageReserver(&oneAtATime{})
 	recorded(c)
-	seedLVMNodes(t, c, lvmNode("stg1", vgOf("50Gi", "1Gi")))
-	servers(t, c, server("stg1", corev1.NodeSpec{}))
+	seedLVMNodes(t, c, lvmNode("node-a", vgOf("50Gi", "1Gi")))
+	servers(t, c, server("node-a", corev1.NodeSpec{}))
 
 	if err := c.applyClusterWithinBudget(context.Background(), "org-a", newDatabase("a")); err != nil {
 		t.Fatalf("a cluster put back: %v", err)

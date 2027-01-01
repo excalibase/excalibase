@@ -10,7 +10,7 @@ import (
 
 const (
 	staffUserID = "61182b6433221dc9062e5944a1056453"
-	staffReason = "t21x test grant: goodwill after the stg2 outage"
+	staffReason = "t21x test grant: goodwill after the node-b outage"
 )
 
 // statementLedger answers a month's statement with what the staff wrote.
@@ -45,7 +45,7 @@ func assertCustomerReadable(t *testing.T, where string, entries []Entry) {
 		for _, value := range entry.Details {
 			raw += " " + value.(string)
 		}
-		if strings.Contains(raw, staffUserID) || strings.Contains(raw, "t21x") || strings.Contains(raw, "stg2") {
+		if strings.Contains(raw, staffUserID) || strings.Contains(raw, "t21x") || strings.Contains(raw, "node-b") {
 			t.Errorf("%s: entry %d shows what the staff wrote: %q", where, entry.ID, raw)
 		}
 		if entry.Reason == "" {
@@ -75,7 +75,7 @@ func TestACustomerReadsAnAdminGrantAsExcalibaseWithAPlainReason(t *testing.T) {
 	if err := WriteStatementCSV(&csv, statement); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(csv.String(), staffUserID) || strings.Contains(csv.String(), "stg2") {
+	if strings.Contains(csv.String(), staffUserID) || strings.Contains(csv.String(), "node-b") {
 		t.Errorf("the statement download shows what the staff wrote: %s", csv.String())
 	}
 }
