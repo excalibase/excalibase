@@ -1,0 +1,12 @@
+import { cronJobs } from "@excalibase/server";
+
+// When to run, in UTC. Also: crons.daily("name", { hourUTC: 6, minuteUTC: 0 }, ...) and crons.cron("name", "0 6 * * 1", ...).
+const crons = cronJobs();
+crons.interval("every-5-minutes", { minutes: 5 }, { moduleName: "__FUNCTION_ID__", exportName: "default" }, { from: "schedule" });
+
+// Each run is listed in this function's logs. A run can happen twice, so make it safe to repeat.
+export default async (req: Request): Promise<Response> => {
+  const { args } = await req.json().catch(() => ({ args: {} }));
+  console.log("ran", JSON.stringify(args));
+  return Response.json({ ok: true });
+};

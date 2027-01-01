@@ -1,4 +1,5 @@
 import type { EdgeFile, EdgeFunction } from '../../../types/edgefn';
+import SCHEDULE_EXAMPLE from './scheduleExample.txt?raw';
 
 export const INDEX = 'index.ts';
 
@@ -7,6 +8,21 @@ export const DEFAULT_INDEX_TS = `export default async (req: Request): Promise<Re
   return Response.json({ message: \`Hello \${name}\` });
 };
 `;
+
+// The example lives in a file of its own, so the bundler's and the runtime's tests run the very text Studio offers.
+export const scheduleExample = (id: string): string => SCHEDULE_EXAMPLE.replaceAll('__FUNCTION_ID__', () => id.trim());
+
+export const isUntouched = (draft: Draft): boolean => draft.files.length === 1 && draft.files[0].content === DEFAULT_INDEX_TS;
+
+export const withScheduleExample = (draft: Draft): Draft => setContent(draft, 0, scheduleExample(draft.id));
+
+// The example's job calls this very function, so its name follows the ID, also after an edit; other code is left alone.
+const EXAMPLE_MARK = '// When to run, in UTC.';
+const ownJob = (id: string): string => `moduleName: "${id.trim()}"`;
+export const withId = (draft: Draft, id: string): Draft => ({
+  ...draft, id,
+  files: draft.files.map((f) => (f.content.includes(EXAMPLE_MARK) ? { ...f, content: f.content.replace(ownJob(draft.id), () => ownJob(id)) } : f)),
+});
 
 export interface Draft {
   readonly id: string;

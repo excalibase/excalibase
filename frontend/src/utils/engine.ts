@@ -42,3 +42,8 @@ export function hasMaintenanceWindow(project: { databaseType?: string; documentD
 // The backup kept after a MySQL database is deleted is a dump of that database alone. The app's users are in a database
 // of their own, which it does not read (EXC-1331).
 export const MYSQL_USERS_NOT_KEPT = "The kept backup does not hold your app's users and sign-in data. They are deleted for good.";
+
+// A function's schedule is stored in the project's Postgres database (DocumentDB is one too); MySQL has none yet.
+export function canSchedule(project: { databaseType?: string; noDatabase?: boolean } | undefined): boolean {
+  return project?.databaseType === 'POSTGRESQL' && project.noDatabase !== true;
+}
