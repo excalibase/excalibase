@@ -56,7 +56,7 @@ const (
 	// role, and only that role or a superuser may change them). The objects inside the platform schemas are left out by
 	// --exclude-schema, which names each schema exactly.
 	heldPgSkippedEntries = `^[0-9]+; [0-9]+ [0-9]+ (EVENT TRIGGER|PUBLICATION|DEFAULT ACL)|^[0-9]+; [0-9]+ [0-9]+ COMMENT - (EVENT TRIGGER|PUBLICATION)|` +
-		`^[0-9]+; [0-9]+ [0-9]+ (SCHEMA - |(ACL|COMMENT) - SCHEMA )(auth|excalibase|excalibase_cdc) [^ ]+$`
+		`^[0-9]+; [0-9]+ [0-9]+ (SCHEMA - |(ACL|COMMENT) - SCHEMA )(auth|excalibase|excalibase_cdc|excalibase_claim) [^ ]+$`
 	// heldPgTolerated matches the error lines a load may carry and still be whole.
 	heldPgTolerated = `role ".*" does not exist|already exists|must be owner of (extension|schema public)`
 	// heldMySQLRestoreBody reads the dump in binary mode, which turns off the client's own commands (\! and system) for
@@ -88,7 +88,7 @@ SELECT format('ALTER ROLE %I VALID UNTIL %L', :'login', (now() + interval '3 hou
 // keeps its own (auth data and the platform's tables are not part of a restore).
 const heldCDCSchema = "excalibase_cdc"
 
-var heldPlatformSchemas = []string{"auth", "excalibase", heldCDCSchema}
+var heldPlatformSchemas = []string{"auth", "excalibase", heldCDCSchema, "excalibase_claim"}
 
 // heldPgRestoreCommand loads a custom-format dump of size bytes into the new database, its objects owned by the app role.
 func heldPgRestoreCommand(inst *domain.DatabaseInstance, mark string, size int64) []string {

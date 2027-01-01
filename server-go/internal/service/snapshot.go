@@ -224,7 +224,8 @@ func pgDumpCommand(database, format string, req domain.SnapshotExportRequest) []
 		"--exclude-schema=auth", "--exclude-table=auth.*",
 		// The platform's own schemas, which a load cannot create (EXC-1334).
 		"--exclude-schema=excalibase", "--exclude-table=excalibase.*",
-		"--exclude-schema=excalibase_cdc", "--exclude-table=excalibase_cdc.*"}
+		"--exclude-schema=excalibase_cdc", "--exclude-table=excalibase_cdc.*",
+		"--exclude-schema=excalibase_claim", "--exclude-table=excalibase_claim.*"}
 	if req.SchemaOnly {
 		cmd = append(cmd, "--schema-only")
 	}
