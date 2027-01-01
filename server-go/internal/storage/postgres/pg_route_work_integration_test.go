@@ -499,6 +499,25 @@ func TestWhileTheDatabaseIsOlderOnlyNewClicksGoOn(t *testing.T) {
 	}
 }
 
+// The other due work of the same server claims under the same name and gets no answer. What it gives back is its own kind
+// only: the project's job stays with the server that runs it.
+func TestALostClaimOfOtherWorkLeavesARunningJobAlone(t *testing.T) {
+	r := routeStore(t)
+	r.mustStart("delete", "p", "o")
+	job := r.claimed("s#1", 8)[0]
+	away, cut := context.WithCancel(t.Context())
+	cut()
+	if _, err := r.ClaimDueWork(away, job.Owner, time.Now(), time.Minute, 8, []string{storage.DueBackup}); err == nil {
+		t.Fatal("the claim got its answer")
+	}
+	if got := r.one(`SELECT lease_owner || ' ' || attempts FROM due_work WHERE project_id = 'p'`); got != "s#1 1" {
+		t.Errorf("the running job has %q", got)
+	}
+	if ok, err := r.SaveRoute(t.Context(), job, nil); !ok || err != nil {
+		t.Errorf("its server cannot save any more: %v, %v", ok, err)
+	}
+}
+
 func TestFreeClaimAndOpenTooLong(t *testing.T) {
 	r := routeStore(t)
 	r.mustStart("pause", "stuck", "o1")

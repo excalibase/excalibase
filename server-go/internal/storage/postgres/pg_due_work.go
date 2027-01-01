@@ -61,9 +61,10 @@ func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, l
 	}
 	freeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	// When this fails too, the rows wait until their lease ends, as those of a dead server do.
+	// When this fails too, the rows wait until their lease ends, as those of a dead server do. Only the kinds asked for: another
+	// loop of this server may hold a row of its own kind under the same name.
 	_, freeErr := s.db.ExecContext(freeCtx, `UPDATE due_work SET lease_owner = NULL, lease_expires_at = NULL, attempts = GREATEST(attempts - 1, 0)
-		WHERE lease_owner = $1`, owner)
+		WHERE lease_owner = $1 AND ($2::text[] IS NULL OR kind = ANY($2))`, owner, kindFilter(kinds))
 	return nil, fmt.Errorf("claim due work: %w", errors.Join(err, freeErr))
 }
 
