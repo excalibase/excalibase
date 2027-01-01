@@ -5,6 +5,7 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,8 +40,8 @@ func deletionWrites(store *Store) map[string]func(*domain.DatabaseInstance) erro
 			return store.RecordDeletionRequest(row)
 		},
 		"the stop": func(row *domain.DatabaseInstance) error {
-			from := row.Status
-			row.Status, row.PauseReason = string(domain.StatusPausing), pauseReasonDeletion
+			from, at := row.Status, time.Now()
+			row.Status, row.PauseReason, row.DeletionScheduledAt = string(domain.StatusPausing), pauseReasonDeletion, &at
 			return store.UpdateIfStatus(row, from)
 		},
 		"the schedule": func(row *domain.DatabaseInstance) error {
@@ -211,5 +212,34 @@ func TestADeleteRefusedByItsProtectionLeavesTheBillRunning(t *testing.T) {
 	}
 	if !r.ended() {
 		t.Fatal("the database is being deleted and the bill runs on")
+	}
+}
+
+// Once a deletion is recorded the protection cannot be turned on, whoever asks and whatever was read: the deletion's
+// next write would take it off again. It can be turned off, and turned on again after the deletion was taken back.
+func TestTheProtectionIsNotTurnedOnOverARecordedDeletion(t *testing.T) {
+	store := testStore(t)
+	for _, status := range []domain.ProvisioningStage{domain.StatusPausing, domain.StatusPaused, domain.StatusPendingDeletion} {
+		t.Run(string(status), func(t *testing.T) {
+			row := lookedAt(t, store, "proj-recorded-"+strings.ToLower(strings.ReplaceAll(string(status), "_", "-")))
+			at := time.Now()
+			row.Status, row.PauseReason, row.DeletionScheduledAt = string(status), pauseReasonDeletion, &at
+			if err := store.Update(row); err != nil {
+				t.Fatal(err)
+			}
+			if err := protect(store, row.ProjectID); !errors.Is(err, storage.ErrProjectStatusChanged) || isOn(rowNow(t, store, row.ProjectID)) {
+				t.Fatalf("turned on: %v, protected %t; want it refused", err, isOn(rowNow(t, store, row.ProjectID)))
+			}
+			if err := store.WriteDeletionProtection(row.ProjectID, false, string(status)); err != nil {
+				t.Fatalf("turned off: %v", err)
+			}
+			row.Status, row.DeletionScheduledAt = string(domain.StatusPaused), nil
+			if err := store.Update(row); err != nil {
+				t.Fatal(err)
+			}
+			if err := protect(store, row.ProjectID); err != nil || !isOn(rowNow(t, store, row.ProjectID)) {
+				t.Fatalf("turned on after it was taken back: %v", err)
+			}
+		})
 	}
 }
