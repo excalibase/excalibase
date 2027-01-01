@@ -1218,14 +1218,14 @@ func (s *ProvisioningService) backupKeyPrefix() (string, bool) {
 	return s.backupPurger.DockerKeyPrefix(), true
 }
 
-// deletionSteps is the teardown order. NATS goes first so nothing
-// reconnects to a database that is about to disappear; the provisioner then
+// deletionSteps is the teardown order. NATS goes before the database, so nothing
+// reconnects to one that is about to disappear; the provisioner then
 // removes the database resources and waits them out; backups are purged only
 // once those resources are gone; the credentials that reach them are removed
 // last, and the row itself only after all of it.
 func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
-	steps := []deletionStep{}
-	// The public port stops answering before anything else is touched: a
+	steps := s.stopFirstSteps(deleteBackups)
+	// The public port stops answering before the database is touched: a
 	// teardown that then stalls must not leave an address the outside
 	// world can still dial into a half-removed project. The port goes into
 	// quarantine here, not back into the pool.

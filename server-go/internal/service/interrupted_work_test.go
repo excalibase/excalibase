@@ -265,30 +265,86 @@ func TestADeletionCutAtAnyStepIsScheduled(t *testing.T) {
 	}
 }
 
+// newStoppingGoesOnLab is that lab with apps to stop.
+func newStoppingGoesOnLab(t *testing.T) *goesOnLab {
+	t.Helper()
+	l := newGoesOnLab(t)
+	l.svc.SetProjectWorkloadStopper(&recordingStopper{pauser: &stoppingPauser{}})
+	return l
+}
+
+func (l *goesOnLab) runSteps(t *testing.T, steps []deletionStep) {
+	t.Helper()
+	for _, step := range steps {
+		if err := step.run(context.Background(), l.row(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A teardown is cut at each of its steps; another server removes the project within the first look.
 func TestATeardownCutAtAnyStepIsFinished(t *testing.T) {
-	l := newGoesOnLab(t)
-	steps := l.svc.deletionSteps(true)
-	if len(steps) < 4 {
-		t.Fatalf("only %d steps", len(steps))
+	steps := newStoppingGoesOnLab(t).svc.deletionSteps(true)
+	if len(steps) < 4 || steps[0].name != domain.DeletionStepStopWorkloads {
+		t.Fatalf("steps %v, want the stop of the apps and what follows it", stepNames(steps))
 	}
 	for i := range steps {
 		t.Run(steps[i].name, func(t *testing.T) {
-			l := newGoesOnLab(t)
+			l := newStoppingGoesOnLab(t)
 			yes := true
 			if _, err := l.svc.beginDeletionOf(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &yes}); err != nil {
 				t.Fatal(err)
 			}
-			for _, done := range l.svc.deletionSteps(true)[:i] {
-				if err := done.run(context.Background(), l.row(t)); err != nil {
-					t.Fatal(err)
-				}
-			}
+			l.runSteps(t, l.svc.deletionSteps(true)[:i])
 			w := NewInterruptedWork(l.store, l.pauses, l.pauses, l.svc)
 			w.now = func() time.Time { return time.Now().Add(20 * time.Second) }
 			w.RunOnce(context.Background())
 			if inst, _ := l.store.FindByProjectID(graceProject); inst != nil {
 				t.Fatalf("still there: %s at %q: %s", inst.Status, inst.DeletionStep, inst.DeletionError)
+			}
+		})
+	}
+}
+
+// dyingStopper ends its server inside the first stop; the stop of the server that goes on answers with err.
+type dyingStopper struct {
+	recordingStopper
+	err error
+}
+
+func (d *dyingStopper) StopProjectWorkloads(ctx context.Context, projectID string) error {
+	if _ = d.recordingStopper.StopProjectWorkloads(ctx, projectID); len(d.stops) == 1 {
+		runtime.Goexit()
+	}
+	return d.err
+}
+
+// The server stops while the project's apps are being stopped: the deletion is on record, and another server ends it
+// at its first look, also when it may no longer stop the apps because their namespace is going.
+func TestDeleteNowCutInTheStopIsFinished(t *testing.T) {
+	for name, second := range map[string]error{"stopped again": nil, "may not stop them": errors.New("forbidden: the namespace is being terminated")} {
+		t.Run(name, func(t *testing.T) {
+			l := newGoesOnLab(t)
+			stopper := &dyingStopper{recordingStopper: recordingStopper{pauser: &stoppingPauser{}}, err: second}
+			l.svc.SetProjectWorkloadStopper(stopper)
+			dead := make(chan struct{})
+			go func() {
+				defer close(dead)
+				_ = l.svc.DeleteNow(context.Background(), graceProject, DeprovisionOptions{})
+			}()
+			<-dead
+			if got := l.row(t).Status; got != string(domain.StatusDeleting) {
+				t.Fatalf("cut off in the stop the project reads %s, want DELETING: nobody would go on with it", got)
+			}
+
+			w := NewInterruptedWork(l.store, l.pauses, l.pauses, l.svc)
+			w.now = func() time.Time { return time.Now().Add(20 * time.Second) }
+			w.RunOnce(context.Background())
+			if inst, _ := l.store.FindByProjectID(graceProject); inst != nil {
+				t.Fatalf("still there: %s at %q: %s", inst.Status, inst.DeletionStep, inst.DeletionError)
+			}
+			if len(stopper.stops) != 2 {
+				t.Fatalf("stops %v, want one by each server", stopper.stops)
 			}
 		})
 	}
