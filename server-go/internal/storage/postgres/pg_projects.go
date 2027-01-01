@@ -445,13 +445,20 @@ func (w *projectWriter) UpdateDatabase(ctx context.Context, inst *domain.Databas
 	if err != nil {
 		return err
 	}
+	samples := w.store.samplesSteps(ctx, orgID)
 	if err := lockOrgProjectSlots(ctx, w.tx, orgID); err != nil {
 		return fmt.Errorf("lock the org before updating a database: %w", err)
 	}
 	if err := w.store.admitStatusChange(ctx, w.tx, orgID, inst); err != nil {
 		return err
 	}
-	return updateInstance(w.tx, inst, "")
+	if err := updateInstance(w.tx, inst, ""); err != nil {
+		return err
+	}
+	if samples {
+		w.store.sampleInStep(ctx, w.tx, orgID)
+	}
+	return nil
 }
 
 // lockOrgProjectSlots takes the per-org lock project creation and org deletion share.

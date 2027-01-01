@@ -282,7 +282,11 @@ func (r *hourRig) slot(events string) {
 		case "asleep", "awake":
 			r.logOf(project, what, second)
 		default:
-			r.step(project, what)
+			if lost, to, yes := strings.Cut(what, "-"); yes {
+				r.losing(lost, project, to)
+			} else {
+				r.step(project, what)
+			}
 		}
 		r.eventAt(second)
 	}

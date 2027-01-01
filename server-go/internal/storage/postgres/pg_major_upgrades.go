@@ -58,6 +58,9 @@ func (s *Store) UpdateMajorUpgrade(ctx context.Context, run *domain.MajorUpgrade
 		if err := mirrorContainer(tx, run.ProjectID); err != nil {
 			return err
 		}
+		if err := s.sampleFailedUpgrade(ctx, tx, run.ProjectID, project.Status); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

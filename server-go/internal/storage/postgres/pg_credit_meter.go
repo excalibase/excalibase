@@ -20,6 +20,7 @@ import (
 const (
 	pruneBatch            = 5000
 	postStepSampleTimeout = 30 * time.Second
+	tryOrgLockSQL         = `SELECT pg_try_advisory_xact_lock($1, hashtext($2))`
 )
 
 // MeterNow is the database clock; every slot and every billed hour is on it.
@@ -207,6 +208,8 @@ func (s *Store) sampleAfterStep(orgID string) {
 	select {
 	case slots <- struct{}{}:
 	default:
+		log.Printf("WARN: credit meter: no sample of %s after a step: too many are waiting; the next regular sample covers it", orgID)
+		metrics.CountCreditMeterEvent(metrics.CreditMeterDroppedPostStepSample)
 		return
 	}
 	go func() {
@@ -215,6 +218,7 @@ func (s *Store) sampleAfterStep(orgID string) {
 		defer cancel()
 		if err := s.sampleWhenFree(ctx, orgID); err != nil {
 			log.Printf("WARN: credit meter: sample after a step for %s: %v", orgID, err)
+			metrics.CountCreditMeterEvent(metrics.CreditMeterDroppedPostStepSample)
 		}
 	}()
 }
@@ -244,7 +248,7 @@ func (s *Store) trySampleOrg(ctx context.Context, orgID string) (bool, error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 	var free bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1, hashtext($2))`, planbudget.OrgLockSpace, orgID).Scan(&free); err != nil {
+	if err := tx.QueryRowContext(ctx, tryOrgLockSQL, planbudget.OrgLockSpace, orgID).Scan(&free); err != nil {
 		return false, fmt.Errorf("try the org lock for a usage sample: %w", err)
 	}
 	if !free {
@@ -267,44 +271,45 @@ func (s *Store) SetCreditAllowance(lookup func(tier string) (creditmeter.Allowan
 // service that ran at any point of the slot counts for all of it. The caller
 // holds the org lock.
 func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID string) error {
-	var metered bool
+	services, metered, err := s.sampleOpenSlot(ctx, q, orgID, applyAsleep)
+	if err != nil || !metered {
+		return err
+	}
+	settleClosedSlots(ctx, q, orgID, runningNow(services))
+	return nil
+}
+
+// sampleOpenSlot is the sample itself, without what closed slots still wait for. metered is false for an org without credit.
+func (s *Store) sampleOpenSlot(ctx context.Context, q planbudget.Querier, orgID string, sleep asleepReader) (services []planbudget.ServiceUse, metered bool, err error) {
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM credit_accounts WHERE org_id = $1)`, orgID).Scan(&metered); err != nil {
-		return fmt.Errorf("check the org is metered: %w", err)
+		return nil, false, fmt.Errorf("check the org is metered: %w", err)
 	}
 	if !metered {
-		return nil
+		return nil, false, nil
 	}
 	allowance, charged, err := s.orgAllowance(ctx, q, orgID)
 	if err != nil {
-		return err
+		return nil, true, err
 	}
-	var total, container, database planbudget.Size
-	var services []planbudget.ServiceUse
 	var unrecorded int
 	at, err := openSlotNow(ctx, q)
 	if err != nil {
-		return err
+		return nil, true, err
 	}
 	if charged {
-		if services, unrecorded, err = billableServices(ctx, q, orgID); err != nil {
-			return err
-		}
-		for _, service := range services {
-			total = total.Add(service.Size)
-			if creditmeter.TierOf(service.Kind) == creditmeter.TierContainer {
-				container = container.Add(service.Size)
-			} else {
-				database = database.Add(service.Size)
-			}
+		if services, unrecorded, err = billableServices(ctx, q, orgID, sleep); err != nil {
+			return nil, true, err
 		}
 	}
+	container, database := sizesByTier(services)
+	total := container.Add(database)
 	before, at, err := readOpenSlot(ctx, q, orgID, at)
 	if err != nil {
-		return err
+		return nil, true, err
 	}
 	breakdown, err := json.Marshal(joinSamples(before, services, at))
 	if err != nil {
-		return fmt.Errorf("write the sample breakdown: %w", err)
+		return nil, true, fmt.Errorf("write the sample breakdown: %w", err)
 	}
 	_, err = q.ExecContext(ctx, `
 		INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, breakdown,
@@ -327,16 +332,27 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 			database_cpu_milli     = GREATEST(usage_samples.database_cpu_milli, EXCLUDED.database_cpu_milli),
 			database_memory_bytes  = GREATEST(usage_samples.database_memory_bytes, EXCLUDED.database_memory_bytes),
 			database_disk_bytes    = GREATEST(usage_samples.database_disk_bytes, EXCLUDED.database_disk_bytes),
-			sampled_at   = now()`,
+			sampled_at   = GREATEST(usage_samples.sampled_at, now())`,
 		orgID, total.CPUMilli, total.MemoryBytes, total.DiskBytes, breakdown,
 		allowance.CPUMilli, allowance.MemoryBytes, allowance.DiskBytes, unrecorded,
 		container.CPUMilli, container.MemoryBytes, container.DiskBytes,
 		database.CPUMilli, database.MemoryBytes, database.DiskBytes)
 	if err != nil {
-		return fmt.Errorf("write the usage sample: %w", err)
+		return nil, true, fmt.Errorf("write the usage sample: %w", err)
 	}
-	settleClosedSlots(ctx, q, orgID, runningNow(services))
-	return nil
+	return services, true, nil
+}
+
+// sizesByTier is what the services add up to: the containers, and the databases.
+func sizesByTier(services []planbudget.ServiceUse) (container, database planbudget.Size) {
+	for _, service := range services {
+		if creditmeter.TierOf(service.Kind) == creditmeter.TierContainer {
+			container = container.Add(service.Size)
+		} else {
+			database = database.Add(service.Size)
+		}
+	}
+	return container, database
 }
 
 // orgAllowance is the allowance of the org's plan right now. A plan the meter does
@@ -364,7 +380,7 @@ func (s *Store) orgAllowance(ctx context.Context, q planbudget.Querier, orgID st
 
 // billableServices lists what the org's services reserve. A database whose size
 // was never recorded is billed at its plan's default size, not skipped, and counted.
-func billableServices(ctx context.Context, q planbudget.Querier, orgID string) ([]planbudget.ServiceUse, int, error) {
+func billableServices(ctx context.Context, q planbudget.Querier, orgID string, sleep asleepReader) ([]planbudget.ServiceUse, int, error) {
 	services, err := planbudget.OrgServices(ctx, q, orgID)
 	if err != nil {
 		return nil, 0, err
@@ -383,7 +399,10 @@ func billableServices(ctx context.Context, q planbudget.Querier, orgID string) (
 		log.Printf("WARN: credit meter: %s has no recorded size and is billed at its plan's default", service.ProjectID)
 		metrics.CountCreditMeterEvent(metrics.CreditMeterUnrecordedSize)
 	}
-	return stopBill(applyAsleep(ctx, q, orgID, services)), unrecorded, nil
+	if services, err = sleep(ctx, q, orgID, services); err != nil {
+		return nil, 0, err
+	}
+	return stopBill(services), unrecorded, nil
 }
 
 // stopBill ends the bill at the click and begins it when the database runs, however long the work in between waits: a

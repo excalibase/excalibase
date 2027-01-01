@@ -185,17 +185,30 @@ func deferCompute(services []planbudget.ServiceUse, tracked map[string]bool) []p
 	return services
 }
 
+// asleepReader defers the compute of the databases that have slept. applyAsleep never fails; requireAsleep does.
+type asleepReader func(ctx context.Context, q planbudget.Querier, orgID string, services []planbudget.ServiceUse) ([]planbudget.ServiceUse, error)
+
+// requireAsleep is applyAsleep for a sample that another one can replace: what cannot be read fails it, and nothing is
+// billed in full because of it.
+func requireAsleep(ctx context.Context, q planbudget.Querier, orgID string, services []planbudget.ServiceUse) ([]planbudget.ServiceUse, error) {
+	tracked, err := trackedProjects(ctx, q, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return deferCompute(services, tracked), nil
+}
+
 // applyAsleep defers the compute of every serverless database that has slept to
 // the slot's close. A state that cannot be read leaves every database billed in
 // full: an error never under-bills. The read runs under a savepoint, so a failed
 // read cannot abort the sample's transaction.
-func applyAsleep(ctx context.Context, q planbudget.Querier, orgID string, services []planbudget.ServiceUse) []planbudget.ServiceUse {
+func applyAsleep(ctx context.Context, q planbudget.Querier, orgID string, services []planbudget.ServiceUse) ([]planbudget.ServiceUse, error) {
 	tracked, err := underSavepoint(ctx, q, orgID, func() (map[string]bool, error) { return trackedProjects(ctx, q, orgID) })
 	if err != nil {
 		log.Printf("WARN: credit meter: %v; every database of %s is counted in full", err, orgID)
-		return services
+		return services, nil
 	}
-	return deferCompute(services, tracked)
+	return deferCompute(services, tracked), nil
 }
 
 // underSavepoint runs read so that its failure leaves the transaction usable.
