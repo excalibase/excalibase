@@ -24,6 +24,9 @@ type ContainerDatabaseAdder interface {
 	CreateBareProject(ctx context.Context, orgID, ownerID, name string) (*domain.ProvisioningResponse, error)
 }
 
+// A token limited to one project adds that project's first database, and no other.
+const errBoundTokenAddsFirstOnly = "a token bound to one project can only add the project's first database"
+
 const errDatabaseIDOnAdd = "this is a database id; add a database with its project's id"
 
 // SetDatabaseAdder wires the add-database route.
@@ -53,6 +56,10 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 // AddToContainer reads the database settings as the legacy add reads them and builds the database in
 // the container. A caller that prefers not to wait is answered 202 once the database is PROVISIONING.
 func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project) {
+	ctx, bound := r.Context(), false
+	if token := auth.GetToken(ctx); token != nil && token.ProjectID != "" {
+		ctx, bound = service.WithFirstDatabaseOnly(ctx), true
+	}
 	var req domain.ProvisioningRequest
 	statedTier, ok := decodeProvisioningRequest(w, r, &req)
 	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) {
@@ -64,24 +71,34 @@ func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Requ
 	}
 	ownerID := auth.GetUser(r.Context()).ID
 	if prefersRespondAsync(r) {
-		resp, err := h.svc.AddContainerDatabaseInBackground(r.Context(), container.ID, ownerID, req)
+		resp, err := h.svc.AddContainerDatabaseInBackground(ctx, container.ID, ownerID, req)
 		if err != nil {
 			notStarted()
-			writeAddDatabaseError(w, container.ID, err)
+			writeContainerAddError(w, container.ID, err, bound)
 			return
 		}
 		writeJSONStatus(w, http.StatusAccepted, shownOnce(r.Context(), resp, req.OwnerPassword))
 		return
 	}
-	resp, err := h.svc.AddContainerDatabase(r.Context(), container.ID, ownerID, req)
+	resp, err := h.svc.AddContainerDatabase(ctx, container.ID, ownerID, req)
 	if err != nil {
 		if !errors.Is(err, service.ErrAddStarted) {
 			notStarted()
 		}
-		writeAddDatabaseError(w, container.ID, err)
+		writeContainerAddError(w, container.ID, err, bound)
 		return
 	}
 	writeJSON(w, shownOnce(r.Context(), resp, req.OwnerPassword))
+}
+
+// writeContainerAddError answers a refused add; a token limited to one project that met a project already holding a
+// database is told why, whatever else the add would say.
+func writeContainerAddError(w http.ResponseWriter, containerID string, err error, bound bool) {
+	if bound && errors.Is(err, storage.ErrProjectHasDatabase) {
+		httpError(w, errBoundTokenAddsFirstOnly, http.StatusForbidden)
+		return
+	}
+	writeAddDatabaseError(w, containerID, err)
 }
 
 // ContainerAddFailure is why a project's last add of a database failed, as the caller may read it.

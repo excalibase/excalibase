@@ -107,3 +107,28 @@ func TestAddDatabaseRacesDeleteEmptyProject(t *testing.T) {
 		}
 	}
 }
+
+// Adds that may only be a project's first database, all at the same moment on an empty project: one goes in and
+// every other is told the project already holds one, whatever the budget would still admit.
+func TestFirstOnlyAddsAtOnceLetOneIn(t *testing.T) {
+	ctx := context.Background()
+	store, org := budgetOrg(t, 4000)
+	container := seedContainer(t, store, org)
+	steps := make([]func() error, 8)
+	for i := range steps {
+		id := "proj-first" + string(rune('a'+i))
+		steps[i] = func() error { return addFirst(store, container, building(id, org)) }
+	}
+	added := 0
+	for i, err := range race(steps) {
+		switch {
+		case err == nil:
+			added++
+		case !errors.Is(err, storage.ErrProjectHasDatabase):
+			t.Fatalf("add %d: %v, want the project to hold a database already", i, err)
+		}
+	}
+	if n, err := store.DatabasesInProject(ctx, container); err != nil || n != 1 || added != 1 {
+		t.Fatalf("%d adds went in and the project holds %d databases (%v), want 1 and 1", added, n, err)
+	}
+}

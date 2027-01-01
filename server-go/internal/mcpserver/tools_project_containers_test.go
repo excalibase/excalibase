@@ -155,20 +155,39 @@ func TestAddProjectDatabaseSurfacesTheRoutesAdminRefusal(t *testing.T) {
 	}
 }
 
-// A connection limited to one project cannot add a database or list the org's projects: the routes refuse a bound
-// token, and the tool does not send the request at all.
-func TestProjectLevelToolsRefuseAConnectionLimitedToOneProject(t *testing.T) {
+// A connection limited to one project cannot list the org's projects: the route refuses a bound token, and the
+// tool does not send the request at all.
+func TestListProjectContainersRefusesAConnectionLimitedToOneProject(t *testing.T) {
 	bound := writeCaller()
 	bound.Project = testContainer
 	routes, refused := containerSession(t, newFakeRoutes(), bound)
-	if !refused("add_project_database", map[string]any{"name": "main", "database_type": "POSTGRESQL"}) {
-		t.Error("a bound connection added a database")
-	}
 	if !refused("list_project_containers", map[string]any{}) {
 		t.Error("a bound connection listed the org's projects")
 	}
 	if len(routes.calls) != 0 {
 		t.Errorf("a bound connection reached the router: %v", routes.calls)
+	}
+}
+
+// A connection limited to one project adds a database to its own project, and only there: the route decides whether it
+// is the first; another project is refused before any request is sent.
+func TestABoundConnectionAddsADatabaseToItsOwnProjectOnly(t *testing.T) {
+	bound := writeCaller()
+	bound.Project = testContainer
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, containerRoute+"/databases", 202, addedDatabaseAnswer())
+	routes, refused := containerSession(t, routes, bound)
+	if refused("add_project_database", map[string]any{"database_type": "POSTGRESQL", "postgres_version": "17"}) {
+		t.Error("a bound connection could not add to its own project")
+	}
+	if len(routes.calls) != 1 {
+		t.Fatalf("calls = %v, want the one POST on its own project", routes.calls)
+	}
+	if !refused("add_project_database", map[string]any{"project_id": "prj-zzzzzzzzzzzz", "database_type": "POSTGRESQL", "postgres_version": "17"}) {
+		t.Error("a bound connection added to another project")
+	}
+	if len(routes.calls) != 1 {
+		t.Errorf("a refused call reached the router: %v", routes.calls)
 	}
 }
 
