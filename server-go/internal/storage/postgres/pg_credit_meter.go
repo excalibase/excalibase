@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/creditmeter"
@@ -280,6 +281,10 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	var total, container, database planbudget.Size
 	var services []planbudget.ServiceUse
 	var unrecorded int
+	at, err := openSlotNow(ctx, q)
+	if err != nil {
+		return err
+	}
 	if charged {
 		if services, unrecorded, err = billableServices(ctx, q, orgID); err != nil {
 			return err
@@ -293,7 +298,11 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 			}
 		}
 	}
-	breakdown, err := json.Marshal(services)
+	before, at, err := readOpenSlot(ctx, q, orgID, at)
+	if err != nil {
+		return err
+	}
+	breakdown, err := json.Marshal(joinSamples(before, services, at))
 	if err != nil {
 		return fmt.Errorf("write the sample breakdown: %w", err)
 	}
@@ -304,7 +313,7 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 		                           database_cpu_milli, database_memory_bytes, database_disk_bytes)
 		VALUES ($1, date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (org_id, slot_start) DO UPDATE SET
-			breakdown    = CASE WHEN EXCLUDED.cpu_milli >= usage_samples.cpu_milli THEN EXCLUDED.breakdown ELSE usage_samples.breakdown END,
+			breakdown    = EXCLUDED.breakdown,
 			cpu_milli    = GREATEST(usage_samples.cpu_milli, EXCLUDED.cpu_milli),
 			memory_bytes = GREATEST(usage_samples.memory_bytes, EXCLUDED.memory_bytes),
 			disk_bytes   = GREATEST(usage_samples.disk_bytes, EXCLUDED.disk_bytes),
@@ -326,7 +335,7 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	if err != nil {
 		return fmt.Errorf("write the usage sample: %w", err)
 	}
-	settleClosedSlots(ctx, q, orgID)
+	settleClosedSlots(ctx, q, orgID, runningNow(services))
 	return nil
 }
 
@@ -374,7 +383,37 @@ func billableServices(ctx context.Context, q planbudget.Querier, orgID string) (
 		log.Printf("WARN: credit meter: %s has no recorded size and is billed at its plan's default", service.ProjectID)
 		metrics.CountCreditMeterEvent(metrics.CreditMeterUnrecordedSize)
 	}
-	return applyAsleep(ctx, q, orgID, services), unrecorded, nil
+	return stopBill(applyAsleep(ctx, q, orgID, services)), unrecorded, nil
+}
+
+// stopBill ends the bill at the click and begins it when the database runs, however long the work in between waits: a
+// pause and a resume under way cost the database's disk only, a project waiting for its deletion nothing, a create
+// nothing for the database and its functions; apps that run already in such a project are paid. The compute of a pause
+// waits (nextRuns): it is paid if the database runs again before the slot is billed, so a pause that is given up
+// saves nothing. The room all this holds in the plan is another question (planbudget.ReservedDatabase).
+func stopBill(services []planbudget.ServiceUse) []planbudget.ServiceUse {
+	leaving, coming := map[string]bool{}, map[string]bool{}
+	for _, service := range services {
+		leaving[service.ProjectID] = leaving[service.ProjectID] || service.Waiting
+		coming[service.ProjectID] = coming[service.ProjectID] || service.Status == domain.StatusProvisioning
+	}
+	billed := slices.Clone(services)
+	for i := range billed {
+		ofDatabase := billed[i].Kind == planbudget.KindDatabase || billed[i].Kind == planbudget.KindFunctions
+		switch {
+		case leaving[billed[i].ProjectID], coming[billed[i].ProjectID] && ofDatabase:
+			billed[i].Size, billed[i].Full = planbudget.Size{}, nil
+		case billed[i].Status == string(domain.StatusPausing):
+			if billed[i].Full == nil {
+				full := billed[i].Size
+				billed[i].Full = &full
+			}
+			billed[i].Size.CPUMilli, billed[i].Size.MemoryBytes = 0, 0
+		case billed[i].Status == string(domain.StatusResuming):
+			billed[i].Size.CPUMilli, billed[i].Size.MemoryBytes, billed[i].Full = 0, 0, nil
+		}
+	}
+	return billed
 }
 
 // unrecordedDefault is what a database would reserve at its plan's default size.

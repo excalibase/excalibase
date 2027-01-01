@@ -106,21 +106,21 @@ func TestTheOpenSlotBillsOnlyTheDiskOfADatabaseThatHasSlept(t *testing.T) {
 // awake from 10:01 to 10:04:30 (4 minutes, rounded up), asleep again.
 func TestAClosedSlotBillsAwakeTimeAfterTheSampleMoment(t *testing.T) {
 	events := map[string][]stateEvent{"proj-serverless": {{"asleep", at(-time.Hour)}, {"awake", at(time.Minute)}, {"asleep", at(4*time.Minute + 30*time.Second)}}}
-	before, _ := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart.Add(-meterSlot), slotStart)
+	before, _ := settleServices(deferCompute(services(), map[string]bool{services()[0].ProjectID: true}), events, false, nil, slotStart.Add(-meterSlot), slotStart)
 	if before[0].Size != diskOnly {
 		t.Fatalf("the slot before bills %+v", before[0].Size)
 	}
-	got, added := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart, slotEnd)
+	got, owed := settleServices(deferCompute(services(), map[string]bool{services()[0].ProjectID: true}), events, false, nil, slotStart, slotEnd)
 	if want := scaleCompute(asleepFull, 4*time.Minute); got[0].Size != want || got[0].Full != nil {
 		t.Fatalf("billed %+v want %+v", got[0].Size, want)
 	}
-	if added.CPUMilli != 400 || added.MemoryBytes != got[0].Size.MemoryBytes {
-		t.Fatalf("added %+v", added)
+	if owed.CPUMilli != 400+500 || owed.MemoryBytes != got[0].Size.MemoryBytes+asleepFull.MemoryBytes {
+		t.Fatalf("both databases owe %+v", owed)
 	}
 	if got[1].Size != asleepFull {
 		t.Fatalf("always-on %+v", got[1].Size)
 	}
-	next, _ := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotEnd, slotEnd.Add(meterSlot))
+	next, _ := settleServices(deferCompute(services(), map[string]bool{services()[0].ProjectID: true}), events, false, nil, slotEnd, slotEnd.Add(meterSlot))
 	if next[0].Size != diskOnly {
 		t.Fatalf("the slot after bills %+v: the rounded stretch ended at 10:05", next[0].Size)
 	}
@@ -144,17 +144,17 @@ func TestAStretchAcrossSeveralSlotsBillsEachSlotItsPartAndTheWholeOnce(t *testin
 }
 
 func TestAnUnreadableStateSettlesTheWholeSlotAtFullSize(t *testing.T) {
-	got, added := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), nil, true, slotStart, slotEnd)
-	if got[0].Size != asleepFull || added.CPUMilli != asleepFull.CPUMilli {
-		t.Fatalf("billed %+v added %+v", got[0].Size, added)
+	got, owed := settleServices(deferCompute(services(), map[string]bool{services()[0].ProjectID: true}), nil, true, nil, slotStart, slotEnd)
+	if got[0].Size != asleepFull || owed.CPUMilli != 2*asleepFull.CPUMilli {
+		t.Fatalf("billed %+v, both owe %+v", got[0].Size, owed)
 	}
 }
 
 func TestASettledSlotIsNotSettledTwice(t *testing.T) {
 	events := map[string][]stateEvent{"proj-serverless": {{"awake", at(-time.Hour)}}}
-	once, first := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart, slotEnd)
-	_, second := settleServices(once, events, false, slotStart, slotEnd)
-	if first.CPUMilli != 500 || second.CPUMilli != 0 {
+	once, first := settleServices(deferCompute(services(), map[string]bool{services()[0].ProjectID: true}), events, false, nil, slotStart, slotEnd)
+	_, second := settleServices(once, events, false, nil, slotStart, slotEnd)
+	if first.CPUMilli != 500+500 || second != first {
 		t.Fatalf("first %+v, second %+v", first, second)
 	}
 }
@@ -219,8 +219,8 @@ func TestSettleSlotsWritesWhatTheClosedSlotWasAwakeFor(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"slot_start", "breakdown"}).AddRow(slotStart, deferred))
 	mock.ExpectQuery(`FROM serverless_state_log`).WillReturnRows(sqlmock.NewRows([]string{"project_id", "state", "at"}).
 		AddRow("proj-serverless", "asleep", at(-time.Hour)).AddRow("proj-serverless", "awake", at(time.Minute)).AddRow("proj-serverless", "asleep", at(4*time.Minute+30*time.Second)))
-	mock.ExpectExec(`UPDATE usage_samples`).WithArgs("org-1", slotStart, int64(400), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := settleSlots(context.Background(), db, "org-1"); err != nil {
+	mock.ExpectExec(`UPDATE usage_samples`).WithArgs("org-1", slotStart, int64(900), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := settleSlots(context.Background(), db, "org-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -233,7 +233,7 @@ func TestASlotThatCannotBeSettledFailsOnlyTheSettling(t *testing.T) {
 	mock.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`date_bin`).WillReturnError(errors.New("down"))
 	mock.ExpectExec(`ROLLBACK TO SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
-	settleClosedSlots(context.Background(), db, "org-1")
+	settleClosedSlots(context.Background(), db, "org-1", nil)
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
