@@ -656,9 +656,9 @@ func (s *Store) Delete(projectID string) error {
 
 	// The database row, then its container, as a member add locks them, so a delete and an add
 	// (or two sibling deletes) see one another instead of each missing the other.
-	var containerID sql.NullString
-	if err := tx.QueryRow(`SELECT container_id FROM database_instances WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&containerID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("lock the database row of %s: %w", projectID, err)
+	containerID, err := lockForDelete(tx, projectID)
+	if err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, containerID.String); err != nil {
 		return fmt.Errorf("lock the container of %s: %w", projectID, err)
