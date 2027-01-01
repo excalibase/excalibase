@@ -19,9 +19,7 @@ func protect(store *Store, projectID string) error {
 	if err != nil {
 		return err
 	}
-	on := true
-	row.DeletionProtection = &on
-	return store.UpdateIfStatus(row, row.Status)
+	return store.WriteDeletionProtection(row.ProjectID, true, row.Status)
 }
 
 // deletionWrites are the writes a deletion begins with, each given the row as it was read before.

@@ -24,3 +24,9 @@ func CheckNotProtected(projectID, status string, protected bool) error {
 type DeletionRequestRecorder interface {
 	RecordDeletionRequest(inst *domain.DatabaseInstance) error
 }
+
+// DeletionProtectionWriter switches the protection and writes nothing else, only while the project is in the status
+// it was read in.
+type DeletionProtectionWriter interface {
+	WriteDeletionProtection(projectID string, enabled bool, expected string) error
+}

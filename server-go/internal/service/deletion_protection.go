@@ -99,6 +99,9 @@ func admitRestoring(projectID, status string) error {
 }
 
 func (s *ProvisioningService) writeDeletionProtection(inst *domain.DatabaseInstance, enabled bool) error {
+	if narrow, ok := s.store.(storage.DeletionProtectionWriter); ok {
+		return narrow.WriteDeletionProtection(inst.ProjectID, enabled, inst.Status)
+	}
 	inst.DeletionProtection = &enabled
 	// Pinned to the status read, so a DELETE that scheduled the project in
 	// between is not written back over.

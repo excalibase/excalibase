@@ -121,6 +121,28 @@ func (s *Store) RecordDeletionRequest(inst *domain.DatabaseInstance) error {
 	return tx.Commit()
 }
 
+var _ storage.DeletionProtectionWriter = (*Store)(nil)
+
+// WriteDeletionProtection writes its own column alone, so a deletion recorded since the row was read stays recorded.
+// See storage.DeletionProtectionWriter.
+func (s *Store) WriteDeletionProtection(projectID string, enabled bool, expected string) error {
+	res, err := s.db.Exec(`
+		UPDATE database_instances SET deletion_protection = $2, updated_at = NOW()
+		WHERE project_id = $1 AND status = $3 AND status <> ALL($4)`,
+		projectID, enabled, expected, pq.Array(deletionStatuses))
+	if err != nil {
+		return fmt.Errorf("switch the deletion protection: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return s.explainRefusedUpdate(projectID, expected)
+	}
+	return nil
+}
+
 // refuseProtectedRow locks the row and refuses a deletion of a protected project that is not scheduled yet. The lock
 // makes the two clicks one after the other: either the protection stands and is seen here, or its write finds another
 // status.
