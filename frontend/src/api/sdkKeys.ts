@@ -30,8 +30,10 @@ export function displayPrefix(key: SdkKey): string {
 
 const keysPath = (projectId: string) => `/projects/${projectId}/sdk-keys/`;
 
-export function useSdkKeys(projectId: string) {
+// `anew` asks the server each time the page part opens, however fresh the list in the browser is.
+export function useSdkKeys(projectId: string, { anew = false }: { readonly anew?: boolean } = {}) {
   return useQuery({
+    refetchOnMount: anew ? 'always' : true,
     queryKey: ['sdk-keys', projectId],
     queryFn: async () => (await api.get<{ keys: SdkKey[] }>(keysPath(projectId))).data.keys,
   });

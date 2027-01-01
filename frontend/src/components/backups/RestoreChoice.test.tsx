@@ -1,18 +1,19 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RestoreForm } from './RestoreForm';
 import { useProjectRoom } from './useProjectRoom';
+import { api } from '../../api/client';
+import { toLocalInput } from '../../utils/zonedInstant';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('./useProjectRoom', () => ({ useProjectRoom: vi.fn() }));
 
-function renderForm() {
-  const client = new QueryClient();
+function renderForm(extra: Partial<Parameters<typeof RestoreForm>[0]> = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
     <QueryClientProvider client={client}>
-      <RestoreForm projectId="p1" initialMode="in_place" />
+      <RestoreForm projectId="p1" initialMode="in_place" {...extra} />
     </QueryClientProvider>,
   );
 }
@@ -63,5 +64,107 @@ describe('the choice of where to restore', () => {
 
     await userEvent.click(screen.getByRole('radio', { name: /A new project/ }));
     expect(screen.queryByTestId('restore-goes-back')).toBeNull();
+  });
+
+  // EXC-1546: a site that used a newer key was refused after the restore, and the box had named no number.
+  describe('names how many API keys go', () => {
+    const made = (...days: number[]) => vi.mocked(api.get).mockResolvedValue({ data: { keys: days.map((d) => ({ id: d, keyPrefix: 'a', keyType: 'secret', name: 'k', createdAt: `2026-12-0${d}T10:00:00Z` })) } } as never);
+    const note = () => screen.getByTestId('restore-goes-back');
+    const latestBackup = { id: 'b1', at: '2026-12-03T12:00:00Z' };
+
+    test.each([['Postgres', undefined], ['MySQL', 'mysql' as const]])('back to the latest backup, %s', async (_name, engine) => {
+      made(1, 4, 5);
+      renderForm({ latestBackup, engine });
+      await waitFor(() => expect(note()).toHaveTextContent('2 API keys made after the restore point are gone.'));
+      if (engine) expect(note()).not.toHaveTextContent('Realtime');
+      else expect(note()).toHaveTextContent('Realtime is on for the tables it was on for then.');
+    });
+
+    test('the number follows the chosen time', async () => {
+      made(1, 4, 5);
+      renderForm({ latestBackup });
+      await waitFor(() => expect(note()).toHaveTextContent('2 API keys made'));
+      fireEvent.change(screen.getByLabelText(/Target Time/), { target: { value: toLocalInput('2026-12-04T12:00:00Z') } });
+      expect(note()).toHaveTextContent('1 API key made after the restore point is gone.');
+      fireEvent.change(screen.getByLabelText(/Target Time/), { target: { value: toLocalInput('2026-12-06T12:00:00Z') } });
+      expect(note()).toHaveTextContent('No API key was made after the restore point, so none is lost.');
+      fireEvent.change(screen.getByLabelText(/Target Time/), { target: { value: '' } });
+      expect(note()).toHaveTextContent('2 API keys made after the restore point are gone.');
+    });
+
+    test('a backup chosen from the list counts from its own time, not from the latest', async () => {
+      made(1, 4, 5);
+      renderForm({ latestBackup, backupId: 'b0', backupAt: '2026-11-30T12:00:00Z' });
+      await waitFor(() => expect(note()).toHaveTextContent('Up to 3 API keys made after the restore point are gone.'));
+    });
+
+    test('a MySQL backup from the list is its start, so the number is exact', async () => {
+      made(1, 4, 5);
+      renderForm({ engine: 'mysql', backupId: 'b0', backupAt: '2026-11-30T12:00:00Z' });
+      await waitFor(() => expect(note()).toHaveTextContent(/^3 API keys made after the restore point are gone\./));
+    });
+
+    test('DocumentDB: the live collections are not in the database, so nothing is said of realtime', async () => {
+      made(1, 4, 5);
+      renderForm({ latestBackup, documentDb: true });
+      await waitFor(() => expect(note()).toHaveTextContent('2 API keys made after the restore point are gone.'));
+      expect(note()).not.toHaveTextContent('Realtime');
+    });
+
+    describe('claims no number, and never that none is lost', () => {
+      const SAFE = /^API keys made after the restore point are gone\./;
+      // The list as another page of this tab read it a moment ago: one old key.
+      const readBefore = () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+        client.setQueryData(['sdk-keys', 'p1'], [{ id: 1, keyPrefix: 'a', keyType: 'secret', name: 'k', createdAt: '2026-12-01T10:00:00Z' }]);
+        return client;
+      };
+
+      test('when the new read fails and an earlier list is there', async () => {
+        vi.mocked(api.get).mockRejectedValue(new Error('down'));
+        const client = readBefore();
+        renderForm({ latestBackup }, client);
+        expect(note()).toHaveTextContent(SAFE);
+        await waitFor(() => expect(client.getQueryState(['sdk-keys', 'p1'])?.status).toBe('error'));
+        expect(note()).toHaveTextContent(SAFE);
+      });
+
+      test('from a list under a minute old: it is asked again, and a key made since is counted', async () => {
+        made(1, 4);
+        renderForm({ latestBackup }, readBefore());
+        expect(note()).toHaveTextContent(SAFE);
+        await waitFor(() => expect(note()).toHaveTextContent('1 API key made after the restore point is gone.'));
+      });
+
+      test.each(['12026-12-04T12:00', '202612-12-04T12:00'])('while the typed year is too long (%s), and the box stays with what was typed', async (typed) => {
+        made(1, 4, 5);
+        renderForm({ latestBackup, confirmName: 'orders' });
+        await userEvent.type(screen.getByLabelText(/Type orders to confirm/), 'orders');
+        await waitFor(() => expect(note()).toHaveTextContent('2 API keys made'));
+        const time = screen.getByLabelText(/Target Time/);
+        fireEvent.change(time, { target: { value: typed } });
+        expect(note()).toHaveTextContent(SAFE);
+        expect(time).toHaveValue(typed);
+        expect(screen.getByLabelText(/Type orders to confirm/)).toHaveValue('orders');
+        fireEvent.change(time, { target: { value: toLocalInput('2026-12-04T12:00:00Z') } });
+        expect(note()).toHaveTextContent('1 API key made after the restore point is gone.');
+      });
+
+      test("when a key's time cannot be read", async () => {
+        vi.mocked(api.get).mockResolvedValue({ data: { keys: [{ id: 1, keyPrefix: 'a', keyType: 'secret', name: 'k', createdAt: '' }] } } as never);
+        const client = readBefore();
+        renderForm({ latestBackup }, client);
+        await waitFor(() => expect(client.getQueryData<{ createdAt: string }[]>(['sdk-keys', 'p1'])?.[0].createdAt).toBe(''));
+        expect(note()).toHaveTextContent(SAFE);
+      });
+    });
+
+    test('with no list or no known time it says that newer keys go, and claims no number', async () => {
+      vi.mocked(api.get).mockRejectedValue(new Error('down'));
+      renderForm({ latestBackup });
+      await waitFor(() => expect(api.get).toHaveBeenCalled());
+      expect(note()).toHaveTextContent('API keys made after the restore point are gone.');
+      expect(note()).not.toHaveTextContent(/\d|No API key/);
+    });
   });
 });

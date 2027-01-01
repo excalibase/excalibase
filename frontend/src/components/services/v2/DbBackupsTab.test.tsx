@@ -37,6 +37,13 @@ describe('backups tab', () => {
     expect(within(rows[1]).getByText(/2\.0 KB/)).toBeInTheDocument();
   });
 
+  // EXC-1546: a DocumentDB project's live collections are not in its database, so a restore leaves them as they are.
+  test.each([['Postgres', false], ['DocumentDB', true]])('the restore box of %s says what realtime does only where it goes back', async (_name, documentDb) => {
+    open({ documentDb });
+    const note = await screen.findByTestId('restore-goes-back');
+    expect(note.textContent?.includes('Realtime is on for the tables it was on for then.')).toBe(!documentDb);
+  });
+
   test('says so when there are no backups yet', async () => {
     plane.routes['/provision/p1/backup/list'] = { ...LIST, backups: [] };
     plane.routes['/provision/p1'] = database();
