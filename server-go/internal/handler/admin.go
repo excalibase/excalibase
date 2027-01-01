@@ -426,7 +426,7 @@ func (h *AdminHandler) clearDeletionProtection(inst *domain.DatabaseInstance) er
 	if domain.IsDeletionStatus(inst.Status) || inst.DeletionProtection == nil || !*inst.DeletionProtection {
 		return nil
 	}
-	return h.provSvc.SetDeletionProtection(inst.ProjectID, false)
+	return h.provSvc.UnprotectToDelete(inst.ProjectID)
 }
 
 func extractUserID(r *http.Request) string {
