@@ -18,6 +18,12 @@ function renderForm(extra: Partial<Parameters<typeof RestoreForm>[0]> = {}, clie
   );
 }
 
+// A half typed date as Chrome, Firefox and Safari report it: no value, no change event, only this mark.
+const halfType = (field: HTMLElement, half: boolean) => {
+  Object.defineProperty(field, 'validity', { configurable: true, value: { badInput: half } });
+  fireEvent.keyUp(field);
+};
+
 // The owner's rule: the two ways to restore differ in downtime and cost, and both are said before the choice.
 describe('the choice of where to restore', () => {
   beforeEach(() => vi.mocked(useProjectRoom).mockReturnValue({ full: false }));
@@ -37,6 +43,42 @@ describe('the choice of where to restore', () => {
     expect(second).toHaveAccessibleName(/A new project\s*No downtime\. A new project with its own database, counted and charged like any other\. Move your app over, then delete the old one\./);
     expect(second).toHaveAccessibleName(/Changes made in the old database after the restore point are not in the new one\./);
     expect(second).toHaveAccessibleName(/Needs a free project on your plan\./);
+  });
+
+  test('a year that is too long is said beside the field, and the restore waits for a right one', async () => {
+    renderForm({ initialMode: 'new_project' });
+    await userEvent.type(screen.getByLabelText(/New project name/), 'orders copy');
+    const time = screen.getByLabelText(/Target Time/);
+    fireEvent.change(time, { target: { value: '202612-12-04T12:00' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
+    expect(time).toHaveValue('202612-12-04T12:00');
+    expect(screen.getByRole('button', { name: 'Restore to Point in Time' })).toBeDisabled();
+
+    fireEvent.change(time, { target: { value: '2026-12-04T12:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/New project name/)).toHaveValue('orders copy');
+    expect(screen.getByRole('button', { name: 'Restore to Point in Time' })).toBeEnabled();
+  });
+
+  test.each(['in_place', 'new_project'] as const)('a half typed time never means the latest backup, %s', async (initialMode) => {
+    vi.mocked(api.get).mockResolvedValue({ data: { keys: [] } } as never);
+    renderForm({ initialMode, confirmName: 'orders', latestBackup: { id: 'b1', at: '2026-12-03T12:00:00Z' } });
+    await userEvent.type(screen.getByLabelText(initialMode === 'in_place' ? /Type orders to confirm/ : /New project name/), 'orders');
+    const button = screen.getByRole('button', { name: /Replace this project's data|Restore Latest Backup/ });
+    expect(button).toBeEnabled();
+    const time = screen.getByLabelText(/Target Time/);
+
+    halfType(time, true);
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
+    expect(button).toBeDisabled();
+    expect(screen.queryByText(/Goes back to the backup from/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/none is lost/)).not.toBeInTheDocument();
+    await userEvent.click(button);
+    expect(api.post).not.toHaveBeenCalled();
+
+    halfType(time, false);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(button).toBeEnabled();
   });
 
   test("a full plan is said in the server's words and number, and the server still decides", async () => {

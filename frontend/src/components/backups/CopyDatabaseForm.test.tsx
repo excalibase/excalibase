@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -33,6 +33,12 @@ function renderForm(props: Partial<Parameters<typeof CopyDatabaseForm>[0]> = {})
 }
 
 const submit = () => screen.getByRole('button', { name: /Copy database/i });
+
+// A half typed date as Chrome, Firefox and Safari report it: no value, no change event, only this mark.
+const halfType = (field: HTMLElement, half: boolean) => {
+  Object.defineProperty(field, 'validity', { configurable: true, value: { badInput: half } });
+  fireEvent.keyUp(field);
+};
 
 describe('CopyDatabaseForm', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -79,6 +85,36 @@ describe('CopyDatabaseForm', () => {
     expect(url).toBe('/provision/p1/backup/copy');
     expect(body.point).toBe('time');
     expect(new Date(body.targetTime).toISOString()).toBe(at);
+  });
+
+  test('a year that is too long is said beside the field, and the copy waits for a right one', async () => {
+    renderForm();
+    await userEvent.type(screen.getByLabelText(/New project name/i), 'then');
+    await userEvent.click(screen.getByRole('radio', { name: /time/i }));
+    const time = screen.getByLabelText(/Copy at/i);
+    fireEvent.change(time, { target: { value: '12026-12-04T12:00' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
+    expect(time).toHaveValue('12026-12-04T12:00');
+    expect(submit()).toBeDisabled();
+
+    fireEvent.change(time, { target: { value: '2026-12-04T12:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/New project name/i)).toHaveValue('then');
+    expect(submit()).toBeEnabled();
+  });
+
+  test('a half typed time is said beside the field, and is forgotten with it', async () => {
+    renderForm();
+    await userEvent.type(screen.getByLabelText(/New project name/i), 'then');
+    await userEvent.click(screen.getByRole('radio', { name: /time/i }));
+    halfType(screen.getByLabelText(/Copy at/i), true);
+    expect(screen.getByRole('alert')).toHaveTextContent(/not a complete date/);
+    expect(submit()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('radio', { name: /As it is now/i }));
+    expect(submit()).toBeEnabled();
+    await userEvent.click(screen.getByRole('radio', { name: /time/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   test('a MySQL copy at a time is bounded by the backup window', async () => {

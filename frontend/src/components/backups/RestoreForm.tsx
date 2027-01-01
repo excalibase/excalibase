@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useProvisioning';
 import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
+import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
 import { formatInstant, parseInstant } from '../../utils/instant';
 import { useSdkKeys, type SdkKey } from '../../api/sdkKeys';
@@ -201,13 +202,12 @@ function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
 }
 
 interface TargetTimeProps {
-  readonly value: string;
-  readonly onChange: (value: string) => void;
+  readonly time: ReturnType<typeof useTypedDate>;
   readonly mysql: boolean;
   readonly window?: RestoreWindow;
 }
 
-function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
+function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
   const bounds = mysql && window ? { min: toLocalInput(window.earliest), max: toLocalInput(window.latest) } : {};
   return (
     <div>
@@ -219,12 +219,12 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
         id="restore-target-time"
         type="datetime-local"
         step={1}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        {...time.field}
         className={inputClass}
         {...bounds}
       />
-      {value.trim() !== '' && !mysql && <p className="text-xs text-accent-primary mt-1">Point-in-Time Recovery mode enabled</p>}
+      {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
+      {time.value !== '' && !mysql && !time.problem && <p className="text-xs text-accent-primary mt-1">Point-in-Time Recovery mode enabled</p>}
     </div>
   );
 }
@@ -284,7 +284,8 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
   const [mode, setMode] = useState<RestoreMode>(initialMode);
   const [typedName, setTypedName] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
-  const [targetTime, setTargetTime] = useState('');
+  const time = useTypedDate();
+  const targetTime = time.value;
   const [confirmed, setConfirmed] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
 
@@ -297,14 +298,15 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
   const restoreJob = useRestoreJob(projectId, startedJobId);
   const result = restoreJob.data ?? restore.data;
   const running = restore.isPending || result?.status === RESTORE_RUNNING;
-  const isPitr = !backupId && targetTime.trim() !== '';
+  // A time that is only half typed is still a time: it never stands for the latest backup.
+  const isPitr = !backupId && (time.half || targetTime !== '');
   const inPlace = mode === 'in_place';
   const room = useProjectRoom(projectId);
   const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
   const nothingToGoBackTo = leftToLatest && latestBackup === null;
-  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.problem;
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -313,7 +315,6 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
 
   function submit() {
     setRefusal(null);
-    // datetime-local only yields a valid local time or ''.
     const at = backupId ? undefined : toZonedInstant(targetTime);
     const base: RestoreRequest = inPlace ? { mode: 'in_place', confirmReplace: true, targetTime: at } : { newProjectName, targetTime: at };
     const request: RestoreRequest = backupId ? { ...base, backupId } : base;
@@ -348,7 +349,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
           </div>
         )}
 
-        {!backupId && <TargetTimeField value={targetTime} onChange={setTargetTime} mysql={mysql} window={restoreWindow} />}
+        {!backupId && <TargetTimeField time={time} mysql={mysql} window={restoreWindow} />}
         {leftToLatest && latestBackup !== undefined && <LatestBackupNote latest={latestBackup} inPlace={inPlace} />}
 
         {inPlace && confirmName !== undefined && (
@@ -373,7 +374,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
         )}
       </div>
 
-      {inPlace && <GoesBackNote projectId={projectId} realtime={!mysql && !documentDb} during={!mysql && Boolean(backupId)} restorePoint={backupId ? backupAt : restorePointOf(targetTime, latestBackup?.at)} />}
+      {inPlace && <GoesBackNote projectId={projectId} realtime={!mysql && !documentDb} during={!mysql && Boolean(backupId)} restorePoint={backupId ? backupAt : restorePointOf(targetTime, isPitr ? undefined : latestBackup?.at)} />}
 
       {inPlace && (
         <p className="text-sm text-text-secondary">

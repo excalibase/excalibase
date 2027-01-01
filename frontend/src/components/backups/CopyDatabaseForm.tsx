@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useProvisioning';
 import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
+import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorMessage } from '../../utils/serverError';
 import { inputClass, type LatestBackup, type RestoreWindow } from './RestoreForm';
 import { formatInstant } from '../../utils/instant';
@@ -92,7 +93,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
   const copy = useCopyDatabase(projectId);
   const [name, setName] = useState('');
   const [point, setPoint] = useState<CopyPoint>('now');
-  const [targetTime, setTargetTime] = useState('');
+  const time = useTypedDate();
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const startedJobId = copy.data?.status === RESTORE_RUNNING ? copy.data.id : undefined;
@@ -108,7 +109,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
     setName('');
   }
   const atTime = point === 'time';
-  const ready = name.trim() !== '' && (!atTime || targetTime.trim() !== '');
+  const ready = name.trim() !== '' && (!atTime || (time.value !== '' && !time.problem));
   const bounds = engine === 'mysql' && restoreWindow
     ? { min: toLocalInput(restoreWindow.earliest), max: toLocalInput(restoreWindow.latest) }
     : {};
@@ -116,7 +117,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
   function submit() {
     setRefusal(null);
     const request: CopyRequest = atTime
-      ? { name: name.trim(), point, targetTime: toZonedInstant(targetTime) }
+      ? { name: name.trim(), point, targetTime: toZonedInstant(time.value) }
       : { name: name.trim(), point };
     copy.mutate(request, { onError: (e: unknown) => setRefusal(serverErrorMessage(e, 'The copy was not started')) });
   }
@@ -132,11 +133,12 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
           <label htmlFor="copy-name" className="text-xs text-text-secondary block mb-1">New project name *</label>
           <input id="copy-name" required aria-required="true" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. orders staging" className={inputClass} />
         </div>
-        <PointChoice point={point} onChange={setPoint} latest={latestBackup} />
+        <PointChoice point={point} onChange={(next) => { setPoint(next); time.forgetHalf(); }} latest={latestBackup} />
         {atTime && (
           <div>
             <label htmlFor="copy-target-time" className="text-xs text-text-secondary block mb-1">Copy at</label>
-            <input id="copy-target-time" type="datetime-local" step={1} value={targetTime} onChange={(e) => setTargetTime(e.target.value)} className={inputClass} {...bounds} />
+            <input id="copy-target-time" type="datetime-local" step={1} {...time.field} className={inputClass} {...bounds} />
+            {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
           </div>
         )}
         <p data-testid="copy-logins-note" className="text-xs text-text-tertiary">
