@@ -293,9 +293,20 @@ func writeSecretsUnavailable(w http.ResponseWriter, err error) {
 	httpError(w, msgSecretsUnavailable, http.StatusServiceUnavailable)
 }
 
-// writeSecretWriteFailure separates a vault failure (503) from a secret the
-// store refused (400, its message is meant for the customer).
+// writeSecretsBusy answers a change to a project's secrets or shared variables that another change kept waiting.
+// Nothing was written, and the same request goes through once the other one ends.
+func writeSecretsBusy(w http.ResponseWriter, message string) {
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
+	httpError(w, message, http.StatusServiceUnavailable)
+}
+
+// writeSecretWriteFailure separates a vault failure and a busy project (503)
+// from a secret the store refused (400, its message is meant for the customer).
 func writeSecretWriteFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, edgefn.ErrSecretsBusy) {
+		writeSecretsBusy(w, edgefn.ErrSecretsBusy.Error())
+		return
+	}
 	if errors.Is(err, edgefn.ErrSecretsUnavailable) {
 		writeSecretsUnavailable(w, err)
 		return

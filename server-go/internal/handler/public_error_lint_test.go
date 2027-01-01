@@ -92,7 +92,6 @@ var ownErrorTextBaseline = map[string]int{
 	"studio_email_change.go":         2,
 	"tier_config.go":                 1,
 	"trust_verify.go":                3,
-	"vault.go":                       1,
 }
 
 func isStaffFile(path string) bool {
