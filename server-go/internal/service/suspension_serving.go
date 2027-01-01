@@ -127,8 +127,8 @@ func (s *SuspendedEndpoints) Stop(ctx context.Context, projectID string) error {
 	return s.endpoints.Withdraw(ctx, inst)
 }
 
-// Restore publishes only what a running database serves; a paused project's
-// port comes back with its resume.
+// Restore publishes what an active or failed database serves; a paused
+// project's port comes back with its resume.
 func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) error {
 	if _, running, err := s.running(ctx, projectID); err != nil || !running {
 		return err
@@ -150,17 +150,25 @@ func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) erro
 	return s.endpoints.Publish(ctx, inst)
 }
 
-// running is the project when it is servable and active: the only state whose
-// port an unsuspend publishes. A paused project's port comes back with its resume.
+// running is the project when it is servable and its port may be published. A paused project's port comes back with
+// its resume.
 func (s *SuspendedEndpoints) running(ctx context.Context, projectID string) (*domain.DatabaseInstance, bool, error) {
 	inst, ok, err := s.gate.servable(ctx, projectID)
 	if err == nil && ok && domain.IsBetweenStates(inst.Status) {
 		return nil, false, apphost.ErrProjectNotYet
 	}
-	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
+	if err != nil || !ok || !keepsItsPort(inst) {
 		return nil, false, err
 	}
 	return inst, true, nil
+}
+
+// keepsItsPort is an active project, and a failed one on Kubernetes: a failed upgrade leaves the database and its
+// public setting, the port is only a Service that waits for the database, and a project without the setting gets none.
+// On a single host publishing starts the container, which for a failed project may be stopped on purpose.
+func keepsItsPort(inst *domain.DatabaseInstance) bool {
+	return inst.Status == string(domain.StatusActive) ||
+		(inst.Status == string(domain.StageFailed) && modeOf(inst) == domain.ModeK8s)
 }
 
 func (s *SuspendedEndpoints) project(projectID string) (*domain.DatabaseInstance, error) {
