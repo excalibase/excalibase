@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -199,7 +198,7 @@ func (c *Client) applyAppHostRoute(ctx context.Context, namespace string, worklo
 	if err := c.applyAppIngress(ctx, namespace, ingress); err != nil {
 		return err
 	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return RetryOnConflict(func() error {
 		return c.applyUnstructured(ctx, CertificateGVR, namespace, cert, "app certificate")
 	})
 }

@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -167,7 +166,7 @@ func (c *Client) GrowAppDisk(ctx context.Context, namespace, appID string, gener
 		if err := c.requireClaimGrowth(ctx, claim, *claim.Spec.StorageClassName, quantity.Value()-held); err != nil {
 			return err
 		}
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return RetryOnConflict(func() error {
 			current, err := claims.Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				return fmt.Errorf("read app disk: %w", err)

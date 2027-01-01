@@ -8,7 +8,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 )
 
 // appPausedRouteAnnotation marks an app's Service while the edge answers the paused page for it.
@@ -29,7 +28,7 @@ func (c *Client) pageAppServices(ctx context.Context, namespace, selector string
 		return fmt.Errorf("list app services: %w", err)
 	}
 	for _, name := range namesOf(list.Items) {
-		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		err := RetryOnConflict(func() error {
 			svc, err := services.Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				return err

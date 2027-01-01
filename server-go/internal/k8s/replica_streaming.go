@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/util/retry"
 )
 
 // What a read replica needs on its source to stream (EXC-956): a login with the REPLICATION attribute, a
@@ -322,7 +321,7 @@ func (c *Client) applyStreamingSecret(ctx context.Context, spec ReplicaStreaming
 }
 
 func (c *Client) changeSourceCluster(ctx context.Context, spec ReplicaStreamingSpec, change func(*unstructured.Unstructured) (bool, error)) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return RetryOnConflict(func() error {
 		cluster, err := c.GetCRD(ctx, CNPGClusterGVR, spec.SourceNamespace, spec.SourceCluster)
 		if err != nil {
 			return fmt.Errorf("read the source cluster: %w", err)
