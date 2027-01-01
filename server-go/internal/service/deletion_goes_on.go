@@ -94,10 +94,13 @@ func (s *ProvisioningService) scheduleRecordedDeletions(ctx context.Context, lis
 		if ctx.Err() != nil {
 			return
 		}
-		if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
+		finish := s.scheduleRecordedDeletion
+		if bareDeletionRecorded(inst) {
+			finish = s.finishBareDeletion
+		} else if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
 			continue
 		}
-		if err := s.scheduleRecordedDeletion(ctx, inst.ProjectID); err != nil && !errors.Is(err, ErrProjectOperationRunning) {
+		if err := finish(ctx, inst.ProjectID); err != nil && !errors.Is(err, ErrProjectOperationRunning) {
 			log.Printf("deletion sweep: schedule the recorded deletion of %s: %v", inst.ProjectID, err)
 		}
 	}

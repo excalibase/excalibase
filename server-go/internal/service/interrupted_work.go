@@ -128,7 +128,7 @@ func (w *InterruptedWork) due(inst *domain.DatabaseInstance) bool {
 // has scheduled yet.
 func isInterruptedDeletion(inst *domain.DatabaseInstance) bool {
 	return inst.Status == string(domain.StatusDeleting) && inst.DeletionError == "" ||
-		inst.Status == string(domain.StatusPaused) && deletionRecorded(inst)
+		inst.Status == string(domain.StatusPaused) && deletionRecorded(inst) || bareDeletionRecorded(inst)
 }
 
 func (w *InterruptedWork) finish(ctx context.Context, inst *domain.DatabaseInstance) {
@@ -168,6 +168,9 @@ func (w *InterruptedWork) finish(ctx context.Context, inst *domain.DatabaseInsta
 func (s *ProvisioningService) FinishInterruptedDeletion(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if inst.Status == string(domain.StatusPaused) {
 		return s.scheduleRecordedDeletion(ctx, inst.ProjectID)
+	}
+	if bareDeletionRecorded(inst) {
+		return s.finishBareDeletion(ctx, inst.ProjectID)
 	}
 	now := s.deletionClock()
 	return s.DeprovisionWithOptions(ctx, inst.ProjectID, DeprovisionOptions{dueAt: &now})

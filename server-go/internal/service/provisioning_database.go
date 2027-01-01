@@ -270,6 +270,10 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 	if !inst.NoDatabase {
 		return nil, fmt.Errorf("%w: %s", storage.ErrProjectHasDatabase, inst.ProjectID)
 	}
+	// Its namespace is about to go: the database would be built into it.
+	if bareDeletionRecorded(inst) {
+		return nil, fmt.Errorf("%w: %s", storage.ErrProjectDeleting, inst.ProjectID)
+	}
 	if inst.DeploymentMode != domain.ModeK8s {
 		return nil, ErrNoDatabaseNeedsKubernetes
 	}

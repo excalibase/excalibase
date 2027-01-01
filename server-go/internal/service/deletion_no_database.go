@@ -42,14 +42,142 @@ func (s *ProvisioningService) scheduleWithoutDatabase(ctx context.Context, proje
 	if err := s.refuseBeforeTheStop(ctx, inst); err != nil {
 		return nil, err
 	}
-	var scheduled *domain.DatabaseInstance
-	if inst, err = s.stopAndRead(ctx, projectID); err == nil {
-		scheduled, err = s.scheduleHeld(ctx, inst, opts)
+	if err := s.recordBareDeletion(ctx, inst, opts); err != nil {
+		return nil, err
 	}
-	if err != nil && leaseLost(ctx) == nil {
-		s.restoreServing(ctx, projectID)
+	scheduled, err := s.stopAndSchedule(ctx, projectID, opts)
+	if err != nil {
+		return nil, s.giveBareDeletionBack(ctx, projectID, err)
 	}
-	return scheduled, err
+	return scheduled, nil
+}
+
+// bareDeletionRecorded reports a project without a database whose deletion is on record and not yet scheduled: it
+// reads ACTIVE, since there is nothing to pause. InterruptedWork finishes it when its server is lost.
+func bareDeletionRecorded(inst *domain.DatabaseInstance) bool {
+	return awaitsNoWork(inst) && inst.PauseReason == PauseReasonDeletion && inst.DeletionScheduledAt != nil
+}
+
+// StopsForDeletion reports a project that reads ACTIVE while it is being stopped for its deletion.
+func StopsForDeletion(inst *domain.DatabaseInstance) bool { return bareDeletionRecorded(inst) }
+
+// recordBareDeletion writes the deletion down before anything stops.
+func (s *ProvisioningService) recordBareDeletion(ctx context.Context, inst *domain.DatabaseInstance, opts DeprovisionOptions) error {
+	now := s.deletionClock()
+	at := now.UTC()
+	inst.PauseReason, inst.DeletionScheduledAt = PauseReasonDeletion, &at
+	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
+	inst.UpdatedAt = &domain.FlexTime{Time: now}
+	return whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusActive)) })
+}
+
+// stopAndSchedule stops a recorded project and begins its grace period.
+func (s *ProvisioningService) stopAndSchedule(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
+	inst, err := s.stopAndRead(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.scheduleHeld(ctx, inst, opts)
+}
+
+// giveBareDeletionBack starts what ran and takes the record away, in this order: a server lost in between leaves the
+// record, and the deletion is finished. So is one that cannot be taken back, and one of an account being deleted.
+func (s *ProvisioningService) giveBareDeletionBack(ctx context.Context, projectID string, cause error) error {
+	if leaseLost(ctx) != nil || ctx.Err() != nil {
+		return cause
+	}
+	goesOn := fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, cause)
+	if pauses, ok := s.deletionPauser.(*PauseService); ok && pauses.accountIsLeaving(projectID) {
+		return goesOn
+	}
+	// What failed may have changed the copy in hand.
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		log.Printf("ERROR: read %s to take its deletion back: %v", projectID, err)
+		return goesOn
+	}
+	// Scheduled after all. A record alone may be gone while the apps are down: the owner's own change wrote over it.
+	if !awaitsNoWork(inst) {
+		return cause
+	}
+	if err := s.startAndDropRecord(ctx, projectID); err != nil {
+		log.Printf("ERROR: take the deletion of %s back: %v", projectID, err)
+		return goesOn
+	}
+	return cause
+}
+
+// startAndDropRecord starts what ran, then reads the project once more: starting takes a while, and the write is the
+// whole row.
+func (s *ProvisioningService) startAndDropRecord(ctx context.Context, projectID string) error {
+	s.restoreServing(ctx, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil || !bareDeletionRecorded(inst) {
+		return err
+	}
+	inst.PauseReason = ""
+	forgetDeletionRequest(inst)
+	inst.UpdatedAt = &domain.FlexTime{Time: s.deletionClock()}
+	return whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusActive)) })
+}
+
+// holdBareDeletion takes the lease of a project whose deletion is recorded and reads it again; nil when it no longer is.
+func (s *ProvisioningService) holdBareDeletion(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
+	release, err := s.holdLifecycle(ctx, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	inst, err := foundProject(s.store, projectID)
+	if err != nil || !bareDeletionRecorded(inst) {
+		release()
+		return nil, func() {}, err
+	}
+	return inst, release, nil
+}
+
+// recordedStopLimit bounds the stop of a recorded deletion: the pass that finishes it has other projects to see to. A
+// variable so that tests need not wait it out.
+var recordedStopLimit = graceStopTimeout
+
+// finishBareDeletion ends a recorded deletion whose server was lost. One refused for good, or whose apps do not stop
+// in time, is given back.
+func (s *ProvisioningService) finishBareDeletion(ctx context.Context, projectID string) error {
+	ctx = watchLease(ctx)
+	inst, release, err := s.holdBareDeletion(ctx, projectID)
+	if err != nil || inst == nil {
+		return err
+	}
+	defer release()
+	if err := s.refuseBeforeTheStop(ctx, inst); err != nil {
+		if refusedForGood(err) {
+			return s.giveBareDeletionBack(ctx, projectID, err)
+		}
+		return err
+	}
+	deleteBackups := inst.DeletionDeleteBackups
+	stopCtx, cancel := context.WithTimeout(ctx, recordedStopLimit)
+	defer cancel()
+	if _, err := s.stopAndSchedule(stopCtx, projectID, DeprovisionOptions{DeleteBackups: &deleteBackups}); err != nil {
+		return s.giveBareDeletionBack(ctx, projectID, err)
+	}
+	return nil
+}
+
+// refusedForGood tells a refusal from a question nobody could answer just now.
+func refusedForGood(err error) bool {
+	var held *storage.AppsNamespaceHeldError
+	return errors.Is(err, ErrDeletionProtected) || errors.As(err, &held)
+}
+
+// dropBareDeletion takes back a recorded deletion that a cancelled account deletion asked for.
+func (s *ProvisioningService) dropBareDeletion(ctx context.Context, projectID string) error {
+	ctx = watchLease(ctx)
+	inst, release, err := s.holdBareDeletion(ctx, projectID)
+	if err != nil || inst == nil {
+		return err
+	}
+	defer release()
+	return s.startAndDropRecord(ctx, projectID)
 }
 
 // stopAndRead stops the project for its deletion and reads it again: its owner may have protected it meanwhile, and

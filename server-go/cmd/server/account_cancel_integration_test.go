@@ -307,3 +307,37 @@ func TestCancel_InTheMiddleOfALongWait(t *testing.T) {
 		t.Fatalf("%d more backups after the cancel", w.backups.triggers-tried)
 	}
 }
+
+// A project without a database records its deletion while it reads ACTIVE. Its server was lost right then: a cancel
+// takes the record back, and without one the deletion is finished.
+func TestCancel_OfAProjectWithoutADatabaseWhoseServerWasLost(t *testing.T) {
+	lost := func(t *testing.T) *cancelWorld {
+		w := newCancelWorld(t)
+		if _, err := w.pg.DB().Exec(`UPDATE database_instances SET no_database = true WHERE project_id = $1`, leaverDB); err != nil {
+			t.Fatal(err)
+		}
+		w.askToLeave()
+		inst, at := w.row(), time.Now().UTC()
+		inst.PauseReason, inst.DeletionScheduledAt = service.PauseReasonDeletion, &at
+		if err := w.pg.Update(inst); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	t.Run("cancelled", func(t *testing.T) {
+		w := lost(t)
+		w.cancel()
+		w.later()
+		w.inUseWithNoDeletion()
+		if reason := w.row().PauseReason; reason != "" {
+			t.Fatalf("still says %q", reason)
+		}
+	})
+	t.Run("not cancelled", func(t *testing.T) {
+		w := lost(t)
+		w.prov.RunDueDeletions(context.Background())
+		if inst := w.row(); inst.Status != string(domain.StatusPendingDeletion) {
+			t.Fatalf("status %s, want PENDING_DELETION", inst.Status)
+		}
+	})
+}

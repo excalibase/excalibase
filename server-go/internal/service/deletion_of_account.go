@@ -167,5 +167,8 @@ func (s *ProvisioningService) cancelAccountsDeletion(ctx context.Context, projec
 		_, err := resumer.StartResumeDroppingDeletion(ctx, projectID, nil)
 		return err
 	}
+	if err == nil && inst != nil && bareDeletionRecorded(inst) {
+		return s.dropBareDeletion(ctx, projectID)
+	}
 	return s.cancelDeletion(ctx, projectID, protect)
 }
