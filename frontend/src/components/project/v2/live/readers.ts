@@ -28,6 +28,12 @@ export function readersOf(doc: PermissionDocument | undefined, table: string): R
   return match ?? 'custom';
 }
 
+/** The read rules of a collection as one text, to see whether somebody changed them. */
+export function readRulesAsText(doc: PermissionDocument | undefined, table: string): string {
+  return JSON.stringify((doc?.tables ?? []).filter((entry) => entry.table === table && entry.select !== undefined)
+    .map((entry) => [entry.role, entry.select] as const).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 /** The rules for writing a collection, as "role operation". */
 export function writeRulesOf(doc: PermissionDocument, table: string): string[] {
   return doc.tables.filter((entry) => entry.table === table)

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { SidePanel } from '../ui/SidePanel';
 import { ConfirmModal } from '../ui/ConfirmModal';
@@ -26,6 +26,8 @@ interface PermissionEditorProps {
   readonly operation: Operation;
   readonly existing: AnyPermission | undefined;
   readonly columns: string[];
+  // Shown in place of the form, its Save and its Remove, until the rule and the columns have been read.
+  readonly notice?: ReactNode;
   readonly onClose: () => void;
 }
 
@@ -48,9 +50,17 @@ const COLUMNS_LEGEND: Partial<Record<Operation, string>> = {
 };
 
 /** Edits one (table, role, operation) permission. Save is PUT, remove is DELETE. */
-export function PermissionEditor({ projectId, table, role, operation, existing, columns, onClose }: PermissionEditorProps) {
-  const [loaded] = useState<PermissionForm>(() => initialForm(operation, existing));
+export function PermissionEditor({ projectId, table, role, operation, existing, columns, notice, onClose }: PermissionEditorProps) {
+  const [loaded, setLoaded] = useState<PermissionForm>(() => initialForm(operation, existing));
   const [form, setForm] = useState<PermissionForm>(loaded);
+  // The form starts from the rule as it is when the notice goes, not when the panel opened.
+  const [waiting, setWaiting] = useState(notice !== undefined);
+  if (waiting && notice === undefined) {
+    const now = initialForm(operation, existing);
+    setWaiting(false);
+    setLoaded(now);
+    setForm(now);
+  }
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const save = useSaveTablePermission(projectId);
@@ -120,8 +130,8 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
   );
 
   return (
-    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px] max-w-full" footer={footer}>
-      <div className="space-y-5">
+    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px] max-w-full" footer={notice ? undefined : footer}>
+      {notice ?? <div className="space-y-5">
         {usesFilter(operation) && (
           <BoolExpEditor
             id="filter"
@@ -169,7 +179,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
           <code>X-Excalibase-Email</code>, or <code>X-Excalibase-&lt;claim&gt;</code> for any other token claim. A
           request without a variable the permission uses is refused.
         </p>
-      </div>
+      </div>}
       <ConfirmModal
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
