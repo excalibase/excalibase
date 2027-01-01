@@ -79,6 +79,7 @@ var unmarked = map[string]string{
 	"service/reader_login_backfill.go:createPostgresReader:roleSQLExecer":               roleSQL,
 	"service/documentdb_realtime.go:documentDBRealtimeSetUp:roleSQLExecer":              argument,
 	"service/query_stats_enable.go:primaryPsql:roleSQLExecer":                           argument,
+	"service/restore_access.go:postgresAccessBatch:roleSQLExecer":                       argument,
 	"service/performance.go:execSQL:ExecInContainerStdin":                               argument,
 	"provisioner/docker_postgresql_archive.go:SetArchiveTimeout:ExecInContainerStdin":   readAgain,
 	"provisioner/docker_postgresql_log_login.go:SetLogLinePrefix:ExecInContainerStdin":  readAgain,
