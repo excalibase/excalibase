@@ -16,6 +16,18 @@ export default {
       animation: {
         'slide-in-right': 'slide-in-right 0.2s ease-out',
       },
+      // Text and icons only: each shade has one value per look. Backgrounds and borders keep the palette's own.
+      textColor: {
+        red: { 300: 'var(--on-red-300)', 400: 'var(--on-red-400)', 500: 'var(--on-red-500)' },
+        amber: { 200: 'var(--on-amber-200)', 300: 'var(--on-amber-300)', 400: 'var(--on-amber-400)', 500: 'var(--on-amber-500)' },
+        yellow: { 400: 'var(--on-yellow-400)' },
+        orange: { 400: 'var(--on-orange-400)' },
+        green: { 400: 'var(--on-green-400)', 500: 'var(--on-green-500)' },
+        emerald: { 400: 'var(--on-emerald-400)' },
+        blue: { 300: 'var(--on-blue-300)', 400: 'var(--on-blue-400)' },
+        sky: { 400: 'var(--on-sky-400)' },
+        'color-error': 'var(--on-color-error)',
+      },
       colors: {
         // Layout tokens — hex CSS vars, switch on :root / .dark
         'bg-primary':       'var(--bg-primary)',

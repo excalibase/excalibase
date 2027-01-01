@@ -57,7 +57,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
         <div className="flex-1 overflow-y-auto p-2">
           {bucketsLoading && (
             <div className="flex items-center justify-center py-8">
-              <Loader2 className="w-4 h-4 animate-spin text-accent-primary" />
+              <Loader2 className="w-4 h-4 animate-spin text-accent-primary-hover" />
             </div>
           )}
           {bucketsError && (
@@ -76,7 +76,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
               onClick={() => { setSelectedBucket(b.name); setShowS3(false); }}
               className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors flex items-center gap-2 ${
                 selectedBucket === b.name
-                  ? 'bg-accent-primary/10 text-accent-primary'
+                  ? 'bg-accent-primary/10 text-accent-primary-hover'
                   : 'text-text-secondary hover:bg-surface-hover'
               }`}
             >
@@ -91,7 +91,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
               type="button"
               onClick={() => setShowS3(true)}
               className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 ${
-                showS3 ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-secondary hover:bg-surface-hover'
+                showS3 ? 'bg-accent-primary/10 text-accent-primary-hover' : 'text-text-secondary hover:bg-surface-hover'
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" /> S3 access
@@ -240,7 +240,7 @@ function ObjectBrowser({ projectId, bucket, buckets }: ObjectBrowserProps) {
       >
         {isLoading && (
           <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
+            <Loader2 className="w-5 h-5 animate-spin text-accent-primary-hover" />
           </div>
         )}
         {!isLoading && !data?.objects.length && (

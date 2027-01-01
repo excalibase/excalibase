@@ -43,9 +43,9 @@ const bySeverity = (a: Alert, b: Alert) => Number(b.severity === 'CRITICAL') - N
 // How to delete data on a read-only database: nothing else can be written, so the statement says so itself.
 function WayOut({ projectId }: { readonly projectId: string }) {
   return (
-    <span className="basis-full pl-7 text-zinc-300">
+    <span className="basis-full pl-7 text-text-secondary">
       To delete data, start your SQL in the <Link to={`/project/${projectId}/sql`} className="font-medium underline">SQL Editor</Link> with{' '}
-      <code className="rounded bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. Room left by DELETE is looked for
+      <code className="rounded bg-black/5 dark:bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. Room left by DELETE is looked for
       about every 10 minutes, and not every delete frees enough. The database takes writes again by itself. After you drop or truncate tables, writing can take up to 10
       minutes to come back. After it was opened once this way, it opens again after a DELETE only when
       your data takes less room than at the last opening. Backup files
@@ -59,7 +59,7 @@ function WayOut({ projectId }: { readonly projectId: string }) {
 // still go through (EXC-1225).
 function DocumentWayOut() {
   return (
-    <span className="basis-full pl-7 text-zinc-300">
+    <span className="basis-full pl-7 text-text-secondary">
       Adding and changing data is refused until there is room again; reading, exporting, deleting documents and dropping
       collections still work, findOneAndDelete does not. Drop a collection you no longer need (Documents page or MongoDB
       client) to get space back, make the disk larger on a paid plan, up to the largest it allows, or move to a plan with a bigger disk. After one opening,
@@ -72,7 +72,7 @@ function DocumentWayOut() {
 // MySQL is held by its logins' rights: deleting needs no setting, so there is no statement to start with.
 function MySQLWayOut() {
   return (
-    <span className="basis-full pl-7 text-zinc-300">
+    <span className="basis-full pl-7 text-text-secondary">
       Adding and changing data is refused until there is room again; reading and exporting still work. Drop or empty (TRUNCATE TABLE)
       whole tables you no longer need, or move to a bigger disk. Your MySQL client works as it is, with no setting to change.
       Dropping and emptying are both refused for a table that other tables refer to. DELETE works too, but gives no disk space back. MySQL keeps the

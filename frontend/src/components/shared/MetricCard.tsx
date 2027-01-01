@@ -9,7 +9,7 @@ interface MetricCardProps {
   readonly className?: string;
 }
 
-export function MetricCard({ icon, label, value, subtitle, color = 'text-accent-primary', className }: MetricCardProps) {
+export function MetricCard({ icon, label, value, subtitle, color = 'text-accent-primary-hover', className }: MetricCardProps) {
   return (
     <div className={cn('bg-surface-card border border-border-primary rounded-xl p-5', className)}>
       <div className="flex items-center gap-3">

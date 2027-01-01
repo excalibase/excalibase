@@ -15,7 +15,7 @@ export function DatabasePasswordNote({ className = '' }: { readonly className?: 
 export function DatabaseBeingAdded({ children }: { readonly children?: React.ReactNode }) {
   return (
     <div data-testid="database-being-added" className="max-w-xl mx-auto py-8 text-center space-y-4">
-      <Loader2 className="w-10 h-10 mx-auto text-accent-primary animate-spin" aria-hidden="true" />
+      <Loader2 className="w-10 h-10 mx-auto text-accent-primary-hover animate-spin" aria-hidden="true" />
       <h2 className="text-lg font-semibold text-text-primary">A database is being added</h2>
       <p className="text-sm text-text-secondary">It can be used once it is ready. This usually takes a few minutes.</p>
       <DatabasePasswordNote />

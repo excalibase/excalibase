@@ -224,7 +224,7 @@ function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
         {...bounds}
       />
       {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
-      {time.value !== '' && !mysql && !time.problem && <p className="text-xs text-accent-primary mt-1">Point-in-Time Recovery mode enabled</p>}
+      {time.value !== '' && !mysql && !time.problem && <p className="text-xs text-accent-primary-hover mt-1">Point-in-Time Recovery mode enabled</p>}
     </div>
   );
 }

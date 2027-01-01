@@ -18,7 +18,7 @@ function BuildLog({
   if (!build) return <Spinner />;
   return (
     <pre
-      className="mt-2 max-h-96 overflow-auto rounded-md bg-black/40 p-3 text-xs text-text-secondary whitespace-pre-wrap"
+      className="mt-2 max-h-96 overflow-auto rounded-md bg-bg-tertiary dark:bg-black/40 p-3 text-xs text-text-secondary whitespace-pre-wrap"
       data-testid={`app-build-log-${buildId}`}
     >
       {build.log || 'No output yet.'}

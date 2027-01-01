@@ -137,7 +137,7 @@ export function ConnectionStrings({ projectId, documentDb, endpoint, mongoShownA
   if (isPending) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="w-6 h-6 animate-spin text-accent-primary" />
+        <Loader2 className="w-6 h-6 animate-spin text-accent-primary-hover" />
       </div>
     );
   }

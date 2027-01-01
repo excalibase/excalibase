@@ -34,7 +34,7 @@ export const TableNode = memo(function TableNode({ data, selected }: NodeProps) 
 
       {/* Header */}
       <div className="flex items-center gap-2 h-9 px-3 bg-bg-tertiary border-b border-border-primary">
-        <Table2 size={14} className="text-accent-primary shrink-0" />
+        <Table2 size={14} className="text-accent-primary-hover shrink-0" />
         <span className="font-bold text-sm text-text-primary truncate">{nodeData.label}</span>
         <span className="text-xs text-text-tertiary ml-auto">{columns.length}</span>
       </div>
