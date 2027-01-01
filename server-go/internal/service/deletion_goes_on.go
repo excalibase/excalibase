@@ -254,7 +254,7 @@ func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser,
 		if toldToResume(inst) {
 			return true, nil
 		}
-		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
+		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.Infra.ClusterName)
 		if err != nil {
 			return false, fmt.Errorf("read workload state for %s: %w", inst.ProjectID, err)
 		}

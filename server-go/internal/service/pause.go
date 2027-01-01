@@ -457,7 +457,7 @@ func (s *PauseService) runPause(ctx context.Context, pauser provisioner.Pauser, 
 }
 
 func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (string, error) {
-	if err := pauser.StopReplication(ctx, inst.Namespace, inst.ProjectID); err != nil {
+	if err := pauser.StopReplication(ctx, inst.Namespace, inst.Infra.ClusterName); err != nil {
 		return pauseStepStopReplication, err
 	}
 	if err := leaseLost(ctx); err != nil {
@@ -465,7 +465,7 @@ func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pause
 	}
 	err := s.recordStopAsked(ctx, inst)
 	if err == nil {
-		err = pauser.Pause(ctx, inst.Namespace, inst.ProjectID)
+		err = pauser.Pause(ctx, inst.Namespace, inst.Infra.ClusterName)
 	}
 	if err != nil {
 		// The database is still up and its watcher is gone: put replication
@@ -727,7 +727,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string, droppe
 // primary, brings replication back. Restarting the watcher any earlier would
 // point it at a database that is not accepting connections yet.
 func (s *PauseService) runResume(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (string, error) {
-	if err := pauser.Resume(ctx, inst.Namespace, inst.ProjectID); err != nil {
+	if err := pauser.Resume(ctx, inst.Namespace, inst.Infra.ClusterName); err != nil {
 		return resumeStepStartWorkload, err
 	}
 	if err := leaseLost(ctx); err != nil {

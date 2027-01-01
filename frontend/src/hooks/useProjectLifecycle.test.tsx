@@ -43,6 +43,18 @@ describe('project lifecycle follows the project', () => {
     expect(result.current.data?.status).toBe('PAUSED');
   });
 
+  // EXC-1561: the list names the latest time a paused database can be restored to, so an older answer is asked again.
+  test('a finished pause asks for the backup list again', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 200, data: { projectId: 'p1', status: 'PAUSED' } } as never);
+    const client = new QueryClient();
+    client.setQueryData(['backups', 'p1'], { backups: [] });
+    const Wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => usePauseProject(1), { wrapper: Wrapper });
+    result.current.mutate({ projectId: 'p1' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(client.getQueryState(['backups', 'p1'])?.isInvalidated).toBe(true);
+  });
+
   test('a pause the server could not complete fails with its reason', async () => {
     vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PAUSING' } } as never);
     projectReads({

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RestoreForm } from './RestoreForm';
 import { api } from '../../api/client';
 import { toLocalInput } from '../../utils/zonedInstant';
+import { withLocalTimes } from '../../utils/instant';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -219,6 +220,28 @@ describe('RestoreForm on a MySQL project', () => {
   test('an empty confirmation name never confirms, typed or not', async () => {
     renderPage({ initialMode: 'in_place', confirmName: '' });
     expect(screen.getByRole('button', { name: /Replace this project's data/i })).toBeDisabled();
+  });
+});
+
+// EXC-1561: a paused Postgres or DocumentDB database has an end it can be restored to.
+describe('RestoreForm on a paused database', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test.each([false, true])('says the latest time and lets no later one be chosen (DocumentDB: %s)', (documentDb) => {
+    const window = { earliest: '2026-10-10T12:00:30Z', latest: '2026-10-11T12:13:14.123456Z' };
+    renderPage({ restoreWindow: window, documentDb });
+    expect(screen.getByTestId('restore-window')).toHaveTextContent(
+      `This database is paused. The latest time it can be restored to is ${withLocalTimes(window.latest)}.`,
+    );
+    const time = screen.getByLabelText(/Target time/i);
+    expect(time).toHaveAttribute('max', toLocalInput(window.latest));
+    expect(time).not.toHaveAttribute('min');
+  });
+
+  test('a running database has no such end', () => {
+    renderPage();
+    expect(screen.queryByTestId('restore-window')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Target time/i)).not.toHaveAttribute('max');
   });
 });
 

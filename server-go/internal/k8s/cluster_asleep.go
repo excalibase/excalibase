@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -60,6 +61,28 @@ func ClusterAsleep(cluster *unstructured.Unstructured) bool {
 // ClusterHibernated reports whether CNPG hibernation is on: the cluster has no pod.
 func ClusterHibernated(cluster *unstructured.Unstructured) bool {
 	return cluster.GetAnnotations()["cnpg.io/hibernation"] == "on"
+}
+
+// lastRestorableAnnotation is the latest moment a database stopped by a pause can be restored to.
+const lastRestorableAnnotation = "excalibase.io/last-restorable"
+
+// NoteLastRestorable puts moment into a cluster's annotations; an empty one takes the note of an earlier pause out.
+func NoteLastRestorable(annotations map[string]string, moment string) {
+	if moment == "" {
+		delete(annotations, lastRestorableAnnotation)
+		return
+	}
+	annotations[lastRestorableAnnotation] = moment
+}
+
+// LastRestorable is the latest moment a hibernated cluster can be restored to, and false where none was noted or
+// the cluster runs again. A serverless database is stopped and started by the warm pool, which notes none.
+func LastRestorable(cluster *unstructured.Unstructured) (time.Time, bool) {
+	if !ClusterHibernated(cluster) || cluster.GetLabels()[ServerlessLabel] == "true" {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, cluster.GetAnnotations()[lastRestorableAnnotation])
+	return at, err == nil
 }
 
 // ClusterAsleepNamed reads the project's cluster and reports whether it is

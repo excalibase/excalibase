@@ -130,6 +130,15 @@ describe('CopyDatabaseForm', () => {
     expect(field).toHaveAttribute('max', toLocalInput(backupWindow.latest));
   });
 
+  test('a copy of a paused database at a time ends at its latest moment', async () => {
+    const backupWindow = { earliest: '2026-10-11T00:00:00Z', latest: '2026-10-11T12:00:00Z' };
+    renderForm({ restoreWindow: backupWindow });
+    await userEvent.click(screen.getByRole('radio', { name: /A point in time/i }));
+    const field = screen.getByLabelText(/Copy at/i);
+    expect(field).toHaveAttribute('max', toLocalInput(backupWindow.latest));
+    expect(field).not.toHaveAttribute('min');
+  });
+
   test('says that logins created inside the database keep their passwords', () => {
     renderForm();
     expect(screen.getByTestId('copy-logins-note')).toHaveTextContent(/keep their passwords/i);

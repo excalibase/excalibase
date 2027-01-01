@@ -179,7 +179,7 @@ func newHeldFixture(t *testing.T, on bool) *heldFixture {
 
 func heldTestInstance(mode domain.DeploymentMode) *domain.DatabaseInstance {
 	return &domain.DatabaseInstance{ProjectID: heldTestDatabase, OrgID: "org-1", DBType: domain.PostgreSQL, DeploymentMode: mode,
-		Namespace: "org-1-" + heldTestDatabase, DatabaseName: "appdb"}
+		Namespace: "org-1-" + heldTestDatabase, DatabaseName: "appdb", Infra: domain.NewInfraNames(heldTestDatabase)}
 }
 
 func TestAHeldBackupDumpsThePostgresDatabaseIntoOneObjectUnderItsContainer(t *testing.T) {
