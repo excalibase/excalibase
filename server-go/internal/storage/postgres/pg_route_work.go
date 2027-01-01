@@ -348,11 +348,15 @@ func (s *Store) OpenTooLong(ctx context.Context, than time.Duration) (projects [
 // click it locks the job row before the project's row, as a save does.
 func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn string) (bool, error) {
 	var number int64
+	var fresh bool
 	// What staff hold stays held: the row stays as one taken back, so a new click takes it over and nobody claims it.
-	err := tx.QueryRowContext(ctx, `UPDATE due_work SET said_at = '-infinity' WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done) AND on_hold
-		RETURNING nextval('route_number')`, projectID, route, noReturn).Scan(&number)
+	// A second take-back of a held job answers false, as for a job nobody holds.
+	err := tx.QueryRowContext(ctx, `WITH held AS (SELECT project_id, said_at > '-infinity' AS fresh FROM due_work
+			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done) AND on_hold FOR UPDATE)
+		UPDATE due_work d SET said_at = '-infinity' FROM held WHERE d.kind = 'project' AND d.project_id = held.project_id
+		RETURNING held.fresh, nextval('route_number')`, projectID, route, noReturn).Scan(&fresh, &number)
 	if !errors.Is(err, sql.ErrNoRows) {
-		return err == nil, err
+		return err == nil && fresh, err
 	}
 	err = tx.QueryRowContext(ctx, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done)
 		RETURNING nextval('route_number')`, projectID, route, noReturn).Scan(&number)
