@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -51,6 +52,17 @@ type grantRecord struct {
 // that holds it, so the undo sees what that write recorded.
 func holdActor(ctx context.Context, tx *sql.Tx, actorID string) error {
 	return credgen.Hold(ctx, tx, actorID)
+}
+
+// holdActorIn is holdActor for a write that locks the actor's organization too. A deletion of an account locks the
+// organizations it owns and then the account, so the accountable owner's organization comes before their row. For
+// anyone else ownersOrgSQL matches nothing and their row stays first: an undo of a change of address locks the
+// account before the organizations it gives back. What it finds decides nothing.
+func holdActorIn(ctx context.Context, tx *sql.Tx, orgID, actorID, ownersOrgSQL string) error {
+	if _, err := tx.ExecContext(ctx, ownersOrgSQL, orgID, actorID); err != nil {
+		return fmt.Errorf("hold the owner's organization: %w", err)
+	}
+	return holdActor(ctx, tx, actorID)
 }
 
 func recordGrant(ctx context.Context, tx *sql.Tx, grant grantRecord) error {

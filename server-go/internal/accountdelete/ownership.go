@@ -32,6 +32,8 @@ var (
 const (
 	// FOR UPDATE, not NO KEY UPDATE: IAM writes hold the org row FOR KEY SHARE while they judge by its owner.
 	lockOrgOwnerSQL = `SELECT name, owner_id FROM orgs WHERE id = $1 FOR UPDATE`
+	// The same lock, before the caller's row, when the caller is the accountable owner: a deletion of the account locks in this order.
+	lockCallersOrgSQL = `SELECT 1 FROM orgs WHERE id = $1 AND owner_id = $2 FOR UPDATE`
 	// A member row in this org, a human account that can sign in, no suspension. FOR SHARE so a suspension waits.
 	targetMemberSQL   = `SELECT u.email FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id = $2 AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id) FOR SHARE OF u`
 	moveOwnerSQL      = `UPDATE orgs SET owner_id = $2, updated_at = now() WHERE id = $1`
@@ -93,7 +95,10 @@ func (s *PostgresStore) transfer(ctx context.Context, t transfer) (*Transfer, er
 		return nil, fmt.Errorf("begin transfer: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The caller's row first, as in every write of access: a change of their sign-in waits or is seen below.
+	if _, err := tx.ExecContext(ctx, lockCallersOrgSQL, t.orgID, t.caller); err != nil {
+		return nil, fmt.Errorf("hold the caller's org: %w", err)
+	}
+	// Then the caller's row, before every check, as in every write of access: a change of their sign-in waits or is seen below.
 	if err := credgen.Hold(ctx, tx, t.caller); err != nil {
 		return nil, fmt.Errorf("hold the caller: %w", err)
 	}
