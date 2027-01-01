@@ -1,12 +1,13 @@
 import { GuardedLink } from '../services/v2/GuardedLink';
 import { Boxes } from 'lucide-react';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
+import { listedContainers } from '../../utils/deletionState';
 
 export const containerPath = (container: ProjectContainer): string => `/projects/${container.id}`;
 
 // The project containers of the caller, each linking to its page (EXC-943). Nothing while the flag is off or none exist.
 export function ContainerLinks() {
-  const { containers } = useProjectContainers();
+  const containers = listedContainers(useProjectContainers().containers);
   if (containers.length === 0) return null;
   return (
     <section data-testid="container-links" aria-label="Project containers" className="flex flex-wrap items-center gap-2 text-sm">

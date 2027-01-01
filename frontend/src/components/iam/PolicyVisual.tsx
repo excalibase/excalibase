@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listActions, type PolicyDocument, type PolicyStatement } from '../../api/iam';
 import { useProjectContainers } from '../../api/projectContainers';
+import { listedContainers } from '../../utils/deletionState';
 import { serverErrorMessage } from '../../utils/serverError';
 import { resourceOptions } from './policyDocument';
 import { StatementFields } from './StatementFields';
@@ -17,7 +18,7 @@ interface Props {
 export function PolicyVisual({ orgId, document, onChange }: Props) {
   const actions = useQuery({ queryKey: ['iam-actions', orgId], queryFn: () => listActions(orgId) });
   const { containers } = useProjectContainers();
-  const resources = resourceOptions(containers.filter((container) => container.orgId === orgId));
+  const resources = resourceOptions(listedContainers(containers).filter((container) => container.orgId === orgId));
   // A statement's fields keep their own search and service choice, so each needs a key that survives a removal.
   // Statements only change from here while this tab is open, so the keys are settled when it opens.
   const [keys, setKeys] = useState<number[]>(() => document.statements.map((_, index) => index));

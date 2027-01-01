@@ -20,6 +20,7 @@ import { useMayCreateProject } from '../../hooks/useMayCreateProject';
 import { useProjectGate } from '../../hooks/useProjectGate';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
+import { listedProjects } from '../../utils/deletionState';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
 import { APPS_STAGE, type Stage } from '../../utils/stage';
 
@@ -111,6 +112,12 @@ function RowLink({ row, to, label }: { readonly row: ProjectRow; readonly to: st
   return <Link to={to} aria-label={`${label} ${nameOf(row)}`} className={ACTION}>{label}</Link>;
 }
 
+// Someone who cannot cancel the deletion opens the project instead.
+function CancelDeletionAction({ row, to, label }: { readonly row: ProjectRow; readonly to: string; readonly label: string }) {
+  const { allowed } = useProjectGate(row.project.projectId, 'owner', 'cancelling the deletion');
+  return <RowLink row={row} to={allowed ? to : `/project/${row.project.projectId}`} label={allowed ? label : 'Open'} />;
+}
+
 // An empty project is only opened by someone who cannot add to it.
 function AddServiceAction({ row, to, label }: { readonly row: ProjectRow; readonly to: string; readonly label: string }) {
   const { allowed } = useProjectGate(row.project.projectId, 'developer', 'adding a service');
@@ -120,13 +127,14 @@ function AddServiceAction({ row, to, label }: { readonly row: ProjectRow; readon
 function RowAction({ row }: { readonly row: ProjectRow }) {
   const action = rowAction(row.project, row.status);
   if (action.resumeProjectId) return <ResumeButton projectId={action.resumeProjectId} name={nameOf(row)} className={ACTION} />;
+  if (row.status.key === 'deleting') return <CancelDeletionAction row={row} to={action.to ?? '/'} label={action.label} />;
   const Action = row.status.key === 'empty' ? AddServiceAction : RowLink;
   return <Action row={row} to={action.to ?? '/'} label={action.label} />;
 }
 
 const STATUS_OPTIONS = [
   { value: 'running', label: 'Running' }, { value: 'paused', label: 'Paused' }, { value: 'empty', label: 'No services yet' },
-  { value: 'working', label: 'Changing' }, { value: 'failed', label: 'Failed' }, { value: 'deleting', label: 'Being deleted' },
+  { value: 'working', label: 'Changing' }, { value: 'failed', label: 'Failed' }, { value: 'deleting', label: 'Scheduled for deletion' },
 ];
 
 const PLAN_OPTIONS = ['FREE', 'STANDARD', 'ENTERPRISE'].map((value) => ({ value, label: planLabel(value) }));
@@ -158,7 +166,7 @@ export function ProjectsPage() {
   const { org, isLoading: orgsLoading } = useCurrentOrg();
   const mayCreate = useMayCreateProject(org?.id, orgsLoading);
   const { data, isLoading, error, refetch } = useMyProjects();
-  const projects = useMemo(() => (org ? data.filter((p) => p.orgId === org.id) : data), [org, data]);
+  const projects = useMemo(() => listedProjects(org ? data.filter((p) => p.orgId === org.id) : data), [org, data]);
   const { byProject } = useProjectServices(projects);
   const rows = buildRows(projects, (id) => servicesOf(byProject.get(id)?.apps, byProject.get(id)?.sites, failedLists(byProject.get(id))));
   const { containers } = useProjectContainers();

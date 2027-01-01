@@ -24,7 +24,7 @@ async function renderShell() {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true, logout } as never);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs') return { data: [ORG] } as never;
-    if (url === '/provision') return { data: [] } as never;
+    if (url === '/provision' || url === '/projects') return { data: [] } as never;
     return { data: { deploymentMode: 'cloud', features: {} } } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

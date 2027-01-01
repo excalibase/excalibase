@@ -41,6 +41,33 @@ describe('Projects page', () => {
     expect(screen.queryByText(/foreign/)).not.toBeInTheDocument();
   });
 
+  // EXC-1550
+  test('a project scheduled for deletion shows its date and the way back; brought back it is an ordinary row', async () => {
+    const leaving = project('p1', { projectName: 'shop', status: 'PENDING_DELETION', deletionDueAt: '2026-12-08T12:00:00Z' });
+    const page = mountWith({ projects: [leaving] }, <ProjectsPage />);
+    expect(await screen.findByRole('row', { name: /shop/ })).toHaveTextContent(/Scheduled for deletion · .*2026/);
+    expect(screen.getByRole('link', { name: 'Cancel deletion shop' })).toHaveAttribute('href', '/project/p1/settings');
+    page.unmount();
+    mountWith({ projects: [{ ...leaving, status: 'PAUSED', deletionDueAt: undefined }] }, <ProjectsPage />);
+    expect(await screen.findByRole('row', { name: /shop/ })).toHaveTextContent('Paused');
+    expect(screen.getByRole('button', { name: 'Resume shop' })).toBeInTheDocument();
+    expect(screen.queryByText(/Scheduled for deletion ·/)).not.toBeInTheDocument();
+  });
+
+  test('a project whose removal has begun is not in the list, with and without a failed step', async () => {
+    const holder = (id: string, name: string, status: string) => ({ id, orgId: 'org-1', name, status: 'ACTIVE', createdAt: '2026-10-01T00:00:00Z', services: [{ kind: 'database', id: name, name: 'main', status }] });
+    mountWith({
+      projects: [
+        project('blog'), project('shop', { status: 'DELETING' }),
+        project('old-shop', { status: 'DELETING', deletionError: 'the deletion did not complete' }),
+      ],
+      containers: [holder('c0', 'blog', 'ACTIVE'), holder('c1', 'shop', 'DELETING'), holder('c2', 'old-shop', 'DELETING')],
+    }, <ProjectsPage />);
+    expect(await screen.findByText('1–1 of 1')).toBeInTheDocument();
+    expect(within(await screen.findByTestId('container-links')).getByRole('link')).toHaveTextContent('blog');
+    expect(screen.queryByText(/shop/)).not.toBeInTheDocument();
+  });
+
   test('a MySQL project is marked Beta beside the engine, others are not', async () => {
     mountWith({
       projects: [project('shop', { databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' }), project('plain', { postgresVersion: '16' })],

@@ -50,6 +50,7 @@ function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path 
       if (orgsHang) return new Promise(() => {}) as never;
       answer = orgsFail ? Promise.reject(new Error('orgs down')) : Promise.resolve({ data: orgs });
     } else if (url === '/provision') answer = Promise.resolve({ data: PROJECTS });
+    else if (url === '/projects') answer = Promise.resolve({ data: [] });
     else if (url === '/orgs/org-1/credits/') answer = credits ? Promise.resolve({ data: credits }) : Promise.reject(new Error('credits down'));
     else answer = Promise.resolve({ data: { deploymentMode: selfHosted ? 'selfhosted' : 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { ...features } } });
     answers.push(answer);

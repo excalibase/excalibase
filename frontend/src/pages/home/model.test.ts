@@ -43,8 +43,29 @@ describe('attentionItems', () => {
       projects: [project('bad', { status: 'FAILED' }), project('gone', { status: 'PENDING_DELETION' })],
       tokens: [], apps: [{ projectId: 'ok', appId: 'a1', name: 'api', status: 'FAILED' }], now: NOW,
     });
-    expect(items.map((i) => i.kind)).toEqual(['project-failed', 'app-failed']);
+    expect(items.map((i) => i.kind)).toEqual(['project-failed', 'app-failed', 'project-leaving']);
     expect(items[1].actions[0].to).toBe('/project/ok/containers/a1');
+  });
+
+  // EXC-1550
+  test('a project scheduled for deletion is named with its date and the way back', () => {
+    const leaving = project('p1', { projectName: 'shop', status: 'PENDING_DELETION', deletionDueAt: day(5) });
+    const [item] = attentionItems({ projects: [leaving], tokens: [], apps: [], now: NOW });
+    expect(item.subject + item.after).toMatch(/^shop is scheduled for deletion on .*26.*\. Until then an Owner can bring it back\.$/);
+    expect(item.actions).toEqual([{ label: 'Cancel deletion', to: '/project/p1/settings' }]);
+    const [asAdmin] = attentionItems({ projects: [leaving], tokens: [], apps: [], now: NOW, mayCancelDeletion: false });
+    expect(asAdmin.actions).toEqual([{ label: 'Open', to: '/project/p1' }]);
+  });
+
+  test('a deletion that is due but has not started, or has no date, names no date', () => {
+    const said = (deletionDueAt?: string) => attentionItems({ projects: [project('p1', { status: 'PENDING_DELETION', deletionDueAt })], tokens: [], apps: [], now: NOW })[0].after;
+    expect(said(day(-1))).toBe(' is due for deletion. Until it starts an Owner can bring it back.');
+    expect(said()).toBe(' is scheduled for deletion. Until it starts an Owner can bring it back.');
+  });
+
+  test.each(['DELETING', 'BACKUPS_PENDING_DELETE'])('a project whose removal has begun (%s) is not named, with and without a failed step', (status) => {
+    const projects = [project('a', { status }), project('b', { status, deletionError: 'the deletion did not complete' })];
+    expect(attentionItems({ projects, tokens: [], apps: [], now: NOW })).toEqual([]);
   });
 
   test('failures come first, then expired tokens, paused projects, expiring tokens', () => {
@@ -111,6 +132,13 @@ describe('Projects list helpers', () => {
     expect(projectStatus(project('a', { status: 'FAILED' }), none)).toMatchObject({ key: 'failed', tone: 'red' });
     expect(projectStatus(project('a', { status: 'RESUMING' }), none).key).toBe('working');
     expect(projectStatus(project('a', { status: 'PENDING_DELETION' }), none).key).toBe('deleting');
+  });
+
+  test('a project scheduled for deletion shows its date, and its action is the way back', () => {
+    const leaving = project('a', { status: 'PENDING_DELETION', deletionDueAt: day(5) });
+    const status = projectStatus(leaving, { apps: 0, sites: 0 });
+    expect(status.label).toMatch(/^Scheduled for deletion · .*26/);
+    expect(rowAction(leaving, status)).toEqual({ label: 'Cancel deletion', to: '/project/a/settings' });
   });
 
   test('the row action follows the status', () => {

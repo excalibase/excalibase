@@ -6,6 +6,7 @@ import { GuardedLink } from '../../services/v2/GuardedLink';
 import { mayLeave } from '../../../stores/held-secret';
 import { useCurrentOrg, useMyProjects } from '../../../hooks/useMemberOrgs';
 import { useInstance } from '../../../hooks/useProvisioning';
+import { listedContainers, listedProjects } from '../../../utils/deletionState';
 import { isMySQLProject } from '../../../utils/engine';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { projectPath } from '../ProjectSwitcher';
@@ -43,7 +44,7 @@ export function ProjectCrumb() {
         </button>
         {open && (
           <ul role="listbox" aria-label="Projects" className="absolute left-0 top-full z-30 mt-1 w-64 max-h-72 overflow-y-auto rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg max-md:fixed max-md:left-3 max-md:top-14">
-            {projects.map((p) => (
+            {listedProjects(projects).map((p) => (
               <li key={p.projectId} role="option" aria-selected={p.projectId === projectId} tabIndex={0}
                 onClick={() => { setOpen(false); if (mayLeave()) navigate(projectPath(pathname, projectId, p.projectId)); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') { setOpen(false); if (mayLeave()) navigate(projectPath(pathname, projectId, p.projectId)); } }}
@@ -51,7 +52,7 @@ export function ProjectCrumb() {
                 {p.projectName?.trim() || p.projectId}
               </li>
             ))}
-            {containers.map((container) => (
+            {listedContainers(containers).map((container) => (
               <li key={container.id} role="option" aria-selected={false} tabIndex={0} aria-label={`Project container: ${container.name}`}
                 onClick={() => { setOpen(false); if (mayLeave()) navigate(containerPath(container)); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') { setOpen(false); if (mayLeave()) navigate(containerPath(container)); } }}
