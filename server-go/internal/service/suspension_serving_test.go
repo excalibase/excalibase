@@ -63,7 +63,7 @@ func TestSuspendedWorkloads_StopAndRestartTheFunctionRuntime(t *testing.T) {
 	workloads := &recordingWorkloads{}
 	instances := fakestore.NewInstances()
 	instances.Items["p1"] = &domain.DatabaseInstance{ProjectID: "p1", OrgID: "o", Status: string(domain.StatusActive)}
-	step := NewSuspendedWorkloads(workloads, instances, nil)
+	step := NewSuspendedWorkloads(workloads, instances, nil, nil)
 	if err := step.Stop(context.Background(), "p1"); err == nil {
 		t.Fatal("a stop that failed must say so")
 	}
@@ -108,7 +108,7 @@ func TestUnsuspendRestoresOnlyWhatMayServe(t *testing.T) {
 	router, workloads, endpoints := &recordingRouter{}, &recordingWorkloads{}, &recordingEndpoints{}
 	steps := []interface {
 		Restore(context.Context, string) error
-	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard, nil)}
+	}{NewSuspendedSites(router, instances, guard, nil), NewSuspendedWorkloads(workloads, instances, guard, nil), NewSuspendedEndpoints(instances, endpoints, guard, nil)}
 	for _, id := range []string{"fine", "pending", "deleting", "restore", "held", "unknown"} {
 		for _, step := range steps {
 			// a project under restore is "later", not "never" (EXC-1441)
@@ -133,7 +133,7 @@ func TestUnsuspendRestoreFailsWhenTheStandingCannotBeRead(t *testing.T) {
 	instances.Items["p"] = &domain.DatabaseInstance{ProjectID: "p", OrgID: "o", Status: string(domain.StatusActive)}
 	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) { return nil, errors.New("db down") })
 	router := &recordingRouter{}
-	if err := NewSuspendedSites(router, instances, guard).Restore(context.Background(), "p"); err == nil || len(router.routed) != 0 {
+	if err := NewSuspendedSites(router, instances, guard, nil).Restore(context.Background(), "p"); err == nil || len(router.routed) != 0 {
 		t.Fatalf("err = %v, routed %v: an unreadable standing must not restore", err, router.routed)
 	}
 }

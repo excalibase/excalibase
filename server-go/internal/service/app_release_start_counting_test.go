@@ -82,7 +82,7 @@ func TestEveryStepEndsWithItsContext(t *testing.T) {
 		Name() string
 		Stop(context.Context, string) error
 		Restore(context.Context, string) error
-	}{NewSuspendedSites(hangs{}, instances, nil), NewSuspendedWorkloads(hangs{}, instances, nil), NewSuspendedEndpoints(instances, hangs{}, nil, nil)} {
+	}{NewSuspendedSites(hangs{}, instances, nil, nil), NewSuspendedWorkloads(hangs{}, instances, nil, nil), NewSuspendedEndpoints(instances, hangs{}, nil, nil)} {
 		for name, do := range map[string]func(context.Context, string) error{"stop": step.Stop, "restore": step.Restore} {
 			t.Run(name+" "+step.Name(), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {

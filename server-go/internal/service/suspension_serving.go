@@ -23,6 +23,28 @@ import (
 type restoreGate struct {
 	instances storage.InstanceStore
 	guard     *orgguard.Guard
+	claimer   ProjectOperationClaimer
+}
+
+// hold takes the project's lease for what opens it and looks again under it. ok is false for a project that stays
+// down; only with ok is there a lease to release.
+func (g restoreGate) hold(ctx context.Context, projectID string) (func(), bool, error) {
+	if _, ok, err := g.servable(ctx, projectID); err != nil || !ok {
+		return nil, false, err
+	}
+	release, claimed, err := g.claimer.Claim(ctx, projectID, OperationSuspensionRestore)
+	if err != nil {
+		return nil, false, fmt.Errorf(banClaimFailure, OperationSuspensionRestore, err)
+	}
+	if !claimed {
+		return nil, false, fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
+	}
+	inst, ok, err := g.servable(ctx, projectID)
+	if err != nil || !ok || deletionRecorded(inst) || bareDeletionRecorded(inst) {
+		release()
+		return nil, false, err
+	}
+	return release, true, nil
 }
 
 // servable is false, with no error, for a project that must stay down.
@@ -53,8 +75,8 @@ type SuspendedSites struct {
 	gate   restoreGate
 }
 
-func NewSuspendedSites(router ProjectSiteRouter, instances storage.InstanceStore, guard *orgguard.Guard) *SuspendedSites {
-	return &SuspendedSites{router: router, gate: restoreGate{instances, guard}}
+func NewSuspendedSites(router ProjectSiteRouter, instances storage.InstanceStore, guard *orgguard.Guard, claimer ProjectOperationClaimer) *SuspendedSites {
+	return &SuspendedSites{router: router, gate: restoreGate{instances, guard, claimerOrInProcess(claimer)}}
 }
 
 func (*SuspendedSites) Name() string { return "sites" }
@@ -64,9 +86,12 @@ func (s *SuspendedSites) Stop(ctx context.Context, projectID string) error {
 }
 
 func (s *SuspendedSites) Restore(ctx context.Context, projectID string) error {
-	if _, ok, err := s.gate.servable(ctx, projectID); err != nil || !ok {
+	ctx = watchLease(ctx)
+	release, ok, err := s.gate.hold(ctx, projectID)
+	if !ok {
 		return err
 	}
+	defer release()
 	return s.router.RouteProjectSites(ctx, projectID)
 }
 
@@ -82,8 +107,8 @@ type SuspendedWorkloads struct {
 	gate      restoreGate
 }
 
-func NewSuspendedWorkloads(workloads suspendedWorkloadStopper, instances storage.InstanceStore, guard *orgguard.Guard) *SuspendedWorkloads {
-	return &SuspendedWorkloads{workloads: workloads, gate: restoreGate{instances, guard}}
+func NewSuspendedWorkloads(workloads suspendedWorkloadStopper, instances storage.InstanceStore, guard *orgguard.Guard, claimer ProjectOperationClaimer) *SuspendedWorkloads {
+	return &SuspendedWorkloads{workloads: workloads, gate: restoreGate{instances, guard, claimerOrInProcess(claimer)}}
 }
 
 func (*SuspendedWorkloads) Name() string { return "function runtime" }
@@ -94,9 +119,12 @@ func (s *SuspendedWorkloads) Stop(ctx context.Context, projectID string) error {
 
 // Restore starts the runtime again. The apps come back through their own resume.
 func (s *SuspendedWorkloads) Restore(ctx context.Context, projectID string) error {
-	if _, ok, err := s.gate.servable(ctx, projectID); err != nil || !ok {
+	ctx = watchLease(ctx)
+	release, ok, err := s.gate.hold(ctx, projectID)
+	if !ok {
 		return err
 	}
+	defer release()
 	return s.workloads.RestartFunctionRuntime(ctx, projectID)
 }
 
@@ -114,7 +142,7 @@ type SuspendedEndpoints struct {
 // the same per-project lease the endpoint changes and an isolation hold; a nil
 // claimer serialises inside this process.
 func NewSuspendedEndpoints(instances storage.InstanceStore, endpoints PublicEndpointReconciler, guard *orgguard.Guard, claimer ProjectOperationClaimer) *SuspendedEndpoints {
-	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard}, claimer: claimerOrInProcess(claimer)}
+	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard, nil}, claimer: claimerOrInProcess(claimer)}
 }
 
 func (*SuspendedEndpoints) Name() string { return "public database port" }

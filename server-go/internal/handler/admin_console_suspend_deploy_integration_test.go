@@ -186,7 +186,7 @@ func newSuspendDeployFixture(t *testing.T) *suspendDeployFixture {
 	console := pgstore.NewAdminConsole(store.DB())
 	guard := orgguard.New(store, console.OwnerSuspendedOrgs).WithSuspendedUsers(console.SuspendedUsers)
 	f.suspensions = adminconsole.NewSuspensionService(console, f.deploys, store)
-	f.suspensions.AddServingSteps(service.NewSuspendedWorkloads(f.deploys, store, guard))
+	f.suspensions.AddServingSteps(service.NewSuspendedWorkloads(f.deploys, store, guard, nil))
 	return f
 }
 
