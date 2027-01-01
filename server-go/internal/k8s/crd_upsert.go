@@ -7,7 +7,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/util/retry"
 )
 
 // UpsertCRD makes the object exist as desired. A new one is created. One that exists is read and its spec replaced
@@ -15,7 +14,7 @@ import (
 // no longer renders stays. Its finalizers, owner references, status and other metadata stay as they are. It reads again when another writer got there first, including one that
 // created the object between the check and the create.
 func UpsertCRD(ctx context.Context, client KubeClient, gvr schema.GroupVersionResource, namespace string, desired *unstructured.Unstructured) error {
-	return retry.OnError(retry.DefaultRetry, apierrors.IsConflict, func() error {
+	return RetryOnConflict(func() error {
 		exists, err := client.CRDExists(ctx, gvr, namespace, desired.GetName())
 		if err != nil {
 			return err

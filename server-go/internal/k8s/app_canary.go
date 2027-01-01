@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 )
 
 // A canary (EXC-919) is the idle slot running the new version beside the live one, both selected by the app's
@@ -108,7 +107,7 @@ func (c *Client) appService(ctx context.Context, namespace, appName, appID strin
 // updateAppService changes the app's Service from a fresh read, again on a conflict, and only if it is the app's.
 func (c *Client) updateAppService(ctx context.Context, namespace, appName, appID string, change func(*corev1.Service) error) error {
 	services := c.clientset.CoreV1().Services(namespace)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return RetryOnConflict(func() error {
 		service, err := c.appService(ctx, namespace, appName, appID)
 		if err != nil {
 			return err

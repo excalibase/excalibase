@@ -10,7 +10,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -240,7 +239,7 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 // again if another writer got there first. A cluster already switched off replica mode is a promoted database now,
 // and a late build leaves it as it is.
 func (b *kubeReplicaBuilder) replaceCluster(ctx context.Context, namespace, name string, built *unstructured.Unstructured) error {
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err := k8s.RetryOnConflict(func() error {
 		live, err := b.s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, name)
 		if err != nil {
 			return err

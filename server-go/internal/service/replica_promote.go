@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/client-go/util/retry"
-
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -269,7 +267,7 @@ func (s *ProvisioningService) switchClusterOff(ctx context.Context, replica, sou
 	if backup != nil {
 		archive = backup.clusterOpts()
 	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return k8s.RetryOnConflict(func() error {
 		live, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
 		if err != nil {
 			return fmt.Errorf("read the replica cluster: %w", err)

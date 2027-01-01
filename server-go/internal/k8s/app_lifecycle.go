@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/util/retry"
 )
 
 // appPausedReplicasAnnotation is the replica count a resume restores; only a pause writes it.
@@ -153,7 +152,7 @@ func replicasOf(dep *appsv1.Deployment) int32 {
 
 func (c *Client) updateAppDeployment(ctx context.Context, namespace, name string, change func(*appsv1.Deployment) error) error {
 	deployments := c.clientset.AppsV1().Deployments(namespace)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return RetryOnConflict(func() error {
 		dep, err := deployments.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return ErrAppNotDeployed
