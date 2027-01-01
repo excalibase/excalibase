@@ -25,7 +25,7 @@ var (
 	ErrRestoreTargetNotArchived = errors.New("restore refused: the source's WAL up to targetTime is not archived yet; nothing was created, retry once WAL archiving catches up")
 	// ErrRestoreTargetNotReached fails a restore whose recovery ran out of
 	// archived WAL before the target: Postgres refuses to promote it.
-	ErrRestoreTargetNotReached = errors.New("restore failed: recovery ended before targetTime was reached; the archived WAL does not cover it")
+	ErrRestoreTargetNotReached = errors.New("restore failed: recovery ended before targetTime was reached; the archived WAL does not cover it; choose an earlier time, or a backup")
 	// ErrRestoreTargetGuardNotConfigured refuses a point-in-time restore on a
 	// platform that cannot prove its target recoverable.
 	ErrRestoreTargetGuardNotConfigured = errors.New("restore: point-in-time target check not configured")
