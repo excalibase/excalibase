@@ -1315,10 +1315,6 @@ func (s *inMemoryInstanceStore) RecordRollbackRetry(projectID, rollbackLog, fail
 	return s.Update(updated)
 }
 
-func (s *inMemoryInstanceStore) UpdateIfStatus(*domain.DatabaseInstance, string) error {
-	return nil
-}
-
 func (s *inMemoryInstanceStore) RecordPauseAttempt(string, time.Time) (int, error) {
 	return 0, nil
 }
