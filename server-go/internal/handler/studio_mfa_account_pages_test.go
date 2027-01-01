@@ -83,6 +83,7 @@ func (f *accountFixture) sessionFromSecondStep(t *testing.T, field, value string
 // The guard: after wrong app codes at sign-in, the account holder signs in with a recovery code and
 // changes the password with another one. App codes at sign-in stay locked.
 func TestARecoveryCodeChangesThePasswordWhileTheCodesAreLocked(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, codes := f.enrol(t)
 	f.lockAppCodes(t, secret)
@@ -101,6 +102,7 @@ func TestARecoveryCodeChangesThePasswordWhileTheCodesAreLocked(t *testing.T) {
 }
 
 func TestNewRecoveryCodesCanBeMadeWhileTheCodesAreLocked(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, codes := f.enrol(t)
 	f.lockAppCodes(t, secret)
@@ -117,6 +119,7 @@ func TestNewRecoveryCodesCanBeMadeWhileTheCodesAreLocked(t *testing.T) {
 }
 
 func TestTwoStepCanBeTurnedOffWhileTheCodesAreLocked(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, codes := f.enrol(t)
 	f.lockAppCodes(t, secret)
@@ -127,6 +130,7 @@ func TestTwoStepCanBeTurnedOffWhileTheCodesAreLocked(t *testing.T) {
 
 // The other way round: wrong codes on the account pages do not lock sign-in.
 func TestWrongCodesOnAccountPagesDoNotLockSignIn(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, _ := f.enrol(t)
 	for i := 0; i < studioMFAMaxFailures; i++ {
@@ -142,6 +146,7 @@ func TestWrongCodesOnAccountPagesDoNotLockSignIn(t *testing.T) {
 // The account pages share one count per account, whichever page and address the wrong codes come from;
 // it ends with its window, and a right code clears it.
 func TestWrongCodesOnAccountPagesAreLimitedPerAccount(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, _ := f.enrol(t)
 	for i := 0; i < 3; i++ {
@@ -189,6 +194,7 @@ func (c accountPagesDown) Take(ctx context.Context, key string, limit int, windo
 }
 
 func TestAccountPageCodesFailClosedWhenTheCountIsDown(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, _ := f.enrol(t)
 	f.h.auth.SetRateCounter(accountPagesDown{ratelimit.NewMemory()})
@@ -232,6 +238,7 @@ func TestParallelAccountPageGuessesStayWithinTheCount(t *testing.T) {
 // Wrong codes sent from another session hold the account pages until their window ends; signing the
 // other sessions out ends that session, and after the window the account holder changes the password.
 func TestWrongCodesFromAnotherSessionHoldTheAccountPagesForOneWindow(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountPagesFixture(t)
 	secret, _ := f.enrol(t)
 	f.clock = f.clock.Add(time.Minute)
@@ -258,6 +265,7 @@ func TestWrongCodesFromAnotherSessionHoldTheAccountPagesForOneWindow(t *testing.
 // The sign-in lock belongs to the sign-in step alone: every other route that takes a code uses the
 // account pages' own count. A new caller of the sign-in lock turns this red.
 func TestOnlyTheSignInStepUsesTheSignInLock(t *testing.T) {
+	cheapPasswords(t)
 	onlyCaller := map[string]string{"checkSecondFactor": "checkSignInFactor", "reserveAttempt": "checkSecondFactor"}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

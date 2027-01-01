@@ -304,6 +304,7 @@ func TestARecordThatIsNotThereStillAnswersAsItDid(t *testing.T) {
 
 // A database that stops talking never fails a read by itself.
 func TestTheWorstReadsGiveUpOnASilentDatabase(t *testing.T) {
+	shortLookups(t)
 	for _, c := range worstFailedReads() {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -365,6 +366,7 @@ func secondStep(t *testing.T, at string, read brokenRead) *httptest.ResponseReco
 }
 
 func TestSecondStepFailedReadSaysTryAgain(t *testing.T) {
+	shortLookups(t)
 	for _, at := range []string{"challenge", "account", "attempt", "spend"} {
 		t.Run(at, func(t *testing.T) {
 			assertTryAgain(t, secondStep(t, at, brokenRead{state: readDown}))
@@ -537,6 +539,7 @@ func seedMySQLProject(t *testing.T, store *storage.FileSystemStore, mock *k8s.Mo
 
 // The database login itself is read after the project.
 func TestSecretReadThatNeverAnswersGivesUp(t *testing.T) {
+	shortLookups(t)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	silent := false

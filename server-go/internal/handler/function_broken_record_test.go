@@ -413,6 +413,7 @@ func TestBrokenFunction_AStoreThatIsAwayIsTryAgain(t *testing.T) {
 }
 
 func TestBrokenFunction_AHungStoreIsTryAgain(t *testing.T) {
+	shortLookups(t)
 	for _, way := range []struct{ method, path string }{{http.MethodGet, "~"}, {http.MethodGet, "~/a"}, {http.MethodDelete, "~/a"}} {
 		t.Run(way.method+" "+way.path, func(t *testing.T) {
 			t.Parallel()

@@ -107,6 +107,7 @@ func recordLogs(t *testing.T) *bytes.Buffer {
 }
 
 func TestChangePassword_WrongCurrentPasswordChangesNothing(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	before := f.passwordHash()
 	other := f.signIn(t, "mfauser")
@@ -120,6 +121,7 @@ func TestChangePassword_WrongCurrentPasswordChangesNothing(t *testing.T) {
 }
 
 func TestChangePassword_TwoStepOnNeedsTheRightCode(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	secret, _ := f.enrol(t)
 	before := f.passwordHash()
@@ -164,6 +166,7 @@ func TestChangePassword_AnAccountWithNoPasswordUsesTheResetLink(t *testing.T) {
 }
 
 func TestChangePassword_EndsEverySessionAndRotatesTheCurrentOne(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	logs := recordLogs(t)
 	other := f.signIn(t, "mfauser")
@@ -201,6 +204,7 @@ func TestChangePassword_EndsEverySessionAndRotatesTheCurrentOne(t *testing.T) {
 }
 
 func TestChangePassword_RevokesAccessKeysWhenAsked(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	key := f.accessKey(t, mfaUserID)
 	strangerKey := f.accessKey(t, mfaAdminID)
@@ -224,6 +228,7 @@ func TestChangePassword_AnAccessKeyCannotChangeIt(t *testing.T) {
 
 // A sweep that fails leaves the person told to change it again, never a quiet success.
 func TestChangePassword_SaysSoWhenSessionsCouldNotBeEnded(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	f.ts.failDelete = true
 	w := f.call(http.MethodPost, accountPasswordPath, f.session, f.passwordBody(f.password, accountNewPassword, "", false))

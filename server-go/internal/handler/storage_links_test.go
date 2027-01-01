@@ -251,7 +251,7 @@ func TestNoStorageAnswerNamesTheObjectStore(t *testing.T) {
 	}))
 	t.Cleanup(failing.Close)
 	store := newInMemoryBucketStoreForTest()
-	r2, err := storagesvc.NewR2Client(storagesvc.R2Config{AccessKeyID: "k", SecretAccessKey: "s", Endpoint: failing.URL, Bucket: testPlatformBucket})
+	r2, err := storagesvc.NewR2Client(storagesvc.R2Config{AccessKeyID: "k", SecretAccessKey: "s", Endpoint: failing.URL, Bucket: testPlatformBucket, Retryer: retryAtOnce})
 	if err != nil {
 		t.Fatal(err)
 	}
