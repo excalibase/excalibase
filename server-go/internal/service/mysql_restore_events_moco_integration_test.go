@@ -52,7 +52,8 @@ func TestMOCONewProjectRestoreAddsNoEventRowsDuringItsReplay(t *testing.T) {
 			"UPDATE app.bulk SET body = REVERSE(body) ORDER BY id DESC LIMIT 5000")
 	}
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(50))
-	time.Sleep(3 * time.Second)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(3 * time.Second)
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(25))

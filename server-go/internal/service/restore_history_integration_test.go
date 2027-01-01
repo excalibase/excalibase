@@ -38,6 +38,8 @@ type restoredHistory struct {
 	// ship sends what the database has written to the backup store.
 	ship   func(source *domain.DatabaseInstance)
 	remove func(projectID string)
+	// settle is how long after a backup a moment can be restored.
+	settle time.Duration
 	copies int
 }
 
@@ -56,6 +58,12 @@ func moment() time.Time {
 	now := time.Now().Truncate(time.Second)
 	time.Sleep(1500 * time.Millisecond)
 	return now
+}
+
+// momentAfterBackup is a moment for writes that follow a backup.
+func (h *restoredHistory) momentAfterBackup() time.Time {
+	time.Sleep(h.settle)
+	return moment()
 }
 
 func (h *restoredHistory) restoreInPlace(t *testing.T, to time.Time) {
@@ -124,7 +132,7 @@ func (h *restoredHistory) run(t *testing.T) {
 		t.Fatalf("first backup: %v", err)
 	}
 	h.insert(1)
-	afterOne := moment()
+	afterOne := h.momentAfterBackup()
 	h.insert(2)
 	afterTwo := moment()
 	// Recovery stops at the first change after the moment asked for, so there has to be one.
@@ -133,7 +141,7 @@ func (h *restoredHistory) run(t *testing.T) {
 	h.restoreInPlace(t, afterOne)
 	h.requireNewBackup(t)
 	h.insert(3)
-	afterThree := moment()
+	afterThree := h.momentAfterBackup()
 	h.insert(4)
 	h.ship(h.source(t))
 	h.requireAt(t, "after the restore", afterThree, 1, 3)
@@ -142,7 +150,7 @@ func (h *restoredHistory) run(t *testing.T) {
 	h.restoreInPlace(t, afterThree)
 	h.requireNewBackup(t)
 	h.insert(5)
-	afterFive := moment()
+	afterFive := h.momentAfterBackup()
 	h.insert(6)
 	h.ship(h.source(t))
 	h.requireAt(t, "after the second restore", afterFive, 1, 3, 5)
@@ -312,6 +320,8 @@ func TestARestoreToAMomentFollowsTheLiveHistory_MySQL(t *testing.T) {
 	adapter.SetDatabaseProbe(alwaysAnswers{})
 
 	h := &restoredHistory{ctx: func() context.Context { return ctx }, adapter: adapter, world: world, restorer: restorer, project: project, remove: remove,
+		// A time is restored only once it is well after the backup.
+		settle: storeClockSlack + 2*time.Second,
 		insert: func(id int) {
 			if out, err := root(project, fmt.Sprintf("INSERT INTO shop.written VALUES (%d);", id)); err != nil {
 				t.Fatalf("insert %d: %v: %s", id, err, out)

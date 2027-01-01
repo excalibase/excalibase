@@ -111,7 +111,7 @@ func replayPaths(dated ...func(key string) time.Time) []replayPath {
 		}},
 		{"the operator's replay, before the database is removed", at(6, 0), func(t *testing.T, log []byte, wanted time.Time) (bool, error) {
 			lab := operator(t, log)
-			err := lab.adapter.ReplaceDatabase(ctx, lab.source, map[string]interface{}{"restorePoint": wanted.Format(time.RFC3339)})
+			err := lab.adapter.ReplaceDatabase(ctx, lab.source, map[string]interface{}{"restorePoint": wanted.Format(time.RFC3339), "askedTime": true})
 			return slices.ContainsFunc(lab.mock.Calls, func(call string) bool { return strings.HasPrefix(call, "Delete") }), err
 		}},
 		{"the platform's replay, new project", at(12, 0), func(t *testing.T, log []byte, wanted time.Time) (bool, error) {

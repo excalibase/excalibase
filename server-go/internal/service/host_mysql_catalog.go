@@ -176,6 +176,9 @@ func hostMySQLPointInWindow(completed []hostMySQLRun, marks map[string]hostMySQL
 	if point.Before(window.Earliest) || point.After(window.Latest) {
 		return hostMySQLPoint{}, &RestoreTargetError{fmt.Sprintf("%s is outside the %s", point.Format(time.RFC3339), window)}
 	}
+	if reached, ok := hostMySQLReach(completed, marks, point); ok {
+		return reached, nil
+	}
 	var base hostMySQLRun
 	var next time.Time
 	for _, run := range completed {
@@ -185,22 +188,47 @@ func hostMySQLPointInWindow(completed []hostMySQLRun, marks map[string]hostMySQL
 		}
 		base = run
 	}
-	if base.At.Equal(point) {
-		return hostMySQLPoint{Point: point, Base: base, Cover: base}, nil
-	}
-	for _, run := range completed {
-		if run.Server == base.Server && !run.At.Before(point) {
-			return hostMySQLPoint{Point: point, Base: base, Cover: run, Replay: true}, nil
-		}
-	}
-	if mark, ok := marks[base.Server]; ok && !mark.Through.Before(point) {
-		return hostMySQLPoint{Point: point, Base: base, Cover: base, Replay: true, ShippedTo: mark.NextBinlog}, nil
+	if !base.span().serves(point) {
+		return hostMySQLPoint{}, base.span().unsureRefusal(point, next, func(moment time.Time) bool {
+			_, ok := hostMySQLReach(completed, marks, moment)
+			return ok
+		})
 	}
 	through := base.At
 	if mark, ok := marks[base.Server]; ok && mark.Through.After(through) {
 		through = mark.Through
 	}
 	return hostMySQLPoint{}, unsavedRefusal(base.span(), point, through, next)
+}
+
+// hostMySQLReach is how point is restored: from the newest run that serves it, where the server that ran then is that
+// run's and its binlogs were saved up to point.
+func hostMySQLReach(completed []hostMySQLRun, marks map[string]hostMySQLShipMark, point time.Time) (hostMySQLPoint, bool) {
+	var base, last hostMySQLRun
+	for _, run := range completed {
+		if run.At.After(point) {
+			break
+		}
+		last = run
+		if run.span().serves(point) {
+			base = run
+		}
+	}
+	if base.ID == "" || base.Server != last.Server {
+		return hostMySQLPoint{}, false
+	}
+	if base.At.Equal(point) {
+		return hostMySQLPoint{Point: point, Base: base, Cover: base}, true
+	}
+	for _, run := range completed {
+		if run.Server == base.Server && !run.At.Before(point) {
+			return hostMySQLPoint{Point: point, Base: base, Cover: run, Replay: true}, true
+		}
+	}
+	if mark, ok := marks[base.Server]; ok && !mark.Through.Before(point) {
+		return hostMySQLPoint{Point: point, Base: base, Cover: base, Replay: true, ShippedTo: mark.NextBinlog}, true
+	}
+	return hostMySQLPoint{}, false
 }
 
 // expiredHostMySQLRuns are the runs retention removes: everything older than

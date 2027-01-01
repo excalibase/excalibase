@@ -363,7 +363,8 @@ func newShutRun(ctx context.Context, t *testing.T, client *k8s.Client, kubeconfi
 	lab.requireHealthy(ctx, t)
 	lab.backup(ctx, t)
 	lab.sql(ctx, t, lab.namespace, lab.project, "ALTER USER 'cust'@'%' IDENTIFIED BY '"+shutMid+"'", insertMOCONotes(50))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	// The current password, set after the point: no copy of the database holds it at the point.
