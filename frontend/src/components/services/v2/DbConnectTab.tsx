@@ -15,6 +15,7 @@ import { PasswordCard } from './connect/PasswordCard';
 import { PsqlLine } from './connect/PsqlLine';
 import { RoleHidden } from '../../shared/RoleHidden';
 import { useProjectRead } from '../../../hooks/useProjectGate';
+import { useRefusedParts } from '../../../hooks/useRefusedParts';
 
 // On a DocumentDB project psql is the second way in, and is said to be.
 function PostgresWay({ named, children }: { readonly named: boolean; readonly children: React.ReactNode }) {
@@ -35,11 +36,12 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
   const endpoint = useProjectEndpoint(project.projectId);
   const mysql = isMySQLProject(project);
   const credentials = useProjectRead(project.projectId, 'admin');
+  const refused = useRefusedParts(project.projectId, { database: true, readAddress: true, origins: false });
   const documentDb = !mysql && project.documentDb === true;
   const psql = <PsqlLine endpoint={endpoint.data} />;
   return (
     <div className="space-y-4" data-testid="db-connect">
-      <RoleHidden projectId={project.projectId} admin="Connection details" developer="The public port and the read-only address" />
+      <RoleHidden projectId={project.projectId} admin="Connection details" refused={refused} />
       {documentDb && <MongoCard projectId={project.projectId} endpoint={endpoint.data} />}
       <ConnectApiCard projectId={project.projectId} />
       <ConnectionDetailsCard projectId={project.projectId} documentDb={documentDb} studioTablesNote={!mysql} />

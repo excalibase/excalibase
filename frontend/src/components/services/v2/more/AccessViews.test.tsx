@@ -265,9 +265,9 @@ describe('mongo users', () => {
   const docDb = database({ documentDb: true });
   const USERS = { users: [{ username: 'reporting', role: 'read', createdAt: '2026-12-01T10:00:00Z' }], limit: 10 };
 
-  function open() {
+  function open(endpoint: object = { projectId: 'p1', publicEnabled: false }) {
     plane.routes['/provision/p1/documentdb/users'] = USERS;
-    plane.routes['/projects/p1/db-endpoint'] = { projectId: 'p1', publicEnabled: false };
+    plane.routes['/projects/p1/db-endpoint'] = endpoint;
     return renderTab(<MongoUsersView project={docDb} />);
   }
 
@@ -276,8 +276,7 @@ describe('mongo users', () => {
     ['none offered', '', false],
   ])('%s: the new user\'s string carries the encoded password and names the file only when there is one (EXC-1387)', async (_name, caCertificate, named) => {
     vi.mocked(api.post).mockResolvedValue({ data: { username: 'etl', role: 'read', password: 'a/#?@:% b' } } as never);
-    open();
-    plane.routes['/projects/p1/db-endpoint'] = { projectId: 'p1', publicEnabled: true, available: true, host: 'h.example.test', mongo: { available: true, port: 30101 }, caCertificate };
+    open({ projectId: 'p1', publicEnabled: true, available: true, host: 'h.example.test', mongo: { available: true, port: 30101 }, caCertificate });
     await userEvent.type(await screen.findByLabelText('User name'), 'etl');
     await userEvent.click(screen.getByRole('button', { name: 'Create user' }));
     const secret = await screen.findByTestId('new-mongo-user');

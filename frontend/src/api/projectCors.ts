@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import { useProjectRead } from '../hooks/useProjectGate';
 
 // The browser origins a project's API answers (EXC-23). Add and remove change
 // one origin under the server's row lock, so a concurrent edit is never lost.
@@ -12,11 +11,10 @@ export interface ProjectCors {
 const corsKey = (projectId: string) => ['project-cors', projectId];
 
 export const useProjectCors = (projectId: string) => {
-  const { ask } = useProjectRead(projectId, 'developer');
   return useQuery({
     queryKey: corsKey(projectId),
     queryFn: async () => (await api.get<ProjectCors>(`/projects/${projectId}/cors`)).data,
-    enabled: !!projectId && ask,
+    enabled: !!projectId,
     retry: false,
   });
 };

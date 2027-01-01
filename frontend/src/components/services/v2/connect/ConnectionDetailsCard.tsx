@@ -1,7 +1,7 @@
 import { useProjectEndpoint } from '../../../../api/projectEndpoint';
 import { ConnectCard, Note } from './ConnectCard';
 import { CopyRow } from './CopyRow';
-import { useProjectRead } from '../../../../hooks/useProjectGate';
+import { useRefusedByRole } from '../../../../hooks/useProjectGate';
 
 // Database name, user and port as the control plane reports them. The port exists only
 // once the public port is open, so until then it is not shown at all.
@@ -15,8 +15,8 @@ interface ConnectionDetailsProps {
 export function ConnectionDetailsCard({ projectId, documentDb = false, studioTablesNote = false }: ConnectionDetailsProps) {
   const endpoint = useProjectEndpoint(projectId);
   const data = endpoint.data;
-  const read = useProjectRead(projectId, 'developer');
-  if (read.blocked) return null;
+  const refused = useRefusedByRole(projectId, endpoint.error);
+  if (refused) return null;
   if (endpoint.isPending) return <ConnectCard title="Connection details"><span className="h-16 animate-pulse rounded-md bg-bg-tertiary" /></ConnectCard>;
   if (!data) return <ConnectCard title="Connection details"><p role="alert" className="text-bad-text">The connection details could not be read. Reload to try again.</p></ConnectCard>;
   return (
