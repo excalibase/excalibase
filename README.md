@@ -54,16 +54,14 @@ server-go/       Go backend (chi router, client-go, Docker SDK)
 │   │                snapshots, alerting)
 │   ├── provisioner/ Strategy pattern (PostgreSQL/CNPG, Docker)
 │   ├── k8s/         client-go wrapper, Helm SDK, CRD builders, mock
-│   ├── edgefn/      Edge function store + Deno runtime client + esbuild bundler
+│   ├── edgefn/      Edge function store + Deno runtime client
 │   ├── schema/      SQL introspection + parameterized query builder
 │   ├── storage/
-│   │   ├── sqlite/    SQLite store (self-hosted)
-│   │   └── postgres/  Postgres store (cloud, via CNPG)
-│   ├── vault/        Shamir-based in-process vault (Postgres + AES-256-GCM)
-│   ├── vaultclient/  VaultClient interface — in-process or HTTP-remote
+│   │   └── postgres/  Platform store (Postgres, both modes)
+│   ├── vaultclient/  Vault client: Shamir-based in-process vault (Postgres + AES-256-GCM) or HTTP-remote
 │   ├── auth/         3-level RBAC (platform/org/project), JWT, argon2id
 │   ├── middleware/   CORS, security headers, TenantContext
-│   └── security/     AES encryption for filesystem state
+│   └── security/     AES encryption, identifier and path checks
 frontend/        React 18 studio (Vite, Tailwind, TanStack)
 charts/
 ├── platform-base/    CNPG platform-db cluster (3 instances, S3 backup)
@@ -100,8 +98,9 @@ kubectl patch deployment metrics-server -n kube-system \
 
 ```bash
 cd server-go
-go build -o excalibase-server ./cmd/server/
-PORT=24005 PUBLIC_PORT=24006 TRUSTED_PROXY_CIDRS=127.0.0.1 STORAGE_PATH=../provisioning-data ./excalibase-server
+go build -o excalibase-provisioning ./cmd/server/
+# also needed: PLATFORM_DB_URL, CORS_ORIGINS and STUDIO_URL (see the variables below)
+PORT=24005 PUBLIC_PORT=24006 TRUSTED_PROXY_CIDRS=127.0.0.1 STORAGE_PATH=../provisioning-data ./excalibase-provisioning
 ```
 
 ### 3. Start the frontend
@@ -140,13 +139,13 @@ curl -s -X POST http://localhost:24005/api/auth/register -H "X-Return-Session-To
 curl -s -X POST http://localhost:24005/api/auth/login -H "X-Return-Session-Token: true" \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "<password>"}'
-# → {"token": "excali_..."}
+# → {"token": "<session token>"}
 ```
 
 ### 5. Provision a database
 
 ```bash
-TOKEN="excali_..."
+TOKEN="<token>"
 curl -X POST http://localhost:24005/api/provision \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
@@ -422,8 +421,7 @@ Error messages are sanitized — PostgreSQL internal details are stripped from 5
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DB_PATH` | `../provisioning-data/excalibase.db` | SQLite path (self-hosted) |
-| `PLATFORM_DB_URL` | | Postgres DSN (required for cloud mode) |
+| `PLATFORM_DB_URL` | | Postgres DSN of the platform store (required in both modes) |
 
 **Vault**
 
@@ -493,14 +491,14 @@ go test ./internal/... -race -cover -timeout 7m
 cd frontend && npx playwright test
 ```
 
-16 Go packages (84 test files), ~25 Postgres integration tests, ~45 k8s tests, 25 Playwright E2E spec files (~115 tests, including Docker-mode flows). Integration tests use testcontainers-go (real PostgreSQL + k3s in Docker).
+Go unit tests sit beside the code, integration tests carry the `integration` build tag, and Playwright E2E specs are in `frontend/e2e`. Integration tests use testcontainers-go (real PostgreSQL + k3s in Docker).
 
 ## Tech Stack
 
 - **Backend**: Go 1.26.12+, chi router, client-go, Docker SDK, Helm SDK, NATS client, esbuild
-- **Storage**: SQLite (self-hosted) / PostgreSQL via CNPG (cloud), auto-migrate on startup
+- **Storage**: PostgreSQL for the platform store in both modes (no SQLite), migrated on startup; project databases via CNPG or Docker
 - **Vault**: in-process Shamir on the platform Postgres, or standalone HTTP service via `VAULT_URL`
-- **Auth**: argon2id password hashing, PATs (`excali_…` prefix), JWT minted via separate auth service
+- **Auth**: argon2id password hashing, personal access tokens (`excb_…`) and access keys (`EXCK…`), JWT minted via separate auth service
 - **Edge Functions**: Deno workers, esbuild bundling, public Supabase-style invoke
 - **Realtime**: PostgreSQL logical replication via watcher daemon, per-table `ALTER PUBLICATION` toggle
 - **Frontend**: React 18, Vite, Tailwind CSS, TanStack Query/Table, CodeMirror 6, cmdk
