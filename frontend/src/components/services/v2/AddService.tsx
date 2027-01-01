@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { GuardedLink } from './GuardedLink';
-import { addChoices, addSearch, type AddKind } from './add/addModel';
+import { addChoices, addSearch, isScheduledForDeletion, type AddKind } from './add/addModel';
 import type { ProjectServices } from './useProjectServices';
 import { BetaMark } from '../../ui/v2/BetaMark';
 
@@ -17,13 +17,16 @@ export function AddServiceButton({ services }: { readonly services: ProjectServi
 // A project with nothing in it yet.
 export function EmptyServices({ services }: { readonly services: ProjectServices }) {
   const [params] = useSearchParams();
+  const leaving = isScheduledForDeletion(services);
   return (
     <section data-testid="services-empty" className="mx-auto max-w-2xl space-y-5 py-10 text-center">
-      <h2 className="text-lg font-semibold text-text-primary">{services.canDevelop ? 'Add your first service' : 'No services yet'}</h2>
-      <p className="text-sm text-text-secondary">
-        A project holds the services that belong together: a database, apps, sites and storage. Start with whichever you need now.
-      </p>
-      {!services.canDevelop && <p className="text-sm text-text-tertiary">Adding a service needs the Developer role or above on this project.</p>}
+      <h2 className="text-lg font-semibold text-text-primary">{services.canDevelop && !leaving ? 'Add your first service' : 'No services yet'}</h2>
+      {!leaving && (
+        <p className="text-sm text-text-secondary">
+          A project holds the services that belong together: a database, apps, sites and storage. Start with whichever you need now.
+        </p>
+      )}
+      {!services.canDevelop && !leaving && <p className="text-sm text-text-tertiary">Adding a service needs the Developer role or above on this project.</p>}
       <ul className="grid gap-3 text-left sm:grid-cols-2">
         {addChoices(services).map(({ kind, label, detail, mark }) => (
           <li key={kind}>

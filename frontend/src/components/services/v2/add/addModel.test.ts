@@ -27,6 +27,15 @@ describe('addChoices', () => {
     expect(kinds(viewer)).toEqual([]);
     expect(unavailableReason('app', viewer)).toEqual({ testId: 'add-service-not-allowed', text: 'Adding a service needs the Developer role or above on this project.' });
   });
+  test('a project scheduled for deletion offers nothing, and an old create link says why', () => {
+    const project = { projectId: 'p1', noDatabase: true, canAddDatabase: true };
+    const leaving = services({ project: { ...project, status: 'PENDING_DELETION' } as never });
+    expect(kinds(leaving)).toEqual([]);
+    for (const kind of ['database', 'app', 'site', 'functions', 'storage', 'sibling'] as const) {
+      expect(unavailableReason(kind, leaving)?.text).toMatch(/scheduled for deletion.*Cancel the deletion first/);
+    }
+    expect(kinds(services({ project: { ...project, status: 'ACTIVE' } as never }))).toEqual(['database', 'app', 'site', 'functions', 'storage']);
+  });
   test('a Developer adds services but not the database', () => {
     expect(kinds(services({ canAdmin: false }))).toEqual(['app', 'site', 'functions', 'storage']);
   });
