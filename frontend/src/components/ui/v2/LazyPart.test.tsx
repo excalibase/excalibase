@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { lazyPart } from '../../../utils/lazyPart';
 import { holdReload } from '../../../utils/reloadSafety';
 import { LazyPart } from './LazyPart';
 
@@ -63,6 +64,20 @@ describe('LazyPart', () => {
     view.rerender(<LazyPart fallback={wait} resetKey="/b"><p>Another page</p></LazyPart>);
 
     expect(await screen.findByText('Another page')).toBeInTheDocument();
+  });
+
+  test('coming back to a page whose file failed asks for the file again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const load = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(() => <p>The page</p>);
+    const Page = lazyPart(load);
+    const view = render(<LazyPart fallback={wait} resetKey="/a"><Page /></LazyPart>);
+    await screen.findByRole('alert');
+    view.rerender(<LazyPart fallback={wait} resetKey="/b"><p>Another page</p></LazyPart>);
+
+    view.rerender(<LazyPart fallback={wait} resetKey="/a"><Page /></LazyPart>);
+
+    expect(await screen.findByText('The page')).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   test('a page that fails in the same step as the address changes says so once', async () => {
