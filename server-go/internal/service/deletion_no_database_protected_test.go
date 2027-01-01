@@ -73,3 +73,54 @@ func TestProtectingAProjectWithoutADatabaseWhileItsAppsStopLeavesNoneBehind(t *t
 		})
 	}
 }
+
+// stoppedBefore puts an app into the project that somebody had stopped before the delete.
+func (l *undoneLab) stoppedBefore(by apphost.StoppedBy) string {
+	app := sampleDeployAppWithID("app-stopped-by-" + string(by))
+	app.ProjectID, app.Status, app.StoppedBy = l.project, apphost.StatusStopped, by
+	l.apps.apps.apps[l.project+"/"+app.ID] = app
+	return app.ID
+}
+
+// A delete that does not happen gives the project back as it was: the app it stopped runs again, and one stopped before
+// stays stopped and keeps the name of who stopped it, which says who may start it. A delete that was scheduled and then
+// cancelled by the customer starts none, as before, and keeps the same names.
+func TestAnAppStoppedBeforeADeleteKeepsWhoStoppedIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		act func(*testing.T, *undoneLab)
+		ran string
+	}{
+		"given back": {func(t *testing.T, l *undoneLab) {
+			on := func() {
+				row, err := l.store.FindByProjectID(l.project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row.DeletionProtection = boolPtr(true)
+				if err := l.store.Update(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l.svc.SetProjectWorkloadStopper(&whileStopping{l.apps.svc, on})
+			if _, err := l.svc.ScheduleDeletion(context.Background(), l.project, DeprovisionOptions{}); !errors.Is(err, ErrDeletionProtected) {
+				t.Fatalf("delete: %v, want it refused", err)
+			}
+		}, apphost.StatusRunning},
+		"scheduled and cancelled": {func(t *testing.T, l *undoneLab) { l.deleteAndUndo(t) }, apphost.StatusStopped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newUndoneLabOf(t, "app-only")
+			stopped := map[string]apphost.StoppedBy{}
+			for _, by := range []apphost.StoppedBy{apphost.StopByOwner, apphost.StopByCredit, apphost.StopBySuspension} {
+				stopped[l.stoppedBefore(by)] = by
+			}
+			tc.act(t, l)
+			l.requireStatus(t, tc.ran)
+			for id, by := range stopped {
+				if app := l.apps.apps.apps[l.project+"/"+id]; app.Status != apphost.StatusStopped || app.StoppedBy != by || app.StoppedByDeletion {
+					t.Errorf("the app stopped by %s is %s, stopped by %q, of the deletion %t", by, app.Status, app.StoppedBy, app.StoppedByDeletion)
+				}
+			}
+		})
+	}
+}

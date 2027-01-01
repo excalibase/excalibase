@@ -184,3 +184,32 @@ func TestTheDeletionRequestChangesNothingElse(t *testing.T) {
 		t.Fatalf("a project that moved since: %v, want ErrProjectStatusChanged", err)
 	}
 }
+
+// A delete the protection refuses leaves the customer's bill as it was: the database runs on. The delete that goes
+// through ends the bill in its own write.
+func TestADeleteRefusedByItsProtectionLeavesTheBillRunning(t *testing.T) {
+	r := newStepRig(t, "kept")
+	if err := protect(r.store, r.project); err != nil {
+		t.Fatal(err)
+	}
+	for name, write := range deletionWrites(r.store) {
+		if err := write(rowNow(t, r.store, r.project)); !errors.Is(err, storage.ErrDeletionProtected) {
+			t.Fatalf("%s: %v, want it refused", name, err)
+		}
+		if r.ended() || r.status() != string(domain.StatusActive) {
+			t.Fatalf("%s: status %s, bill ended %t; want both as they were", name, r.status(), r.ended())
+		}
+	}
+	if err := r.store.WriteDeletionProtection(r.project, false, string(domain.StatusActive)); err != nil {
+		t.Fatal(err)
+	}
+	if r.ended() {
+		t.Fatal("switching the protection off ended the bill")
+	}
+	if _, err := r.store.BeginDeletion(r.project, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !r.ended() {
+		t.Fatal("the database is being deleted and the bill runs on")
+	}
+}
