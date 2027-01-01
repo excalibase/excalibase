@@ -62,6 +62,8 @@ type fakeS3Uploader struct {
 	objects map[string][]byte
 	failOn  string // key prefix that should fail
 	aborted []string
+	// dated is the store's date of a key; nil dates it as the run it belongs to.
+	dated func(key string) time.Time
 }
 
 func newFakeS3Uploader() *fakeS3Uploader {
@@ -107,7 +109,7 @@ func (u *fakeS3Uploader) List(_ context.Context, bucket, prefix string) ([]S3Obj
 	for k, v := range u.objects {
 		full := strings.TrimPrefix(k, bucket+"/")
 		if strings.HasPrefix(full, prefix) {
-			out = append(out, S3Object{Key: full, SizeBytes: int64(len(v))})
+			out = append(out, S3Object{Key: full, SizeBytes: int64(len(v)), LastModified: storeDate(u.dated, full)})
 		}
 	}
 	return out, nil

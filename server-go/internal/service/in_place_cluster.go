@@ -166,6 +166,11 @@ func notStartedWords(cause error) string {
 	if errors.Is(cause, ErrWALNotArchived) {
 		return RestoreLastWALNotStored
 	}
+	// A target refused at the second look: its words say what can be restored.
+	var refused *RestoreTargetError
+	if errors.As(cause, &refused) {
+		return refused.Message
+	}
 	return RestoreNotStarted
 }
 

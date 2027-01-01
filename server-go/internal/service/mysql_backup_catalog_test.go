@@ -121,7 +121,7 @@ func TestMySQLTimeInAStretchThatWasNotSavedSaysWhereToGo(t *testing.T) {
 	backups := withoutBinlog(readMySQLBackups(catalogKeys(), catalogPrefix), 0)
 	_, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{TargetTime: zoned(at(3, 0))})
 	want := "2026-10-11T03:00:00Z cannot be reached: the changes made after 2026-10-11T00:00:00Z were not saved. " +
-		"Choose a time up to 2026-10-11T00:00:00Z, or from 2026-10-11T06:00:00Z on"
+		"Choose a time up to 2026-10-11T00:00:00Z, or exactly the backup of 2026-10-11T06:00:00Z"
 	if err == nil || err.Error() != want {
 		t.Fatalf("%v, want %q", err, want)
 	}

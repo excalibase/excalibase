@@ -32,9 +32,13 @@ type hostMySQLRun struct {
 	At       time.Time
 	Server   string
 	Complete bool
-	Keys     []string
-	Size     int64
+	// ManifestStored is the store's date of the manifest, which is written last.
+	ManifestStored time.Time
+	Keys           []string
+	Size           int64
 }
+
+func (r hostMySQLRun) span() backupSpan { return backupSpan{began: r.At, stored: r.ManifestStored} }
 
 // hostMySQLManifest is what a run records beside its dump.
 type hostMySQLManifest struct {
@@ -72,7 +76,9 @@ func readHostMySQLRuns(objects []S3Object, runsPrefix string) []hostMySQLRun {
 		}
 		run.Keys = append(run.Keys, object.Key)
 		run.Size += object.SizeBytes
-		run.Complete = run.Complete || file == hostMySQLManifestFile
+		if file == hostMySQLManifestFile {
+			run.Complete, run.ManifestStored = true, object.LastModified
+		}
 	}
 	all := make([]hostMySQLRun, 0, len(runs))
 	for _, run := range runs {
@@ -194,7 +200,7 @@ func hostMySQLPointInWindow(completed []hostMySQLRun, marks map[string]hostMySQL
 	if mark, ok := marks[base.Server]; ok && mark.Through.After(through) {
 		through = mark.Through
 	}
-	return hostMySQLPoint{}, unsavedRefusal(point, through, next)
+	return hostMySQLPoint{}, unsavedRefusal(base.span(), point, through, next)
 }
 
 // expiredHostMySQLRuns are the runs retention removes: everything older than

@@ -162,7 +162,7 @@ func (u *AWSS3Uploader) ListKeys(ctx context.Context, bucket, prefix, continuati
 	return keys, next, nil
 }
 
-// ListObjects is ListKeys with each object's size (ObjectLister).
+// ListObjects is ListKeys with each object's size and date (ObjectLister).
 func (u *AWSS3Uploader) ListObjects(ctx context.Context, bucket, prefix, continuationToken string, maxKeys int32) ([]StoredObject, string, error) {
 	input := &s3.ListObjectsV2Input{
 		Bucket:  aws.String(bucket),
@@ -179,7 +179,7 @@ func (u *AWSS3Uploader) ListObjects(ctx context.Context, bucket, prefix, continu
 	objects := make([]StoredObject, 0, len(page.Contents))
 	for _, obj := range page.Contents {
 		if obj.Key != nil {
-			objects = append(objects, StoredObject{Key: *obj.Key, Size: aws.ToInt64(obj.Size)})
+			objects = append(objects, StoredObject{Key: *obj.Key, Size: aws.ToInt64(obj.Size), Written: aws.ToTime(obj.LastModified)})
 		}
 	}
 	next := ""

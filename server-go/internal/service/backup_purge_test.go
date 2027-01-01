@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -22,6 +23,8 @@ type fakeObjectDeleter struct {
 	deleteCalls [][]string
 	deleteErr   error
 	listErr     error
+	// dated is the store's date of a key; nil dates it as the run it belongs to.
+	dated func(key string) time.Time
 }
 
 func newFakeObjectDeleter(keys ...string) *fakeObjectDeleter {
@@ -62,7 +65,7 @@ func (f *fakeObjectDeleter) ListObjects(ctx context.Context, bucket, prefix, tok
 	defer f.mu.Unlock()
 	objects := make([]StoredObject, 0, len(keys))
 	for _, key := range keys {
-		objects = append(objects, StoredObject{Key: key, Size: f.sizes[key]})
+		objects = append(objects, StoredObject{Key: key, Size: f.sizes[key], Written: storeDate(f.dated, key)})
 	}
 	return objects, next, nil
 }

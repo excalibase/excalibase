@@ -11,7 +11,7 @@ import (
 
 // replayOf is what a single host's restore to point replays of the shipped binlogs.
 func (a *HostMySQLBackupAdapter) replayOf(ctx context.Context, projectID string, point hostMySQLPoint) (replayRange, error) {
-	replay := replayRange{since: heldByDumpAt(point.Base.At), stopAt: point.Point}
+	replay := replayRange{backup: point.Base.span(), since: heldByDumpAt(point.Base.At), stopAt: point.Point}
 	if !point.Replay {
 		return replay, nil
 	}
@@ -27,8 +27,8 @@ func (a *HostMySQLBackupAdapter) replayOf(ctx context.Context, projectID string,
 	return replay, nil
 }
 
-// requireReplayFits refuses a restore to point that would replay a change the
-// server it builds cannot hold, naming the points that can be restored.
+// requireReplayFits refuses a restore to point that would leave changes out or
+// replay one the server it builds cannot hold, naming the points that can be restored.
 func (a *HostMySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain.DatabaseInstance, runs []hostMySQLRun,
 	marks map[string]hostMySQLShipMark, point hostMySQLPoint) error {
 	replay, err := a.replayOf(ctx, inst.ProjectID, point)
@@ -50,33 +50,33 @@ func (a *HostMySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *do
 	if err != nil {
 		return err
 	}
-	big, err := firstOversized(ctx, a.uploader, a.bucket, replay, limit)
+	records, err := measuredRecords(ctx, a.uploader, a.bucket, replay.sources)
 	if err != nil {
 		return replayUnchecked(err)
 	}
+	offered := func(moment time.Time) offeredTime { return a.offerAt(ctx, inst.ProjectID, runs, marks, moment, limit) }
+	if gap, lost := lostPoints(records, replay); lost {
+		return lostChangesRefusal(gap, replay.backup.began, offered)
+	}
+	big := firstOversized(records, replay, limit)
 	if big == nil {
 		return nil
 	}
-	return replayRefusal(*big, limit, a.momentBefore(ctx, inst.ProjectID, runs, marks, big.At, limit), hostBackupHolding(runs, big.Committed))
+	return replayRefusal(*big, limit, momentBefore(big.At, offered), hostBackupHolding(runs, big.Committed))
 }
 
-// momentBefore is the latest time that leaves the change out and can really be
-// restored, zero when there is none.
-func (a *HostMySQLBackupAdapter) momentBefore(ctx context.Context, projectID string, runs []hostMySQLRun,
-	marks map[string]hostMySQLShipMark, change time.Time, limit int64) time.Time {
-	moment := change.UTC().Truncate(time.Second)
+// offerAt is moment when that, asked for as a customer would, can really be restored.
+func (a *HostMySQLBackupAdapter) offerAt(ctx context.Context, projectID string, runs []hostMySQLRun,
+	marks map[string]hostMySQLShipMark, moment time.Time, limit int64) offeredTime {
 	point, err := resolveHostMySQLPoint(runs, marks, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: moment}})
 	if err != nil {
-		return time.Time{}
+		return ""
 	}
 	replay, err := a.replayOf(ctx, projectID, point)
 	if err != nil {
-		return time.Time{}
+		return ""
 	}
-	if big, err := firstOversized(ctx, a.uploader, a.bucket, replay, limit); err != nil || big != nil {
-		return time.Time{}
-	}
-	return moment
+	return offerOf(ctx, a.uploader, a.bucket, replay, limit)
 }
 
 // hostBackupHolding is the first completed backup taken after committed.

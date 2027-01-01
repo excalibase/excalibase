@@ -353,7 +353,7 @@ func TestMySQLShippingDoesNotFailOnAFileItCannotMeasure(t *testing.T) {
 func TestMySQLReplayMeasureOfAReplacedFileIsNotReused(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
 	record := replaySource{size: 1, record: "record"}
-	lab.files.put("record", []byte(`{"size":1,"large":[]}`))
+	lab.files.put("record", []byte(`{"version":1,"size":1,"large":[]}`))
 	if _, kept := keptRecord(context.Background(), lab.files, "", record); !kept {
 		t.Fatal("the record of this object was not used")
 	}

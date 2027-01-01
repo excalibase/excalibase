@@ -116,10 +116,10 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	}
 	mark, ok := marks[base.ID]
 	if ok && mark.Gap && mark.Through.Before(point) {
-		return time.Time{}, nil, unsavedRefusal(point, mark.Through, next)
+		return time.Time{}, nil, unsavedRefusal(base.span(), point, mark.Through, next)
 	}
 	if !ok || mark.Through.Before(point) {
-		return time.Time{}, nil, unsavedRefusal(point, mysqlSavedThrough(base, marks), next)
+		return time.Time{}, nil, unsavedRefusal(base.span(), point, mysqlSavedThrough(base, marks), next)
 	}
 	names, err := binlogRange(mark.FirstBinlog, mark.NextBinlog)
 	if err != nil {
@@ -130,7 +130,7 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 		object, ok := base.Shipped[name]
 		if !ok {
 			log.Printf("restore to %s: uploaded binlog %s after backup %s is missing", point.UTC().Format(time.RFC3339), name, base.ID)
-			return time.Time{}, nil, unsavedRefusal(point, base.At, next)
+			return time.Time{}, nil, unsavedRefusal(base.span(), point, base.At, next)
 		}
 		tail.files = append(tail.files, object)
 	}

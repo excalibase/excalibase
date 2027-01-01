@@ -70,7 +70,7 @@ func compressed(t *testing.T, at uint32, events ...[]byte) []byte {
 func scanned(t *testing.T, log []byte) []Statement {
 	t.Helper()
 	var found []Statement
-	if err := Scan(bytes.NewReader(log), func(s Statement) { found = append(found, s) }); err != nil {
+	if err := Scan(bytes.NewReader(log), func(s Statement) { found = append(found, s) }, &Order{}); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	return found
@@ -122,7 +122,7 @@ func TestScanRefusesALogItCannotReadToItsEnd(t *testing.T) {
 		"an event too short":   binlogOf(make([]byte, eventHeader)),
 		"a payload not packed": binlogOf(event(eventPayload, testStart, []byte{2, 1, 0, 1, 1, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0})),
 	} {
-		if err := Scan(bytes.NewReader(log), func(Statement) {}); err == nil {
+		if err := Scan(bytes.NewReader(log), func(Statement) {}, &Order{}); err == nil {
 			t.Errorf("%s: scanned without an error", name)
 		}
 	}

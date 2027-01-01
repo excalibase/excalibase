@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -39,6 +40,8 @@ type ObjectDeleter interface {
 type StoredObject struct {
 	Key  string
 	Size int64
+	// Written is the store's date of the object, zero where it gives none.
+	Written time.Time
 }
 
 // ObjectLister is a store whose listing carries each object's size.
