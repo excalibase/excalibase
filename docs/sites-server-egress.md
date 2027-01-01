@@ -26,18 +26,16 @@ certificate bindings. A site Worker can hold only text bindings and
 match the outbound Worker's `API_HOST`; otherwise the site's API calls get 403.
 The SDK rejects a `/functions/v1` URL, so a site's value is the host root.
 
-## Preconditions before turning on server sites in production
+## Preconditions for server sites
 
 The fence matches names and IP literals. It cannot see what a name resolves
-to, so a customer domain that points at our origin IP gets through. The
-Worker can't close that gap, so the origin has to:
+to. The Worker cannot check the name's address, so the origin has to:
 
-1. **HAProxy's default backend denies unknown hosts.** A request for a Host
-   we don't serve gets a deny, never a Studio or API backend.
-2. **Our zones use authenticated origin pulls or mTLS.** The origin accepts
-   only Cloudflare's client certificate for our zones, so a request that
-   arrives through a customer's zone is refused.
-3. **DB edge ports aren't reachable from the internet.** The MetalLB DB
+1. **The edge's default backend denies unknown hosts.** A request for a Host
+   the install does not serve gets a deny, never a Studio or API backend.
+2. **The install's own zones use authenticated origin pulls or mTLS.** The origin accepts
+   only Cloudflare's client certificate for those zones.
+3. **DB edge ports aren't reachable from the internet.** The database
    ports stay closed to the public internet (the fence also allows only 80
    and 443).
 4. **Origin IPs go in `PLATFORM_HOSTS`.** Every origin IPv4 and IPv6 address

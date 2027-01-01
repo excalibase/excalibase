@@ -9,8 +9,7 @@ import (
 // An awake serverless database is judged idle by what its clients do, never by
 // how many connections it has: the engine's pool keeps one open and pings it,
 // the CDC watcher streams all the time, and the scheduler and the metrics
-// sampler connect and read on their own (EXC-995, design in
-// docs/plans/EXC-994-warm-pods.md). Every count is by role, so the platform's
+// sampler connect and read on their own (EXC-995). Every count is by role, so the platform's
 // own work is never a client's.
 
 // Backend is one session on an app database, as pg_stat_activity shows it.

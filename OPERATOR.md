@@ -1336,8 +1336,7 @@ dry-run audit rows were read and the thresholds tuned on real traffic.
 
 **Connection-based bans are not placed by default** (`DB_GUARD_AUTO_CONN_ENFORCE=false`). With the
 setting off, such a candidate is audited as a would-be ban (`reason: connection-flood`) and never
-placed, even when `DRY_RUN=false`; only the failed-login rule places bans. **DocumentDB therefore
-gets no automatic bans.**
+placed, even when `DRY_RUN=false`; only the failed-login rule places bans. **DocumentDB gets no automatic bans (it has no failed-login signal).**
 
 | Variable | Default | Meaning |
 |---|---|---|

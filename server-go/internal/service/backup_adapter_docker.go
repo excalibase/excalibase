@@ -312,7 +312,7 @@ func (a *DockerBackupAdapter) Configure(_ context.Context, _ *domain.DatabaseIns
 // into S3 under `{prefix}{projectId}/manual/{id}.tar.gz`. The record
 // row is written before the upload starts (status IN_PROGRESS) so
 // platform restarts mid-flight are observable; on completion or
-// failure it is updated. See Risk #3 in DOCKER_BACKUP_IMPL.md §6.
+// failure it is updated.
 func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
 	id := newBackupID()
 	startedAt := time.Now().UTC().Format(time.RFC3339)
@@ -396,8 +396,7 @@ func (a *DockerBackupAdapter) failBackup(ctx context.Context, record *domain.Bac
 }
 
 // List sources the project filter from inst.ProjectID — never from
-// any incoming request data. This is the IDOR mitigation pinned in
-// DOCKER_BACKUP_IMPL.md §8.1: a malicious request cannot list
+// any incoming request data. This is the IDOR mitigation pinned here: a malicious request cannot list
 // another tenant's backups by passing a different projectId.
 // BackupsConfigured reports whether the S3 target a Docker backup streams
 // into is wired.

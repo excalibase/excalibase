@@ -11,9 +11,10 @@ the server logs `net meter: ... off` at start.
 ## What is stored
 
 - `app_net_samples`: one row per app per minute (instances, rx and tx bytes
-  per second, the busiest single instance), kept 48 hours.
+  per second, the busiest single instance, and the owner and plan the project
+  had at that minute), kept 48 hours.
 - `app_net_hourly`: one row per app per finished hour (averages and the
-  maximum), kept 32 days.
+  maximum, with the same owner and plan), kept 32 days.
 
 Rows are removed by whole hours: minutes go once the hour that holds them is
 more than 48 hours old, hourly rows after 32 days. A finished hour is rolled up
@@ -21,7 +22,7 @@ once and never rebuilt, so the hour at the edge of the window keeps its full
 figures.
 
 No IP address, DNS name or payload is read or stored; only byte counts. The
-tables reference no app, project or user, so the history outlives a deleted app.
+tables have no foreign keys, so the history outlives a deleted app.
 
 ## Kubernetes
 

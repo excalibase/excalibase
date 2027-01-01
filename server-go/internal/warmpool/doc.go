@@ -3,7 +3,7 @@
 // A warm database is its own CNPG instance pod, fenced: the instance manager runs and
 // the disk is mounted, Postgres is stopped. Waking lifts the fence, so CNPG starts
 // Postgres with its own configuration, WAL archiving included, and keeps owning the
-// pod. The design and the CNPG source it rests on are in docs/plans/EXC-994-warm-pods.md.
+// pod. The design is in the git history (EXC-994).
 //
 // The package holds the pieces that keep that safe: the Attacher that hands a disk to
 // one pod, the Fence that lets one writer at a time act on a disk, and the Planner
