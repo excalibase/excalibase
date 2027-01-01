@@ -15,21 +15,21 @@ import (
 
 const gibibyte = int64(1) << 30
 
-// The staging case (EXC-1056): 50 GiB copies, rooms 35.8, 49.0 and 40.0 GiB.
+// The case of EXC-1056: 50 GiB copies, rooms 32.5, 46.0 and 41.0 GiB.
 func TestNoDiskBecause_PerServerMath(t *testing.T) {
-	staging := map[string]int64{"stg1": 358 * gibibyte / 10, "stg2": 49 * gibibyte, "stg3": 40 * gibibyte}
+	staging := map[string]int64{"node-a": 325 * gibibyte / 10, "node-b": 46 * gibibyte, "node-c": 41 * gibibyte}
 	ask := diskAsk{Want: 50 * gibibyte, Have: 50 * gibibyte}
 	cases := map[string]struct {
 		node    string
 		host    bool
 		refused bool
 	}{
-		"a server that must take a copy and is short":       {"stg3", false, true},
-		"every server short, the one with most room too":    {"stg2", false, true},
-		"a server already holding a copy needs no new room": {"stg1", true, false},
-		"a server with no report has no room":               {"stg9", false, true},
+		"a server that must take a copy and is short":       {"node-c", false, true},
+		"every server short, the one with most room too":    {"node-b", false, true},
+		"a server already holding a copy needs no new room": {"node-a", true, false},
+		"a server with no report has no room":               {"node-z", false, true},
 		// Nothing is held back per server: the platform storage budget keeps the reserve,
-		// and the scheduler places a volume on the raw room (lead, 12-21).
+		// and the scheduler places a volume on the raw room.
 		"room exactly the disk fits": {"x", false, false},
 	}
 	for name, c := range cases {
@@ -42,7 +42,7 @@ func TestNoDiskBecause_PerServerMath(t *testing.T) {
 			t.Errorf("%s: %q, refused=%v want %v", name, got, got != "", c.refused)
 		}
 	}
-	if why := noDiskBecause(staging, "stg3", false, ask); !strings.Contains(why, "50Gi") {
+	if why := noDiskBecause(staging, "node-c", false, ask); !strings.Contains(why, "50Gi") {
 		t.Errorf("the reason %q does not say the disk a copy needs", why)
 	}
 }

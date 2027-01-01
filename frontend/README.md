@@ -61,8 +61,8 @@ The Go backend must be running for the app to work. From the repo root:
 
 ```bash
 cd server-go
-go build -o excalibase-server ./cmd/server/
-PORT=24005 STORAGE_PATH=../provisioning-data CORS_ORIGINS=http://localhost:5173 ./excalibase-server
+go build -o excalibase-provisioning ./cmd/server/
+PORT=24005 PUBLIC_PORT=24006 TRUSTED_PROXY_CIDRS=127.0.0.1 STORAGE_PATH=../provisioning-data CORS_ORIGINS=http://localhost:5173 STUDIO_URL=http://localhost:5173 PLATFORM_DB_URL=<postgres dsn> ./excalibase-provisioning
 ```
 
 On first run, the studio will redirect to `/setup` to initialize the vault and create the first platform_admin. The setup wizard's admin step needs the one-time setup token: the server's `SETUP_TOKEN` (required on Kubernetes), or, on a docker provisioner started without it, the one printed to the server's log ("First-admin setup token: ...").

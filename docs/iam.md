@@ -3,33 +3,13 @@
 Access to an organization's projects is decided by **policies**, as in AWS. A policy is a list of
 allow and deny statements over actions and resources. The four fixed org roles (Owner, Admin,
 Developer, Viewer) are now four built-in policies, and a person or a service account holds
-policies, not a role. This page is the reference for the API, MCP, CI and the SDK. The model and its
-decisions are in the knowledge repo (EXC-444).
+policies, not a role. This page is the reference for the API, MCP, CI and the SDK.
 
-> **Status.** `FEATURE_IAM` is **off in production**. While it is off, the routes under
-> `/api/orgs/{orgId}/iam/` answer 404, the MCP policy and service account tools are not offered, and
-> a service account key (`EXSK...`) is an unknown key. `FEATURE_IAMENFORCE` is also off by default,
-> and while it is off the stored role still decides for people (see the table below). Do not write
-> automation against these routes on the hosted platform until the flag is turned on.
-
-## Switches
-
-| Switch | What it does | Default |
-|---|---|---|
-| `FEATURE_IAM` | Mounts the `/api/orgs/{orgId}/iam/...` routes and the MCP policy and service account tools. Lets a service account key sign a request. | off |
-| `FEATURE_IAMSHADOW` | After each request is answered, compares the answer with what the policies would have said and counts the difference. Changes no answer. | off |
-| `FEATURE_IAMENFORCE` | Lets the policies answer for **people** before the handler runs, beside the old gates. A request must pass both. | off |
-
-Service accounts are decided by their policies as soon as `FEATURE_IAM` is on. People are decided by the
-stored role until `FEATURE_IAMENFORCE` is on. So with enforcement off:
-
-- A custom policy attached to a person widens and narrows nothing. The person has their org role.
-- A person who holds a policy with a deny, or only custom or project-scoped policies, has no
-  member row. While enforcement is off they are not members of the org (404). They get their
-  access the moment enforcement is on. `OPERATOR.md` has the rollout rules.
-
-Set the switches with Helm `env.FEATURE_IAM` and the like, or in `.env` on a single host. They are read at
-start-up, so a change needs a restart.
+> **Status.** Policies are always on, with no switch. The routes under `/api/orgs/{orgId}/iam/`, the MCP
+> policy and service account tools and service account keys (`EXSK...`) are available on every install, and
+> every request is decided by the policies beside the older gates: a request must pass both.
+> The old `FEATURE_IAM`, `FEATURE_IAMSHADOW` and `FEATURE_IAMENFORCE` switches are gone; setting one to
+> `false` changes nothing and the server logs that it is ignored.
 
 ## Policy format
 
@@ -399,7 +379,7 @@ A read that fails is never turned into an allow. A store that is down is a 503.
 
 ## Lists
 
-With enforcement on, the project list, a project's service list and the alert list show only what the
+The project list, a project's service list and the alert list show only what the
 caller may see: a database they may `database:Get`, and the alerts of a project they may `project:Get`
 with `monitoring:GetAlerts` on its database. A policy read that fails is a 503, never a shorter list.
 
@@ -425,7 +405,7 @@ A service account is a machine identity that belongs to one org. It is not a use
 no sign-in, no email and no MFA. It holds policies as a person does, and it starts with none, so it can
 do nothing.
 
-The routes need `FEATURE_IAM`, Admin on the org, and for a write an unrestricted credential: a sign-in
+The routes need Admin on the org, and for a write an unrestricted credential: a sign-in
 session, or a personal access token or access key with no scopes and no project binding.
 
 | Step | Request |
@@ -494,7 +474,7 @@ is answered 404, and a denied action is 403 `insufficient permissions`.
 
 ## Using a key from CI
 
-Make the account and the key once, as an Admin, with `FEATURE_IAM` on.
+Make the account and the key once, as an Admin.
 
 ```sh
 API=https://app.excalibase.io/api
@@ -563,7 +543,7 @@ curl -sS -X POST "$API/auth/tokens" -H "$AUTH" -H "Content-Type: application/jso
 # -> {"accessKeyId": "EXCK...", "secretAccessKey": "...", "token": "EXCK....", "policyId": "pol-abc123", ...}
 ```
 
-It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is off). The rules:
+The rules:
 
 - **One org.** The key works only in the org its policy belongs to. Anywhere else it is an outsider (404),
   even where its owner is a member. Routes that name no org or project (`/api/auth/me`) still answer, and
@@ -583,8 +563,6 @@ It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is o
 - **Leaving the org revokes it.** When the owner no longer holds anything in the org, their keys with that
   org's policies are revoked in the same change. A mint or rotation racing the leave either lands first and
   is revoked by it, or lands after and is refused.
-- **Off means refused.** While `FEATURE_IAMENFORCE` is off, a key with a policy is refused on every route
-  (403), because only the policies can honour it. A release without key policies refuses it too (401).
 
 `GET /api/auth/tokens` shows `policyId` for each key that has one.
 
@@ -601,7 +579,7 @@ the other things they could set up, for example log drains, sign-in redirect add
 
 ## API routes
 
-All of these are under `/api/orgs/{orgId}/iam/`, need `FEATURE_IAM` on (404 while off) and need Admin on the
+All of these are under `/api/orgs/{orgId}/iam/`, need Admin on the
 org. Writes refuse a narrowed credential.
 
 | Method | Path | Action |
@@ -640,7 +618,7 @@ disabled account.
 
 ## MCP tools
 
-With `FEATURE_IAM` on, an MCP connection has 16 tools for policies and service accounts. A connection
+An MCP connection has 16 tools for policies and service accounts. A connection
 limited to one project (`?project=`) refuses them, because policies belong to the org. A read-only connection
 is offered only the read tools. MCP takes a personal access token or an access key; a service account key is
 refused. MCP still never manages members or personal tokens.
@@ -688,7 +666,7 @@ routes. Use the HTTP routes above or the MCP tools.
 
 ## Studio
 
-With `FEATURE_IAM` on, an Owner or Admin sees an **Access** tab on the org page with
+An Owner or Admin sees an **Access** tab on the org page with
 two sections: *Access policies* (the built-in and custom policies, a policy editor and who holds each) and
 *Service accounts* (create, disable, keys and their policies). Each member row has a policies panel to attach
 and detach policies at the org or at one project. A new key's secret is shown once with a notice and is not

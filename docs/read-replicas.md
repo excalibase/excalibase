@@ -1,6 +1,6 @@
 # Read replicas: lag and promotion (EXC-956)
 
-Flag FEATURE_READREPLICAS, off. Kubernetes installs only.
+Kubernetes installs only.
 
 A read replica is a database that follows a source database and answers reads. Two things are done by hand and never automatically: reading how far a replica is behind, and promoting it.
 

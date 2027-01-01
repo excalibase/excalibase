@@ -82,7 +82,7 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 #### Project container shadow read (EXC-764)
 
-Always on. Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
+Always on. Nothing reads project containers yet (the reads move over in release R3); the comparison below is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. While the container reads are introduced (release R2 and after) expect no lines; any line is drift the parity check should also have alerted on.
 
 #### IAM, service accounts and access policies (EXC-977, EXC-979)
 
@@ -92,15 +92,15 @@ Existing members keep the access their role gave them: the four built-in policie
 
 #### Account self-delete and ownership transfer (EXC-989)
 
-Always on. a Studio account can delete itself under `/api/auth/account/` with the password again (and the second step when on) and its address typed out; an account with no password confirms through a mailed link. The request switches the account off at once and ends every credential it holds or made: sessions, personal access tokens, SSH keys, S3 keys, site deploy tokens and service account keys. The projects of orgs it owns alone get the usual 7-day project grace, a cancel link is mailed, and the deletion sweep removes the account and those orgs once the grace is over and the projects are gone. Audit rows, abuse records and credit-grant claims are kept. A suspended account cannot delete itself, the last platform admin cannot, and the accountable owner of an org with other members is refused until they hand it over with `POST /api/orgs/{orgId}/transfer-ownership` (to another Owner; nothing is handed over on its own). Other Owners of an org whose keys were revoked are mailed. Off, those routes answer 404. Needs outgoing mail and `STUDIO_URL`: without them a request is refused. The admin delete (`DELETE /api/auth/users/{userId}`) goes through the same service whatever the flag, with no grace for the account; it no longer answers 500 for an org owner.
+Always on. A Studio account can delete itself under `/api/auth/account/` with the password again (and the second step when on) and its address typed out; an account with no password confirms through a mailed link. The request switches the account off at once and ends every credential it holds or made: sessions, personal access tokens, SSH keys, S3 keys, site deploy tokens and service account keys. The projects of orgs it owns alone get the usual 7-day project grace, a cancel link is mailed, and the deletion sweep removes the account and those orgs once the grace is over and the projects are gone. Audit rows, abuse records and credit-grant claims are kept. A suspended account cannot delete itself, the last platform admin cannot, and the accountable owner of an org with other members is refused until they hand it over with `POST /api/orgs/{orgId}/transfer-ownership` (to another Owner; nothing is handed over on its own). Other Owners of an org whose keys were revoked are mailed. Off, those routes answer 404. Needs outgoing mail and `STUDIO_URL`: without them a request is refused. The admin delete (`DELETE /api/auth/users/{userId}`) goes through the same service, with no grace for the account; it no longer answers 500 for an org owner.
 
 #### App disks that one pod can mount (EXC-917)
 
-Always on. a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`. It was checked on openebs lvm-localpv 1.10.1 on k3d (Kubernetes 1.35) on 2026-12-08: claims provision and mount, a second pod waits `Pending` until the first is gone, and deploys run; see `docs/deploy-checks.md` (One writer on the disk, Measured gap). Prod's own class and driver version still deserve one try before the flag is turned on there.
+Always on. A new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. It needs a storage class that supports `ReadWriteOncePod`. It was checked on openebs lvm-localpv 1.10.1 on k3d (Kubernetes 1.35) on 2026-12-08: claims provision and mount, a second pod waits `Pending` until the first is gone, and deploys run; see `docs/deploy-checks.md` (One writer on the disk, Measured gap).
 
 #### Project containers API (EXC-764 P4)
 
-Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
+Always on. A project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Every instance must run the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
 
 `POST /api/projects/{prj}/databases` adds a database to a project (org owner or admin; never a project-bound token). The body is the database settings of `POST /api/provision` without a project name or org, and `Prefer: respond-async` answers 202 while it builds. Only the project's `prj-` id names it: a database id answers 409. The database gets its own id (`proj-...`) and its own namespace, fenced to the project's apps, takes no project slot, and is admitted against the plan budget. A project can hold several databases. A build that fails is rolled back and its database is removed the way a delete removes one (backups included), so the project stays empty with the reason in `addFailure` on `GET /api/projects` and the add can be tried again; if the removal stops, the database stays in the project in its deletion status and a delete of it resumes. An add cut short by a restart is settled the same way at the next start. Kubernetes and single host behave the same. One limit today: project members are filed under a database, so they go with the project's last database.
 
@@ -117,12 +117,11 @@ Costs and limits, to tell customers:
 
 - **WAL.** With `REPLICA IDENTITY FULL` every update and delete writes the whole old document to the WAL, which grows with document size; the slot's WAL is capped at 20% of the disk (`max_slot_wal_keep_size`), as for every project.
 - **Partial images are withheld, never sent.** A table that is not FULL (an owner ran `ALTER TABLE ... REPLICA IDENTITY DEFAULT` over SQL) delivers inserts only; the watcher counts what it withholds (`cdc_documentdb_events_withheld_total`). `documentdb.enablePreImages` stays off, so `collMod changeStreamPreAndPostImages` through the gateway leaves tables FULL.
-- **Turning the flag off** stops new set-ups, and the leader's reconcile pass (with the role reconcile) removes every running document watcher and drops its slot `cdc_documentdb`, so no slot holds WAL for a watcher that will not come back. The trigger, publication and grants stay (tables keep logging whole old documents). Turning it on again needs no restart: the next resume or set-up starts a watcher on a new slot; changes made while it was off are not delivered.
-- **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project while the flag is on, and the set-up step refuses on Kubernetes when the cluster has no room for it.
+- **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project, and the set-up step refuses on Kubernetes when the cluster has no room for it.
 
 #### Prepared switch for apps with a disk (EXC-917)
 
-Always on. a deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
+Always on. A deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
 
 #### DocumentDB projects served by the engine (EXC-930)
 
@@ -134,7 +133,7 @@ Always on. The engine can serve a DocumentDB project as a document database (Gra
 - The vault answers the engine's read of `credentials/excalibase_app` with the document record only for a service principal, only for a DocumentDB project, only while its collections are declared. Everyone and everything else (Studio, backups, a human admin) still reads the Postgres record.
 - **Existing** DocumentDB projects are filled in by a sync that runs on the leader every five minutes (and once at start): for each ACTIVE DocumentDB project that has declared collections it makes the login and record, refreshes them when the gateway's CA or address changed, and does nothing otherwise. It skips a suspended organisation's projects and gives each project three minutes. It is idempotent, logs outcomes and never a secret, refuses a project with no collections before it touches anything (on Kubernetes the gateway Service is still brought up to date before the CA is read, and a project with no readable CA is refused after that), and touches no project but its own. Projects that are not DocumentDB are never looked at.
 
-The login is a `documentdb_admin_role` member (the only read-write role the pinned gateway has); each project has its own cluster, gateway, CA and login, and the record reaches only that cluster. Turning the flag off stops the sync and the vault's substitution at once: the engine goes back to the Postgres record. Logins and records already made stay and are deleted with the project.
+The login is a `documentdb_admin_role` member (the only read-write role the pinned gateway has); each project has its own cluster, gateway, CA and login, and the record reaches only that cluster. Logins and records already made stay and are deleted with the project.
 
 #### Access keys (EXC-763)
 
@@ -155,7 +154,7 @@ What differs from an `excb_` token:
 - An unknown ID, a wrong secret, a revoked key and a malformed key all answer the same `401`. `token_expired` is said only to a caller that holds the right secret. Each failed attempt spends from a budget of 30 per minute per network (shared by every replica); past it a failure answers `429` with `Retry-After`. A valid key spends nothing, so someone else's guesses cannot lock it out.
 - A service account's token stays an `excb_` token, and so do sign-in sessions and metrics keys.
 
-Turning the flag off stops minting keys; keys already minted keep working until they expire or are revoked, and `excb_` tokens are untouched. The `policy_ref` column is reserved for the IAM-style policy that EXC-444 attaches; today a key is limited by its scopes and project binding, like a token.
+A key can carry an access policy (`policyId`, see [docs/iam.md](docs/iam.md)); `excb_` tokens are untouched.
 
 ### 1.2. Service identity: service accounts and capability tokens
 
@@ -443,7 +442,7 @@ indefinitely and the only way to find them is
 # A written reason is required (JSON body, 500 characters at most) and is
 # audited. The org's owner is suspended too, so they cannot sign in again.
 curl -X DELETE -H "Authorization: Bearer $PAT" -H "Content-Type: application/json" \
-  -d '{"reason":"proxy abuse across every project"}' \
+  -d '{"reason":"terms of use broken across every project"}' \
   "https://<host>/api/admin/orgs/<orgId>?cascade=true"
 ```
 
@@ -751,7 +750,7 @@ curl -X DELETE -H "Authorization: Bearer $PAT" -H 'Content-Type: application/jso
 What happens, in order:
 
 1. Cluster/container deletion, vault `projects/{id}/`
-   sweep — exactly as without the flag.
+   sweep.
 2. Only then every object under the project's backup prefix is deleted, in
    list+delete batches of at most 1000 keys (`ListObjectsV2` +
    `DeleteObjects`). The prefix is `{projectId}/cloud/` for K8s (Barman
@@ -1141,7 +1140,7 @@ with "the platform is busy" (`TestThePoolsCarryABusyPod`).
   `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per
   replica in `max_connections`.
 - **App image publishes — 1 inner-pool connection each, for the whole push
-  (flag `appgitbuilds`).** A finished app build's publish holds its project's
+  (where app git builds are configured).** A finished app build's publish holds its project's
   lock from the registry quota check through the push and the deploy record. Up
   to `SITES_BUILD_SLOTS` publishes run at once on a replica; keep it well below
   half of `PLATFORM_DB_MAX_CONNS`, or secrets changes and backups wait behind
@@ -1261,14 +1260,13 @@ or ranges, at most 20 and at least one IPv4 (the shared address is IPv4, and
 kube-proxy ignores a list with no entry of the Service's family), no `/0`
 (that is `allowAny`), nothing wider than /8 (IPv4) or /16 (IPv6), no
 loopback, link-local or multicast; MCP may set only up to /24 and /48. Opening
-a port needs that choice first; a port opened before the flag keeps admitting
-any address until an Admin chooses. A stored list stays on the Services if the
-flag is turned off again, so a rollback never opens a restricted port. A change
+a port needs that choice first; a port opened before this choice existed keeps admitting
+any address until an Admin chooses. A change
 that fails part way puts the recorded list back and is audited as refused. In-cluster clients are never affected. A
 datapath that does not implement the field ignores it, so check
 `kubectl get svc -o yaml` and a refused outside dial before relying on it.
 A single host's databases listen on 127.0.0.1 only, so its list is fixed at
-"this host only" and a change is refused. Flag off with no stored list:
+"this host only" and a change is refused. With no stored list:
 Services and routes as before.
 
 **Read-only login (EXC-675).** A new
@@ -1284,8 +1282,8 @@ Postgres, it can run a SECURITY DEFINER function the customer creates, with
 that function owner's rights. It is filed
 in vault beside the platform logins, handed to Admins with the credentials and
 rotated with them, and the read address names it instead of the owner. A
-project created with the flag off has none, and a copy restored without one
-has the role locked. The flag also makes a rotation end the sessions opened
+project created before the read-only login existed has none, and a copy restored without one
+has the role locked. A rotation also ends the sessions opened
 with the old passwords, once every password has changed: on the primary, then
 on each replica once it has replayed the change (Postgres
 `pg_last_wal_replay_lsn`, MySQL `WAIT_FOR_EXECUTED_GTID_SET`, 30 s each). A
@@ -1331,27 +1329,23 @@ same 200-ban cap, oldest automatic ban dropped first, administrators' bans never
 
 **It starts in dry-run** (`DB_GUARD_AUTO_DRY_RUN=true`): it audits `db_endpoint.ban.auto.dry_run`
 for each ban it would place, once per ban length, and changes nothing. **Turning enforcement
-on in production (`DB_GUARD_AUTO_DRY_RUN=false`) is the owner's decision**, taken after the
+on in production (`DB_GUARD_AUTO_DRY_RUN=false`) is the operator's choice**, to make after the
 dry-run audit rows were read and the thresholds tuned on real traffic.
 
-**Connection floods are never enforced for now** (`DB_GUARD_AUTO_CONN_ENFORCE=false`, the default).
-The connection rule counts SYN packets, not completed handshakes, and Hubble cannot tell the
-two apart. A forged source address would make the rule ban its victim, who may be a customer's
-real user or one of our own services. With the setting off, a flood candidate is audited as a
-would-be ban (`reason: connection-flood`) and never placed, even when `DRY_RUN=false`; only the
-failed-login rule places bans. **DocumentDB therefore gets no automatic bans** (it has no login
-signal) until a server-side connection signal exists.
+**Connection-based bans are not placed by default** (`DB_GUARD_AUTO_CONN_ENFORCE=false`). With the
+setting off, such a candidate is audited as a would-be ban (`reason: connection-flood`) and never
+placed, even when `DRY_RUN=false`; only the failed-login rule places bans. **DocumentDB gets no automatic bans (it has no failed-login signal).**
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DB_GUARD_AUTO_INTERVAL` | `1m` | How often it reads (10s to 10m). |
-| `DB_GUARD_AUTO_WINDOW` | `5m` | The look-back for both rules (1m to 1h, whole seconds). |
-| `DB_GUARD_AUTO_LOGIN_THRESHOLD` | `20` | Failed logins from one address at one database in the window. Postgres (SQLSTATE 28P01) and MySQL only. |
-| `DB_GUARD_AUTO_CONN_THRESHOLD` | `600` | New connections (SYNs let through) from one address at one database in the window. Audit-only unless `DB_GUARD_AUTO_CONN_ENFORCE=true`. |
+| `DB_GUARD_AUTO_WINDOW` | built in | The look-back for both rules (1m to 1h, whole seconds). |
+| `DB_GUARD_AUTO_LOGIN_THRESHOLD` | built in | Failed logins from one address at one database in the window. Postgres (SQLSTATE 28P01) and MySQL only. |
+| `DB_GUARD_AUTO_CONN_THRESHOLD` | built in | New connections (SYNs let through) from one address at one database in the window. Audit-only unless `DB_GUARD_AUTO_CONN_ENFORCE=true`. |
 | `DB_GUARD_AUTO_CONN_ENFORCE` | `false` | Let the connection rule place bans. Do not turn it on while a SYN can be forged (see above). |
 | `DB_GUARD_AUTO_BAN_HOURS` | `1` | Length of a ban (1 to 720). |
 | `DB_GUARD_AUTO_REPEAT_BAN_HOURS` | `24` | Length when the audit log shows an automatic ban of the same address at the same database within this many hours. It is read from the audit log (`db_endpoint.ban.auto`), so a restart or failover forgets nothing; a log that cannot be read gives the short ban. |
-| `DB_GUARD_AUTO_MAX_PER_TICK` | `10` | Breaker: at most this many bans (or would-be bans, in dry-run too) per pass; the rest wait, and `db_endpoint.ban.auto.breaker` is audited. |
+| `DB_GUARD_AUTO_MAX_PER_TICK` | built in | Breaker: at most this many bans (or would-be bans, in dry-run too) per pass; the rest wait, and `db_endpoint.ban.auto.breaker` is audited. |
 | `DB_GUARD_AUTO_DRY_RUN` | `true` | Audit only. |
 | `DB_GUARD_AUTO_PROTECTED_RANGES` | none | Extra CIDRs never banned, comma-separated. |
 
@@ -1374,18 +1368,13 @@ never a log line.
 
 **Limits, said plainly:**
 - **A retrying app with an old password trips the login rule.** After a password rotation, an app server
-  or pool that keeps retrying the old password from one address can pass 20 failures in 5 minutes, and
+  or pool that keeps retrying the old password from one address can pass the failed-login threshold, and
   the ban then also blocks that address's *successful* logins with the new password. The detector
   cannot exempt addresses that also logged in successfully: the platform's Postgres cluster config does not set
   `log_connections` (the default is off) and MySQL keeps no general log, so a successful login leaves no
   line to read. Run in dry-run first, read the rows, and raise `DB_GUARD_AUTO_LOGIN_THRESHOLD` if rotations
   show up. Turning `log_connections` on cluster-wide (a log-volume and config change for every tenant) would
   allow the exemption; that is not done here.
-- Hubble is exported on every node. With DSR (`CILIUM_LB_MODE=dsr`) the same SYN may be exported by the
-  node that received it and by the node of the backend pod, and a client retransmits a lost SYN, so the
-  connection rule can count a connection twice or more. Hubble flows carry no id to dedupe by and the
-  queries do not filter on the observation point (not verified against real flows), so this is not
-  corrected; another reason the connection rule is audit-only.
 - Customers behind one shared NAT share a ban. The owner can lift it in Studio. Adding the address to the
   database's allow-list is **not** a way to protect it: an allow-list switches the database into
   allow-list mode, where only the listed addresses may connect at all.
@@ -1555,10 +1544,10 @@ and incident response, but a project-bound PAT still confines them.
 | `/api/provision/{id}/audit`, `/migrations`, `/permissions`, `/tracked-functions`, `/function-permissions` | Developer | |
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
-| `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only); unmounted while `dbcopy` is off |
-| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes and single host |
-| `GET /api/provision/{id}/major-upgrade/` | Viewer | flag `majorupgrade`; unmounted while off |
-| `POST /api/provision/{id}/major-upgrade/` | Admin | flag `majorupgrade`; one-way, takes a backup first |
+| `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only) |
+| `POST /api/provision/{id}/retry` | Admin | Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes and single host |
+| `GET /api/provision/{id}/major-upgrade/` | Viewer | Current major, the majors offered and what blocks an upgrade |
+| `POST /api/provision/{id}/major-upgrade/` | Admin | One-way, takes a backup first |
 | `GET /api/schema/{id}/*` | Viewer | browse |
 | `POST/PATCH/DELETE /api/schema/{id}/*` (DDL, `/query`, row writes) | Developer | |
 | `GET /api/projects/{id}/functions`, `/{fnId}`, `/{fnId}/logs`, `/_metadata`, `/runtime/status` | Viewer | |
@@ -1571,9 +1560,9 @@ and incident response, but a project-bound PAT still confines them.
 | `/api/projects/{id}/auth-hooks` | Developer reads, Admin writes | end-user auth hooks (URL + switch per hook; a Developer reads each hook's host only, an Admin its full URL, and no read-only token reads them) and the signing secret, generated by the platform and shown once, in the vault at `projects/{id}/auth/hooks`; svc-auth gets `vault:read:projects/*/auth/hooks` always; `AUTH_HOOKS_DENY_CIDRS` on the auth container adds ranges hook calls may never reach; restored copies start with no hooks |
 | `PUT /api/projects/{id}/auth-settings/mfa` | Admin | end-user MFA switch; the project's key is created once in the vault at `projects/{id}/auth/mfa` and never replaced or returned; svc-auth gets `vault:read:projects/*/auth/mfa` always. A restored copy gets the source's key at its own path (a source with no key gives a copy with MFA off; any other failure fails the restore). If switching on answers 409, the value at `projects/{id}/auth/mfa` is not a 32-byte base64 key: do not overwrite or delete it, since enrolled factors are sealed with it; restore the original value from a vault backup, or, only if no end user has enrolled a factor, delete the path and switch on again to create a new key. The first switch-on records the key's SHA-256 in `project_auth_settings.mfa_key_fingerprint`; a missing or different key then answers 409 (`restore it from a vault backup`) instead of a new key being created. Only if no end user has enrolled a factor, clear that column to start over |
 | `DELETE /api/projects/{id}/end-users/{userId}/factors` | Admin | removes one end user's MFA factors and recovery codes in auth (user-admin token) and ends their sessions; audited (`end_user.factors.reset`) |
-| `/api/projects/{id}/auth-providers` | Developer reads, Admin writes | end-user Google/GitHub client id; the secret is write-only, in the vault at `projects/{id}/auth/providers/{provider}` (`authoauth`) |
-| `/api/projects/{id}/end-users/{userId}` | Admin | one end user's details, metadata change and delete, relayed to auth with a user-admin token; audited (`end_user.update` names fields only, `end_user.delete`); unmounted while `authuser` is off |
-| `POST /internal/email/send` (account templates) | service (`email:send`) | `email_change`, `email_change_notice` (flag `authuser`) and `identity_linked` (`authoauth` with an enabled provider, or `authotp` with the project's switch); 1000 a day per project, a budget separate from sign-in mail (`sign_in_mail_sends.kind = 'account'`) |
+| `/api/projects/{id}/auth-providers` | Developer reads, Admin writes | end-user Google/GitHub client id; the secret is write-only, in the vault at `projects/{id}/auth/providers/{provider}` |
+| `/api/projects/{id}/end-users/{userId}` | Admin | one end user's details, metadata change and delete, relayed to auth with a user-admin token; audited (`end_user.update` names fields only, `end_user.delete`) |
+| `POST /internal/email/send` (account templates) | service (`email:send`) | `email_change`, `email_change_notice` and `identity_linked` (provider sign-in with an enabled provider, or email sign-in with the project's switch); 1000 a day per project, a budget separate from sign-in mail (`sign_in_mail_sends.kind = 'account'`) |
 | `/api/orgs/{orgId}/projects/{id}/members` | org member (list) / Admin (change) | project must belong to `{orgId}` |
 | `/api/admin/projects/{id}` | platform permission (`delete`) | platform plane, not the tenant gate |
 
@@ -1681,14 +1670,14 @@ The guard is on by default. `diskGuard.enabled: false` (`EXCALIBASE_DISK_GUARD_E
 
 ## 6.5c. App and function database login (EXC-765)
 
-Customer apps and functions connect with `excalibase_runtime`, not the project owner's login (always, on Kubernetes and on a single host; the `FEATURE_APPRUNTIMELOGIN` switch was removed in EXC-902). On Postgres 16 and later the owner holds `CREATEROLE`, so code that held its password could create or alter logins, which breaks the rule that no credential does more than its creator.
+Customer apps and functions connect with `excalibase_runtime`, not the project owner's login (always, on Kubernetes and on a single host). On Postgres 16 and later the owner holds `CREATEROLE`, so code that held its password could create or alter logins, which breaks the rule that no credential does more than its creator.
 
 - **Postgres.** `excalibase_runtime` is `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`. It inherits the owner's and `excalibase_app`'s rights over objects (DML, DDL on their tables, sequences, schemas) but not their attributes; from Postgres 16 the memberships carry `SET FALSE`, so it cannot `SET ROLE` to either. `excalibase.create_role`, `alter_role_password` and `drop_role` also refuse any session that is not the owner's (`session_user`), which is what keeps a member of the owner role on Postgres 15 out of them. Tables it creates are shared with the owner, `excalibase_app` and the reader through default privileges.
 - **MySQL.** `excalibase_runtime` holds `ALL PRIVILEGES` on the project database and nothing global: no `CREATE USER`, `GRANT OPTION` or `SUPER` (the owner's `admin` has none either). Database grants name the database with `_` and `%` escaped, since an unescaped `aut_` matched `auth`; the reconcile sets the grants again once for an older project whose name holds one, and the names `auth`, `excalibase`, `excalibase_*`, `mysql`, `sys`, `information_schema` and `performance_schema` are refused.
 - **What it does not stop.** The role functions refuse a call made from inside a trigger or another function, but not one made by a view, RLS policy, rule, column default, CHECK or inlined SQL function an app planted: those run as whoever uses them. If the owner login merely reads such an object, the planted code can call the role functions (Postgres 15 and earlier) or `CREATE ROLE` (16 and later). The owner login is the platform's and must not touch app-created objects at all, not even to read them (a known residual, pinned by a test; the robust fix is separate). The app login can also add triggers to tables Studio made, because it is a member of `excalibase_app`. Studio and the engine write those tables as `excalibase_app`, which holds no role management, so such a trigger never runs with role rights; only someone writing with the owner login by hand would run it as the owner (the EXC-807 case). Tables an app creates give the owner SELECT only, so the owner's session does not fire their triggers by default. On Postgres 15 the runtime login can `SET ROLE` to the owner as well as to `excalibase_app` (not on 16 and later, where the grant is `SET FALSE`), which is the same exposure as above; an upgrade to 16 has the reconcile remove it.
 - **Credential.** Filed in vault at `projects/{id}/credentials/excalibase_runtime`, rotated with the other logins by `POST .../credentials/rotate` (the sessions opened with the old password end), removed with the project, reset on a restore.
 - **Existing projects.** The start-up role reconcile (and every pass after it) creates and files the login for each running project without one. Nothing is redeployed: an app already running keeps the environment it was deployed with, owner login included, until its next deploy, which picks up the runtime login; a function picks it up on its next deploy. Until a project has the login, a deploy of an app that references the database is refused with "still being created, deploy again in a few minutes", and a function gets no `EXCALIBASE_DB_URL`; neither falls back to the owner's login. To cut an old app off, redeploy it and then rotate the credentials, which also ends its old sessions.
-- **Off.** Apps and functions get the owner's login as before, and a runtime login a restored copy brought is locked.
+- A runtime login a restored copy brought is locked.
 
 ## 6.5d. Function pages served as plain text (EXC-810)
 
@@ -1730,15 +1719,15 @@ A preview runs a pull request's code, so it is treated as untrusted.
 
 ## 6.5g. Blue-green deploys of apps (EXC-918)
 
-On Kubernetes and on a single host (Docker or Podman; always on). On a single host the new version runs as containers beside the old ones, the edge's route file for the app is rewritten once to move traffic, and the old containers stay up, unrouted, until the standby ends; the stop time is in the app's record in the routes directory, so a restart of provisioning keeps it, and the same sweep removes the containers. The warm containers count in the host capacity check like the serving ones. On, an app set to `blue-green` starts the new version in its idle slot, waits until all copies are ready, switches the Service in one update and keeps the old copies for the standby time. `APP_STANDBY_DEFAULT_MINUTES` (15) and `APP_STANDBY_MAX_MINUTES` (60, at most 1440) set the standby; the default may not exceed the maximum or the server will not start. The standby sweep runs on the leading replica with the rollout sweeper whether or not the flag is on, so copies a switch left warm never outlive their time.
+On Kubernetes and on a single host (Docker or Podman; always on). On a single host the new version runs as containers beside the old ones, the edge's route file for the app is rewritten once to move traffic, and the old containers stay up, unrouted, until the standby ends; the stop time is in the app's record in the routes directory, so a restart of provisioning keeps it, and the same sweep removes the containers. The warm containers count in the host capacity check like the serving ones. An app set to `blue-green` starts the new version in its idle slot, waits until all copies are ready, switches the Service in one update and keeps the old copies for the standby time. `APP_STANDBY_DEFAULT_MINUTES` (15) and `APP_STANDBY_MAX_MINUTES` (60, at most 1440) set the standby; the default may not exceed the maximum or the server will not start. The standby sweep runs on the leading replica with the rollout sweeper always, so warm copies never outlive their time.
 
-**Surge billing (`FEATURE_APP_SURGE_BILLING`, off by default).** While a switch keeps the old copies warm the app runs two sets. With the flag on, each switch writes one row to `app_surge_windows`: the history entry that serves, when the switch happened, when the copies are due to stop, and the CPU and memory the warm copies reserve (their tier's limits times their replicas, read from the version that stopped serving). The row ends early, and its end is written, when the next deploy overwrites the warm slot, when a switch back swaps which set is warm (the new window opens in the same call), and when the app is paused or deleted; a standby that runs out ends at its own stop time. The credit meter adds the windows' cost to the hour they fall in, in the same debit as the samples (the idempotency key `usage:<org>:<hour>` is the hour's, so a restart, a retry or a second replica bills it once): each window's vCPUs and GiB for the seconds it overlaps the hour, at `CREDIT_SURGE_PRICE_PERCENT` (default 100, 0 to 1000) of the `CREDIT_PRICES` container CPU and RAM prices, over 730 hours. The warm set is billed in full: the plan's free allowance is not taken off it. The ledger entry's details carry `surgeMicros` and `surgeWindows`, so the customer's credit statement shows what the surge cost in each hour. The server refuses to start with `FEATURE_CREDITBURN` and `FEATURE_APP_BLUE_GREEN` on and this flag off. Metering is the cloud's only, so a self-hosted or single-host install records and bills nothing. A window that cannot be written is logged and counted (`surge_not_recorded`), and never fails the deploy. Details and what a customer sees: `docs/deploy-checks.md`.
+**Surge billing (on an install that meters credit).** While a switch keeps the old copies warm the app runs two sets. Each switch writes one row to `app_surge_windows`: the history entry that serves, when the switch happened, when the copies are due to stop, and the CPU and memory the warm copies reserve (their tier's limits times their replicas, read from the version that stopped serving). The row ends early, and its end is written, when the next deploy overwrites the warm slot, when a switch back swaps which set is warm (the new window opens in the same call), and when the app is paused or deleted; a standby that runs out ends at its own stop time. The credit meter adds the windows' cost to the hour they fall in, in the same debit as the samples (the idempotency key `usage:<org>:<hour>` is the hour's, so a restart, a retry or a second replica bills it once): each window's vCPUs and GiB for the seconds it overlaps the hour, at `CREDIT_SURGE_PRICE_PERCENT` (default 100, 0 to 1000) of the `CREDIT_PRICES` container CPU and RAM prices, over 730 hours. The warm set is billed in full: the plan's free allowance is not taken off it. The ledger entry's details carry `surgeMicros` and `surgeWindows`, so the customer's credit statement shows what the surge cost in each hour. Metering is the cloud's only, so a self-hosted or single-host install records and bills nothing. A window that cannot be written is logged and counted (`surge_not_recorded`), and never fails the deploy. Details and what a customer sees: `docs/deploy-checks.md`.
 
-The server refuses to start with `FEATURE_CREDITBURN` and `FEATURE_APP_BLUE_GREEN` both on unless `FEATURE_APP_SURGE_BILLING` is on too, because the second set of copies would run unbilled. With the flag on the project namespace's pod quota is sized for two sets of replicas (`2 x max + 2` per app), and a deploy that switches needs room in the cluster for a whole second set of copies, not one extra pod. A new version is stamped with a stop time (the deploy timeout plus five minutes) from the moment it starts, and the standby sweep gives any slot that runs with no stop time the default standby, so a platform that dies mid-deploy or mid-switch never leaves copies running for ever. With the flag off the sweep runs on every tenth pass of the rollout sweeper. Studio reads the longest standby from `/api/config` (`standbyMaxMinutes`).
+The project namespace's pod quota is sized for two sets of replicas (`2 x max + 2` per app), and a deploy that switches needs room in the cluster for a whole second set of copies, not one extra pod. A new version is stamped with a stop time (the deploy timeout plus five minutes) from the moment it starts, and the standby sweep gives any slot that runs with no stop time the default standby, so a platform that dies mid-deploy or mid-switch never leaves copies running for ever. Studio reads the longest standby from `/api/config` (`standbyMaxMinutes`).
 
 ## 6.5h. Canary deploys of apps (EXC-919)
 
-On Kubernetes and on a single host (the single-host install sets it from `FEATURE_APP_CANARY` in its env file). It needs `FEATURE_APP_BLUE_GREEN` on, and with `FEATURE_CREDITBURN` on it needs `FEATURE_APP_SURGE_BILLING` too, or it stays off: the canary's extra copies are billed through `app_surge_windows` (their `deploy_id` is the deploy's with `/canary/` and a number after it), opened when the canary takes traffic, replaced when a promote grows it, and ended with it. On, an app set to `canary` runs a few copies of a new deploy in its idle slot that take a share of its traffic until a Developer promotes (the blue-green switch) or aborts it. On Kubernetes the app's Service drops its slot label while a canary is live, so it selects both slots; the state is in the Service's `excalibase.io/canary-*` annotations. On a single host it is in the app's record, and the route file lists the canary's containers beside the serving ones. The canary sweep runs on the leading replica with the standby sweep, on every pass and whether or not the flag is on, and aborts a canary at the end of its hold (`canaryHoldMinutes`, 30 by default, at most 120) or when its copies are unhealthy. On a single host the edge tries another copy for up to 5 s when one refuses the connection (`lb_try_duration 5s`), so a canary copy that crashed fails only the requests it was answering until the sweep ends it; a request a copy accepted is never sent twice, and no copy is marked down. An ended canary's containers are removed only once the edge has stopped using them (the same drain as a blue-green alias move, 30 s). A promote goes on in the background without the app's lease and is recorded on the deploy, so the sweep finishes one whose replica restarted. A canary record whose canary the cluster no longer runs, after a recreated Service or a promote whose record failed, is ended by the sweep once its hold has passed: aborted, or recorded as promoted when its version already serves. The deploy history has two more statuses, `canary` and `aborted` (migration 174). Abort or promote every running canary before rolling that migration back: the down migration refuses while a deploy is `canary`, because the older server cannot see or end the canary's copies. Details and what a customer sees: `docs/deploy-checks.md`.
+On Kubernetes and on a single host (always on). The canary's extra copies are billed through `app_surge_windows` (their `deploy_id` is the deploy's with `/canary/` and a number after it), opened when the canary takes traffic, replaced when a promote grows it, and ended with it. An app set to `canary` runs a few copies of a new deploy in its idle slot that take a share of its traffic until a Developer promotes (the blue-green switch) or aborts it. On Kubernetes the app's Service drops its slot label while a canary is live, so it selects both slots; the state is in the Service's `excalibase.io/canary-*` annotations. On a single host it is in the app's record, and the route file lists the canary's containers beside the serving ones. The canary sweep runs on the leading replica with the standby sweep, on every pass, and aborts a canary at the end of its hold (`canaryHoldMinutes`, 30 by default, at most 120) or when its copies are unhealthy. On a single host the edge tries another copy for up to 5 s when one refuses the connection (`lb_try_duration 5s`), so a canary copy that crashed fails only the requests it was answering until the sweep ends it; a request a copy accepted is never sent twice, and no copy is marked down. An ended canary's containers are removed only once the edge has stopped using them (the same drain as a blue-green alias move, 30 s). A promote goes on in the background without the app's lease and is recorded on the deploy, so the sweep finishes one whose replica restarted. A canary record whose canary the cluster no longer runs, after a recreated Service or a promote whose record failed, is ended by the sweep once its hold has passed: aborted, or recorded as promoted when its version already serves. The deploy history has two more statuses, `canary` and `aborted` (migration 174). Abort or promote every running canary before rolling that migration back: the down migration refuses while a deploy is `canary`, because the older server cannot see or end the canary's copies. Details and what a customer sees: `docs/deploy-checks.md`.
 
 ## 6.5i. S3 endpoint (EXC-630, ADR 0044)
 
@@ -1766,7 +1755,7 @@ Any S3 client (aws cli, rclone, SDKs) reaches a project's buckets at `https://s3
 
 Provisioning also needs `S3_PUBLIC_URL` (what Studio shows clients), `STORAGE_INTERNAL_ENDPOINT`, the object store's address inside the platform (the gateway's read links are signed for it; without it they are signed for the public address, which the gateway may not reach), and the `svc-s3gateway` account with a `s3gateway:serve` token made by the bootstrap job like `svc-auth`'s.
 
-**Single host.** `./init.sh --s3` writes `S3_PUBLIC_URL` and the `s3` compose profile, and the edge's site for `s3.<domain>` (`edge/s3.d/s3.caddy`; point that name at the host). The bootstrap service then makes the `svc-s3gateway` principal and its `s3gateway:serve` token at `s3gateway-token` in a volume of its own that only the gateway mounts (`excalibase-platform-s3gateway-secrets`, mode 0600, readable by uid 65531 only, a uid no other service runs as, so a compromised gateway cannot read svc-auth's token; only while `FEATURE_S3=true`: turn it off and the next bootstrap run revokes the token and removes the file). Turning S3 on for an existing install mints the token on the next `up -d`. A run of `init.sh` without `--s3` removes `edge/s3.d/s3.caddy`, and the `s3gateway` service runs `/bin/excalibase-s3gateway` from the provisioning image on the platform and dataplane networks, trusting `X-Forwarded-For` from the edge alone.
+**Single host.** `./init.sh --s3` writes `S3_PUBLIC_URL` and the `s3` compose profile, and the edge's site for `s3.<domain>` (`edge/s3.d/s3.caddy`; point that name at the host). The bootstrap service then makes the `svc-s3gateway` principal and its `s3gateway:serve` token at `s3gateway-token` in a volume of its own that only the gateway mounts (`excalibase-platform-s3gateway-secrets`, mode 0600, readable by uid 65531 only, a uid no other service runs as, so a compromised gateway cannot read svc-auth's token; only while `S3_PUBLIC_URL` is set: remove it and the next bootstrap run revokes the token and removes the file). Turning S3 on for an existing install mints the token on the next `up -d`. A run of `init.sh` without `--s3` removes `edge/s3.d/s3.caddy`, and the `s3gateway` service runs `/bin/excalibase-s3gateway` from the provisioning image on the platform and dataplane networks, trusting `X-Forwarded-For` from the edge alone.
 
 **What a key may do.** Each request is checked against the key's read, write and delete flags and its bucket list, from the method and path the client signed; the project is always the key's own, so another project's bucket answers `NoSuchBucket`. Revoking a key ends it on the next request. A platform database outage answers `ServiceUnavailable` and revokes nothing. Presigned URLs and anonymous requests are refused. `authorize` answers a 30-second grant, sealed by provisioning for exactly that key, operation, bucket and object (or list prefix); the later calls need it and refuse any other, so the gateway's token alone reads nothing and the gateway never holds a signing key. Failed signatures are counted per network and per key id; good requests are not.
 
@@ -1795,7 +1784,7 @@ once; `POST .../credentials/rotate` takes an optional `{"password": ...}` and
 returns the new one once. `GET .../credentials` carries no password at all (the
 owner's or the read-only login's) and its `connectionUrl` holds `<password>`.
 The engine, functions, backups, the watcher and app deploys read the vault
-directly and are not affected. A project created before the flag has no way to
+directly and are not affected. A project created before passwords were shown once has no way to
 read its password back: reset it. This holds on Kubernetes and on a single host.
 
 `POST /api/provision/{id}/credentials/rotate` replaces the passwords of every
@@ -2084,8 +2073,8 @@ compatibility floor (7.1), and refuses to start otherwise.
   defaults to true). `docker run ... migrate` runs the same step by hand.
 - **Rolling back** with `helm rollback` runs no hook; the older release starts on the newer
   schema as described in 7.1.
-- **Before rolling back to 1.9.0 or older** from a release with canary deploys: turn the canary
-  flag off, abort or promote every canary, and set `status='failed'` on the app deploys left
+- **Before rolling back to 1.9.0 or older** from a release with canary deploys: abort or promote
+  every canary, and set `status='failed'` on the app deploys left
   `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
   or `aborted` deploy, and `helm rollback` runs no down migration.
 
@@ -2098,7 +2087,7 @@ compatibility floor (7.1), and refuses to start otherwise.
 - **Setting either variable to `false` no longer does anything.** The server logs a WARN at boot for each one still set to `false`. To keep a database out of the updates, use `autoMinorVersionUpgrade: false` on its maintenance window.
 - A window must be at least 50 minutes long (a 30 minute roll, a 15 minute rollback and one 5 minute tick); shorter ones are refused with a 400. Windows already stored below that are kept as they are, and Studio tells the admin to lengthen them: one under 45 minutes never runs, one of 45 to 49 runs only when a tick lands in its first minutes, and neither shows a guaranteed next run. A save that keeps the old length gets a 400, so an owner who only wants to opt out must send a valid length too.
 
-Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
+The watcher image is a setting, not part of the code: `WATCHER_IMAGE` (and `DOCUMENTDB_WATCHER_IMAGE` for document databases). A single host takes it from the bundle's `compose.yaml`; on Kubernetes the chart sets it.
 
 ## 7.1. Migrations: expand, then contract (EXC-906)
 
@@ -2504,7 +2493,7 @@ The cap is on everything the app sends: responses to visitors and calls to its d
 - **Single host:** a helper container of `APP_EGRESS_LIMITER_IMAGE` (a digest-pinned image whose entrypoint is `tc`; `excalibase/egress-limiter`, built from `deploy/egress-limiter` as tc on an empty root with no shell, is the one to use; the "Publish the egress limiter image" workflow prints the `name@sha256` to set, and CI builds it and checks it has no shell and that tc sets the bucket) joins the app's network namespace with `NET_ADMIN` and sets a token-bucket qdisc on its interface. The engine proxy admits that capability to this one image only (`PROXY_LIMITER_IMAGES`, the same value), only in an app container's namespace, as exactly `tc qdisc replace dev eth0 root tbf rate .. burst .. latency ..` with a read-only root, no mounts and no environment, and only for an app on its own project network (never the shared tenants or CDC network); exec and archive calls on the helper are refused. The burst grows with the rate (rate/250, at least 32 kbit). The qdisc goes when the engine restarts the app, so provisioning looks every two seconds for a capped app whose start it has not shaped and shapes it again: an app the engine restarts by its own policy can run uncapped for up to two seconds. With no limiter image set, an app whose plan caps it is refused, and a capped app the watcher cannot shape again after an engine restart is stopped, not left uncapped. The WebSocket ban is a set of matchers in the app's Caddy route (any `Upgrade`, a `Connection` asking to upgrade, CONNECT).
 - **Known gap, gVisor:** the single-host cap was measured under runc. Apps run under `runsc` by default, and the qdisc is set on the interface in the shared network namespace, but a measurement under runsc has not been made (it is not installed on the development host). Measure it on a host with runsc before relying on the single-host cap in production.
 
-**Monthly egress cap (EXC-844).** Runs only with `FEATURE_FREELIMITS` and `FEATURE_NETMETER` both on (off by default). The leader adds up the bytes an owner's apps sent this calendar month (UTC) from the network meter, deleted apps and projects included, and at the plan's allowance records the owner as capped for the month. Every project of that owner, including one created afterwards, is then held to the over-cap rate by the limit sweeper (in place, no deploy, never above the plan's own rate); a deploy renders at the same rate. The owner gets one email (a failed send is retried with a doubling wait up to `FREELIMITS_CAP_MAIL_MAX_ATTEMPTS`; an owner with no address is not retried), and the admin review list gets one `monthly_egress_cap` row. On the first look of the next month the throttle is lifted; turning `FEATURE_NETMETER` off lifts it at once. The cap runs on the leader of the limit sweeper, so the replica that decides a throttle applies it on its next tick (about 10 seconds). While the cap state cannot be read, the last answer of the month stands; with none, a deploy is held to the throttle and the sweeper leaves running apps alone. Settings: `FREELIMITS_FREE_MONTHLY_EGRESS_BYTES` (default 20000000000, 20 GB; 0 is no cap), `FREELIMITS_FREE_OVER_CAP_EGRESS_BPS` (default 64000), the same two for `STANDARD` (default 0, no cap), `FREELIMITS_CAP_CHECK_SECONDS` (default 300), `FREELIMITS_CAP_MAIL_MAX_ATTEMPTS` (default 5) and `FREELIMITS_CAP_MAIL_BACKOFF_SECONDS` (default 600). A bad value stops the boot. An owner is judged on the strictest allowance among its projects' plans; a plan the table does not know gets the Free cap; ENTERPRISE has none. Only traffic stamped with a plan that has a cap counts, so paid-org traffic of the same owner does not use up a Free allowance. Meter rows with no owner stamp (from before the stamp existed) cannot be attributed and do not count. Mail is sent off the sweeper tick, one run at a time. The meter keeps hourly rows 32 days, so a 31-day month is counted whole. Only apps are metered: functions and sites are not throttled by this.
+**Monthly egress cap (EXC-844).** Runs only with `FEATURE_FREELIMITS` on (off by default) and where the network meter runs. The leader adds up the bytes an owner's apps sent this calendar month (UTC) from the network meter, deleted apps and projects included, and at the plan's allowance records the owner as capped for the month. Every project of that owner, including one created afterwards, is then held to the over-cap rate by the limit sweeper (in place, no deploy, never above the plan's own rate); a deploy renders at the same rate. The owner gets one email (a failed send is retried with a doubling wait up to `FREELIMITS_CAP_MAIL_MAX_ATTEMPTS`; an owner with no address is not retried). On the first look of the next month the throttle is lifted. The cap runs on the leader of the limit sweeper, so the replica that decides a throttle applies it on its next tick (about 10 seconds). While the cap state cannot be read, the last answer of the month stands; with none, a deploy is held to the throttle and the sweeper leaves running apps alone. Settings: `FREELIMITS_FREE_MONTHLY_EGRESS_BYTES` (default 20000000000, 20 GB; 0 is no cap), `FREELIMITS_FREE_OVER_CAP_EGRESS_BPS` (default 64000), the same two for `STANDARD` (default 0, no cap), `FREELIMITS_CAP_CHECK_SECONDS` (default 300), `FREELIMITS_CAP_MAIL_MAX_ATTEMPTS` (default 5) and `FREELIMITS_CAP_MAIL_BACKOFF_SECONDS` (default 600). A bad value stops the boot. An owner is judged on the strictest allowance among its projects' plans; a plan the table does not know gets the Free cap; ENTERPRISE has none. Only traffic stamped with a plan that has a cap counts, so paid-org traffic of the same owner does not use up a Free allowance. Meter rows with no owner stamp (from before the stamp existed) cannot be attributed and do not count. Mail is sent off the sweeper tick, one run at a time. The meter keeps hourly rows 32 days, so a 31-day month is counted whole. On Kubernetes a project's function runtime is metered too and counts toward the allowance; sites are not metered.
 
 **Known gaps of the plan limits (EXC-899).** Read before turning `FEATURE_FREELIMITS` on:
 
@@ -2606,8 +2595,7 @@ Migration history is the table `migration_history_records` and parameter groups 
 
 ## More than one database per project (EXC-946)
 
-The flag decides whether a project container may hold a second database. Off, a second database is refused as it
-always was (`project already has a database`). The store admits a second database under the organisation lock
+A project may hold more than one database. The store admits a second database under the organisation lock
 against the plan budget, which sums every database of the organisation whatever namespace it lives in; a database
 that does not fit is refused with the numbers (needed, left, plan allows) and nothing is written. There is no cap on
 the count: the smallest database is the floor.
@@ -2619,8 +2607,7 @@ network, beside the first database and the project's apps; nothing else joins th
 database name and is given its own login. A recreated database (an upgrade, an in-place restore) comes back on the
 project's network within the 30-second reconcile; a deleted one is gone from it with its container. Unlike Kubernetes,
 the databases of one project share that network, so the second database can open a connection to the first and to
-the project's apps (each still needs its own login). The single-host compose file passes the variable through
-(default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in excalibase-service.
+the project's apps (each still needs its own login).
 
 ## Read replicas (EXC-956)
 
@@ -2628,7 +2615,7 @@ the project's apps (each still needs its own login). The single-host compose fil
 same organisation; a replica holds no project slot, counts against the plan's replicas per source, and a source with
 replicas cannot be deleted until they are. Apps and sites cannot be put into a replica's project.
 
-**The builder is wired on Kubernetes (a single host answers 503), but it has not been proven on a live cluster: do not turn the flag on.**
+**The builder is wired on Kubernetes (a single host answers 503), but it has not been proven on a live cluster.**
 A create makes the replica its own project in a namespace of its own, fenced like any project's, as a CNPG replica cluster
 (one copy, the source's tier and disk) that streams from the source's read-write Service over verified TLS. The source gets a
 `replica_<id>` login with REPLICATION (a managed role with its own password Secret and a connection limit of 3), one
