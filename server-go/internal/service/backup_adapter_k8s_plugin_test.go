@@ -165,7 +165,7 @@ func TestK8sBackupListReportsWhatTheOperatorReports(t *testing.T) {
 	if got["src-b1"].Status != "IN_PROGRESS" || got["src-b1"].Type != "MANUAL" {
 		t.Errorf("running: %+v", got["src-b1"])
 	}
-	if got["src-b2"].Status != "FAILED" || got["src-b2"].Error != "WAL archiving is failing" {
+	if got["src-b2"].Status != "FAILED" || got["src-b2"].Error != plainFailedWords {
 		t.Errorf("a backup whose WAL archiving fails has failed: %+v", got["src-b2"])
 	}
 	done := got["src-postgres-backup-20260927020000"]

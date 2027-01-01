@@ -18,15 +18,18 @@ const (
 	// ScheduledBackup.
 	cnpgScheduledBackupLabel = "cnpg.io/scheduled-backup"
 	cnpgBackupCompleted      = "completed"
+	// backupFailedWords is all a customer is told about a failed backup; the
+	// operator's own text stays on the Backup object.
+	backupFailedWords = "The backup did not finish. Start a new backup; earlier backups are not affected."
 )
 
 // ErrRestoreBackupUnusable refuses a restore from a backup the source project
 // does not have as a completed recovery point.
 var ErrRestoreBackupUnusable = errors.New("restore: the backup is not a completed backup of this project")
 
-// backupStatusOf maps the operator's phase to the API's. A backup whose WAL
-// archiving fails, or whose definition the operator rejected, will never
-// complete, so it has failed.
+// backupStatusOf maps the operator's phase to the API's. A phase the operator
+// does not end well (failed, WAL archiving failing, a rejected definition)
+// reads as failed; any phase not known yet reads as running.
 func backupStatusOf(phase string) string {
 	switch phase {
 	case cnpgBackupCompleted:
@@ -47,16 +50,20 @@ func backupRefOf(projectID string, obj *unstructured.Unstructured) BackupRef {
 		started = obj.GetCreationTimestamp().UTC().Format("2006-01-02T15:04:05Z")
 	}
 	stopped, _, _ := unstructured.NestedString(obj.Object, "status", "stoppedAt")
-	reason, _, _ := unstructured.NestedString(obj.Object, "status", "error")
 	kind := backupTypeManual
 	if _, scheduled := obj.GetLabels()[cnpgScheduledBackupLabel]; scheduled {
 		kind = backupTypeScheduled
+	}
+	status := backupStatusOf(phase)
+	reason := ""
+	if status == backupStatusFailed {
+		reason = backupFailedWords
 	}
 	return BackupRef{
 		ID:         obj.GetName(),
 		ProjectID:  projectID,
 		Type:       kind,
-		Status:     backupStatusOf(phase),
+		Status:     status,
 		StartedAt:  started,
 		FinishedAt: stopped,
 		Error:      reason,
