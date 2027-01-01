@@ -362,9 +362,13 @@ func requireNothingClosedAfterTheLoss(t *testing.T, copies int64, stopped bool, 
 		}
 		return immediately(d)
 	}
+	want := RestoreNotStarted
+	if stopped {
+		want = stoppedNotStarted
+	}
 	err := w.run(o)
 	var said *InPlaceRestoreError
-	if !errors.As(err, &said) || said.Public != RestoreNotStarted || !errors.Is(err, errRunLost) {
+	if !errors.As(err, &said) || said.Public != want || !errors.Is(err, errRunLost) {
 		t.Fatalf("answer %v", err)
 	}
 	if copied := restoreSteps(o.inPlaceWorld, "safety-backup"); copied != 0 || w.removals() != 0 {

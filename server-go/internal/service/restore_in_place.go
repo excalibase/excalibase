@@ -47,7 +47,7 @@ const (
 	RestorePutBackFormatBefore = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted          = "The restore did not start. Nothing was changed."
 	RestoreHeldFormat          = "this restore has not succeeded; the data from just before it is in backup %s"
-	RestoreUncopied            = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
+	RestoreUncopied            = "the database could not be copied first, so this restore did not replace it; our team has been told"
 	RestoreAlsoCopiedFormat    = restoreAlsoCopiedMark + " is in backup %s"
 	RestoreKeptFormat          = "the restore did not complete and the restored database could not be copied, so it was kept; the data from just before the restore is in backup %s. Our team has been told"
 	RestoreCheckedCopyFormat   = restoreCheckedCopyMark + " are in backup %s"
@@ -202,8 +202,8 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if err != nil {
 		return err
 	}
-	way := namedWayBack(inst)
-	err = r.run(ctx, cluster, inst, target)
+	way, stopped := namedWayBack(inst), inst.Status
+	err = changedNothingItself(stopped, r.run(ctx, cluster, inst, target))
 	r.backUpReplaced(ctx, cluster, projectID)
 	// The answer names what the project page names by now.
 	if row, rerr := r.projectRow(projectID); way != "" && rerr == nil && namedWayBack(row) != "" && namedWayBack(row) != way {

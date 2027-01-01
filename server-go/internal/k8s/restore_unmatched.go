@@ -31,3 +31,10 @@ func WithoutUnmatchedHold(cluster *unstructured.Unstructured) (*unstructured.Uns
 	_ = unstructured.SetNestedStringSlice(out.Object, kept, "spec", postgresqlField, pgHBAField)
 	return out, true
 }
+
+// ShutSinceRebuilt says nobody was let into this cluster over the network since a restore built it: both lines come before
+// every other. They are only ever written on the cluster a restore creates, and their removal is what opens it.
+func ShutSinceRebuilt(cluster *unstructured.Unstructured) bool {
+	lines, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", postgresqlField, pgHBAField)
+	return len(lines) >= len(UnmatchedHoldLines) && slices.Equal(lines[:len(UnmatchedHoldLines)], UnmatchedHoldLines)
+}

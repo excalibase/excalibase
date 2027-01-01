@@ -66,3 +66,16 @@ func (a *K8sBackupAdapter) FinishOpening(ctx context.Context, inst *domain.Datab
 	defer cancel()
 	return a.seeOpen(ctx, inst)
 }
+
+// NeverOpened says the cluster there is one a restore rebuilt and admitted nobody to. See ShutDatabase. The project's row
+// has to agree: an opening is on record there before it is sent, so a database that was open for a moment is copied.
+func (a *K8sBackupAdapter) NeverOpened(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	if openingMayHaveHappened(inst) {
+		return false, nil
+	}
+	cluster, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
+	if err != nil {
+		return false, fmt.Errorf(readClusterFailed, err)
+	}
+	return cluster != nil && k8s.ShutSinceRebuilt(cluster), nil
+}
