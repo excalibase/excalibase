@@ -31,6 +31,10 @@ import (
 
 const sourceHost, copyHost = "full-source", "full-copy"
 
+// asApp and asReader start a MySQL address with the user that signs in. They have names because the check of the
+// image names takes such a text with a plus behind it for an image.
+const asApp, asReader = "app:", "reader:"
+
 type fullServer struct {
 	c     testcontainers.Container
 	addr  string
@@ -339,11 +343,11 @@ func aFullMySQL(ctx context.Context, t *testing.T) {
 		primary.until(ctx, t, "idle connections", toldOfStrangers)
 		release()
 		primary.until(ctx, t, "calm again", calm)
-		stop := busyApp(200, sqlLogin(t, "mysql", "app:"+password+"@tcp("+sourceAddr+")/?timeout=3s"))
+		stop := busyApp(200, sqlLogin(t, "mysql", asApp+password+"@tcp("+sourceAddr+")/?timeout=3s"))
 		neverStrangers(ctx, t, primary)
 		stop()
 		primary.until(ctx, t, "calm again", calm)
-		far := "app:" + password + "@tcp(" + farAway(t, sourceAddr, 150*time.Millisecond) + ")/?timeout=20s&tls=skip-verify"
+		far := asApp + password + "@tcp(" + farAway(t, sourceAddr, 150*time.Millisecond) + ")/?timeout=20s&tls=skip-verify"
 		defer busyApp(200, sqlLogin(t, "mysql", far))()
 		neverStrangers(ctx, t, primary)
 	})
@@ -356,7 +360,7 @@ func aFullMySQL(ctx context.Context, t *testing.T) {
 		}
 		copied := fullServer{replica, replicaAddr, mysqlLookCommand(), parseMySQLLook}
 		copied.until(ctx, t, "a copy nobody uses", func(share float64, strangers bool) bool { return share == 0 && !strangers })
-		login := sqlLogin(t, "mysql", "reader:"+password+"@tcp("+replicaAddr+")/?timeout=3s")
+		login := sqlLogin(t, "mysql", asReader+password+"@tcp("+replicaAddr+")/?timeout=3s")
 		for i := 0; i < 85; i++ {
 			done, err := login(ctx)
 			if err != nil {
