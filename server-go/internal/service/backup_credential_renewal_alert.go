@@ -56,6 +56,11 @@ func (f *failureAlerts) track(ctx context.Context, now time.Time, failures map[s
 	f.resolveGone(ctx, failures, append(held, healthy...))
 }
 
+// failAtOnce makes a project's next failure count as one that has lasted long enough.
+func (f *failureAlerts) failAtOnce(project string, now time.Time) {
+	f.failingSince[project] = now.Add(-f.after)
+}
+
 func (f *failureAlerts) isOpen(metric string) bool {
 	for _, open := range f.alerts.GetActiveAlerts() {
 		if open.ProjectID == "" && open.Metric == metric {

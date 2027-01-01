@@ -94,7 +94,8 @@ func (f *fakeReplicaAPI) ReplicaLag(_ context.Context, replica *domain.DatabaseI
 	if f.lagErr != nil {
 		return nil, f.lagErr
 	}
-	return &domain.ReplicaLag{Streaming: true, Bytes: 10, Seconds: 1.5}, nil
+	bytes, seconds := int64(10), 1.5
+	return &domain.ReplicaLag{Streaming: true, Bytes: &bytes, Seconds: &seconds}, nil
 }
 
 type replicaAudit struct{ entries []*domain.AuditEntry }

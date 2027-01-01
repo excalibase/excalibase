@@ -29,10 +29,35 @@ const ONE_WAY =
 function lagText(lag: ReplicaLag | undefined, status: string): string {
   if (status === 'FAILED') return 'failed';
   if (status !== 'ACTIVE') return 'being built';
-  if (!lag) return 'lag unknown';
-  if (!lag.streaming) return 'not receiving changes right now';
-  if (lag.bytes === 0) return 'caught up';
-  return `${lag.bytes.toLocaleString()} bytes and ${lag.seconds.toFixed(1)} s behind`;
+  if (!lag) return 'Not known: the replica could not be asked.';
+  if (!lag.streaming) return 'not receiving changes';
+  if (!lag.bytes) return 'caught up';
+  return `${lag.bytes.toLocaleString()} bytes and ${(lag.seconds ?? 0).toFixed(1)} s behind`;
+}
+
+function missingText(bytes: number | undefined): string {
+  if (!bytes) return '';
+  if (bytes < 1e6) return ' Less than 1 MB is missing.';
+  return bytes < 1e9 ? ` About ${Math.round(bytes / 1e6)} MB are missing.` : ` About ${(bytes / 1e9).toFixed(1)} GB are missing.`;
+}
+
+// notReceivingText says what a replica that gets no changes lacks, and only what the server knows (EXC-1604).
+function notReceivingText(lag: ReplicaLag): string {
+  const until = lag.dataUntil
+    ? ` It has the source's data up to ${new Date(lag.dataUntil).toLocaleString()} and answers with that.`
+    : '';
+  switch (lag.state) {
+    case 'not_receiving':
+      return `Not receiving changes.${until}${missingText(lag.bytes)}`;
+    case 'lost':
+      return `It can no longer catch up: the source no longer keeps the changes it needs. Delete it and create a new one.${until}${missingText(lag.bytes)}`;
+    case 'source_stopped':
+      return `Its source is not running, so there is nothing to receive.${until}`;
+    case 'unknown':
+      return `Not receiving changes. What is missing is not known: its source could not be asked.${until}`;
+    default:
+      return 'Not receiving changes.';
+  }
 }
 
 // ReadReplicasCard lists a database's read replicas with how far each is behind, and lets an Admin
@@ -87,6 +112,14 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
         >
           {running ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
         </Button>
+      )}
+      {replica.status === 'ACTIVE' && replica.lag?.streaming === false && (
+        <p
+          className={`w-full text-xs ${replica.lag.state === 'lost' ? 'text-color-error' : 'text-amber-400'}`}
+          data-testid={`replica-receiving-${replica.projectId}`}
+        >
+          {notReceivingText(replica.lag)}
+        </p>
       )}
       {failed && (
         <p className="w-full break-words text-xs text-color-error" data-testid={`replica-failure-${replica.projectId}`}>

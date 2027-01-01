@@ -773,7 +773,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		go shipper.Run(context.Background())
 	}
 	startMySQLLogCare(cfg, sqlStore, mysqlLogCare{mysqlBackups, hostMySQLBackups, store, provSvc, alertSvc, emailSender})
-	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
+	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, withReplicaCheck(metricsSvc, cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender), alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchFillingCopies(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))

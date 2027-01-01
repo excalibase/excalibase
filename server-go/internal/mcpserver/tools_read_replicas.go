@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 type replicaPromotionArgs struct {
@@ -49,9 +52,11 @@ type replicaListed struct {
 
 // replicaLagView is how far behind its source a running replica is.
 type replicaLagView struct {
-	Streaming bool    `json:"streaming"`
-	Bytes     int64   `json:"bytes"`
-	Seconds   float64 `json:"seconds"`
+	Streaming bool       `json:"streaming"`
+	Bytes     *int64     `json:"bytes,omitempty"`
+	Seconds   *float64   `json:"seconds,omitempty"`
+	State     string     `json:"state"`
+	DataUntil *time.Time `json:"dataUntil"`
 }
 
 func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (any, error) {
@@ -125,10 +130,29 @@ func lagSentence(lag *replicaLagView) string {
 	case lag == nil:
 		return "its lag could not be read, so how far behind it is, is unknown"
 	case !lag.Streaming:
-		return "it is not receiving from its source right now; the distance is unknown, and writes the source took since it stopped are not in it"
-	case lag.Bytes == 0:
+		return cutOffSentence(lag)
+	case lag.Bytes == nil || lag.Seconds == nil:
+		return "it is receiving from its source; how far behind it is, is unknown"
+	case *lag.Bytes == 0:
 		return "it has applied everything it received; writes still on their way from the source are not in it"
 	default:
-		return fmt.Sprintf("it is %d bytes and %.1f seconds behind what it received; writes the source took after that are lost to it", lag.Bytes, lag.Seconds)
+		return fmt.Sprintf("it is %d bytes and %.1f seconds behind what it received; writes the source took after that are lost to it", *lag.Bytes, *lag.Seconds)
+	}
+}
+
+// cutOffSentence is lagSentence for a replica that receives nothing.
+func cutOffSentence(lag *replicaLagView) string {
+	until := ""
+	if lag.DataUntil != nil {
+		until = ", and the last change it has is from " + lag.DataUntil.UTC().Format(time.RFC3339)
+	}
+	state := domain.ReplicaState(lag.State)
+	switch {
+	case state == domain.ReplicaLost:
+		return "it is not receiving from its source and can no longer catch up: writes the source took since it stopped are not in it" + until
+	case state == domain.ReplicaNotReceiving && lag.Bytes != nil:
+		return fmt.Sprintf("it is not receiving from its source right now: about %d bytes the source wrote are not in it%s", *lag.Bytes, until)
+	default:
+		return "it is not receiving from its source right now; the distance is unknown, and writes the source took since it stopped are not in it" + until
 	}
 }

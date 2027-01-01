@@ -90,12 +90,31 @@ func ReplicasFirst(instances []*DatabaseInstance) []*DatabaseInstance {
 // ReplicaLag is how far a read replica is behind its source (EXC-956), read on the replica itself. Bytes is the WAL
 // the source has sent that the replica has not applied yet; Seconds is how long ago the replica applied the last
 // change it holds, and is zero while Bytes is zero: a source with nothing to write ages that clock for no reason.
-// A replica that is not receiving from its source is not Streaming, and has no lag to report.
+// On a replica that is not receiving (EXC-1604) Bytes is what the source wrote after the position the replica
+// stands at, and State says whether it can still catch up. A number nobody measured is nil and left out of the
+// answer, so that none reads as "caught up"; a receiving replica always has both, also when they are zero.
 type ReplicaLag struct {
-	Streaming bool    `json:"streaming"`
-	Bytes     int64   `json:"bytes"`
-	Seconds   float64 `json:"seconds"`
+	Streaming bool         `json:"streaming"`
+	Bytes     *int64       `json:"bytes,omitempty"`
+	Seconds   *float64     `json:"seconds,omitempty"`
+	State     ReplicaState `json:"state,omitempty"`
+	// DataUntil is when the source made the last change the replica holds; nil while it receives, or not known.
+	DataUntil *time.Time `json:"dataUntil,omitempty"`
 }
+
+// ReplicaState is whether a running replica gets its source's changes.
+type ReplicaState string
+
+const (
+	ReplicaReceiving    ReplicaState = "receiving"
+	ReplicaNotReceiving ReplicaState = "not_receiving"
+	// ReplicaLost cannot catch up: its source no longer keeps the changes it needs.
+	ReplicaLost ReplicaState = "lost"
+	// ReplicaSourceStopped has a source that is paused.
+	ReplicaSourceStopped ReplicaState = "source_stopped"
+	// ReplicaUnknown receives nothing, and what it lacks could not be told.
+	ReplicaUnknown ReplicaState = "unknown"
+)
 
 // DependantsFirst orders a teardown of many databases so nothing is refused for what still depends on it:
 // read replicas before their sources, then every database before the one in its project's own namespace

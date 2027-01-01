@@ -5,10 +5,15 @@ import type { DatabaseInstance } from '../types';
 // A database's read replicas, as GET /api/provision/{projectId}/replicas/ lists them (EXC-956).
 // lag is how far a running replica is behind its source; it is absent while the replica is being
 // built or when it could not be read.
+// While it is not streaming, bytes is what the source wrote since; a number nobody measured is absent.
 export interface ReplicaLag {
   streaming: boolean;
-  bytes: number;
-  seconds: number;
+  bytes?: number;
+  seconds?: number;
+  // Absent on a server from before EXC-1604.
+  state?: 'receiving' | 'not_receiving' | 'lost' | 'source_stopped' | 'unknown';
+  // When the source made the last change the replica holds.
+  dataUntil?: string;
 }
 
 export interface ReadReplica {

@@ -9,10 +9,19 @@ A read replica is a database that follows a source database and answers reads. T
 `GET /api/provision/{projectId}/replicas/` lists the replicas of a database. Each running replica carries `lag`:
 
 - `streaming`: the replica is receiving changes from its source right now. False means it is not (a row missing from `pg_stat_wal_receiver`).
-- `bytes`: WAL the replica has received but not yet applied, from `pg_stat_wal_receiver` and `pg_last_wal_replay_lsn()`.
-- `seconds`: time since the last transaction the replica replayed, from `pg_last_xact_replay_timestamp()`. It is 0 when `bytes` is 0, because an idle source makes that clock grow though nothing is missing.
+- `state`: whether it gets its source's changes.
+  - `receiving`: it does.
+  - `not_receiving`: it does not, and the source still keeps the changes it lacks, so it can catch up.
+  - `lost`: it can no longer catch up, because the source no longer keeps the changes it needs. Delete it and create a new one. Said only when the source itself answered so.
+  - `source_stopped`: its source is paused, so there is nothing to receive.
+  - `unknown`: it receives nothing, and what it lacks is not known: its source gave no usable answer, or the replica was just started and still reads its own files.
+- `dataUntil`: when the source made the last change the replica holds, from `pg_last_xact_replay_timestamp()`. Only while it is not receiving, and left out when the replica names no time. On a quiet source it is older than the moment the replica stopped.
+- `bytes`: while receiving, the WAL the replica has received but not yet applied, from `pg_stat_wal_receiver` and `pg_last_wal_replay_lsn()`. While `not_receiving` or `lost`, the WAL the source has written since. Left out when it is not known, never 0 instead.
+- `seconds`: time since the last transaction the replica replayed, from `pg_last_xact_replay_timestamp()`. It is 0 when `bytes` is 0, because an idle source makes that clock grow though nothing is missing. Left out while the replica is not receiving.
 
-The control plane runs the read on the replica itself, through the same exec path as its other database reads, with a 5 second limit. A replica that cannot be asked is listed without `lag`; the list never fails for it. A replica still being built has no lag. Studio shows it in the Read replicas card on the project's Settings tab.
+The control plane runs the read on the replica itself, through the same exec path as its other database reads. Only a replica that is not receiving is asked two questions more, one of them on its source; one limit of 5 seconds holds for all. A replica that cannot be asked is listed without `lag`; the list never fails for it. A replica still being built has no lag. Studio shows it in the Read replicas card on the project's Settings tab.
+
+Platform staff get one alert when a replica has not been receiving for 10 minutes, or at once when it is `lost`. It closes when the replica receives again, its source is paused, or the replica is deleted or promoted. A replica that receives but applies slowly raises none.
 
 ## Promote
 
