@@ -2073,8 +2073,8 @@ compatibility floor (7.1), and refuses to start otherwise.
   defaults to true). `docker run ... migrate` runs the same step by hand.
 - **Rolling back** with `helm rollback` runs no hook; the older release starts on the newer
   schema as described in 7.1.
-- **Before rolling back to 1.9.0 or older** from a release with canary deploys: turn the canary
-  flag off, abort or promote every canary, and set `status='failed'` on the app deploys left
+- **Before rolling back to 1.9.0 or older** from a release with canary deploys: abort or promote
+  every canary, and set `status='failed'` on the app deploys left
   `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
   or `aborted` deploy, and `helm rollback` runs no down migration.
 

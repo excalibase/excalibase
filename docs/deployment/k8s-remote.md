@@ -47,16 +47,16 @@ type: kubernetes.io/service-account-token
 ```
 
 ```bash
-kubectl apply -f sa-token-secret.yaml
+kubectl --context=target apply -f sa-token-secret.yaml
 
 # Extract the token and CA cert
-TOKEN=$(kubectl get secret excalibase-provisioning-token \
+TOKEN=$(kubectl --context=target get secret excalibase-provisioning-token \
   -n excalibase-platform -o jsonpath='{.data.token}' | base64 -d)
 
-CA_CERT=$(kubectl get secret excalibase-provisioning-token \
+CA_CERT=$(kubectl --context=target get secret excalibase-provisioning-token \
   -n excalibase-platform -o jsonpath='{.data.ca\.crt}' | base64 -d)
 
-API_URL=$(kubectl cluster-info | grep 'control plane' | \
+API_URL=$(kubectl --context=target cluster-info | grep 'control plane' | \
   awk -F'at ' '{print $2}' | sed 's/\x1b\[[0-9;]*m//g')
 ```
 
@@ -179,7 +179,7 @@ curl http://localhost:24005/healthz      # answers: ok
 curl http://localhost:24005/readyz
 ```
 
-Sign in to Studio (`STUDIO_URL`) and create a project. `POST /api/provision`
+On Kubernetes the vault starts sealed: open it at `/setup` in Studio, and again after each restart of the platform (or run `excalibase-provisioning vault unseal`). Then sign in to Studio (`STUDIO_URL`) and create a project. `POST /api/provision`
 needs a signed-in caller, so it is not a one-line `curl`. On the target
 cluster, the project's namespace carries the label `excalibase.io/type=project`:
 

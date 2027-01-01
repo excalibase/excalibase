@@ -38,7 +38,7 @@ type BackupAdapter interface {
 
 	// List returns every known backup for a project. Implementations
 	// must source the project filter from inst.ProjectID, never from
-	// untrusted request data (IDOR).
+	// untrusted request data — see DOCKER_BACKUP_IMPL.md §8.1 (IDOR).
 	List(ctx context.Context, inst *domain.DatabaseInstance) ([]BackupRef, error)
 
 	// BackupsConfigured reports whether this adapter has somewhere to write
