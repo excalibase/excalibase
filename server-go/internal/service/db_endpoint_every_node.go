@@ -64,9 +64,6 @@ func (s *DBEndpointService) resyncProject(ctx context.Context, projectID string)
 	if err != nil || inst == nil {
 		return err
 	}
-	if s.orgGuard.CheckProject(ctx, projectID) != nil {
-		return nil // a suspended owner's database stays closed
-	}
 	list, err := s.storedAllowList(ctx, projectID)
 	if err != nil {
 		return err

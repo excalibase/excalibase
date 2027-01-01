@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -241,14 +242,28 @@ func (s *DBIsolationService) movable(ctx context.Context, projectID string, to d
 	return inst, public, nil
 }
 
+// publish re-renders the Services onto the recorded pool and says whether the port is open. A suspended owner's port stays
+// closed, which is no failure of the move: the release opens it on the pool recorded by then (EXC-1491).
+func (s *DBIsolationService) publish(ctx context.Context, inst *domain.DatabaseInstance) (open bool, err error) {
+	err = s.republish.Publish(ctx, inst)
+	if errors.Is(err, orgguard.ErrOrgSuspended) {
+		return false, s.republish.Withdraw(ctx, inst)
+	}
+	return err == nil, err
+}
+
 // converge re-renders the Services onto the pool, waits for their address,
 // then points the name, reading each back.
 func (s *DBIsolationService) converge(ctx context.Context, inst *domain.DatabaseInstance, host string, to domain.DBAddressPool, public bool) (DBIsolationResult, error) {
 	result := DBIsolationResult{ProjectID: inst.ProjectID, Host: host, Pool: to}
 	if public {
-		if err := s.republish.Publish(ctx, inst); err != nil {
+		open, err := s.publish(ctx, inst)
+		if err != nil {
 			return result, err
 		}
+		public = open
+	}
+	if public {
 		address, err := s.awaitServices(ctx, inst, to)
 		if err != nil {
 			return result, err
@@ -269,7 +284,9 @@ func (s *DBIsolationService) putBack(ctx context.Context, inst *domain.DatabaseI
 	var errs []error
 	serviceAddress := ""
 	if public {
-		errs = append(errs, s.republish.Publish(ctx, inst))
+		open, err := s.publish(ctx, inst)
+		errs = append(errs, err)
+		public = open || err != nil
 	}
 	if public && from == domain.DBAddressPoolDefault {
 		address, err := s.awaitServices(ctx, inst, from)

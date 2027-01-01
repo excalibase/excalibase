@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -201,7 +202,7 @@ func (s *DBEndpointService) SetAllowedSources(ctx context.Context, projectID str
 	if !list.Chosen() {
 		return DBAllowListView{}, fmt.Errorf("%w: access %q is not a choice", domain.ErrInvalidDBSourceAllowList, list.Access)
 	}
-	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+	if err := s.portStanding(ctx, projectID); err != nil {
 		return DBAllowListView{}, err
 	}
 	release, err := s.serializeWithAllowList(ctx, projectID, OperationAllowList, true)
@@ -261,6 +262,11 @@ func (s *DBEndpointService) applyToServices(ctx context.Context, inst *domain.Da
 	}
 	if !endpoint.IsPublic() {
 		return nil
+	}
+	if err := s.portStanding(ctx, inst.ProjectID); errors.Is(err, orgguard.ErrOrgSuspended) {
+		return nil // closed until the release, which renders what is recorded by then
+	} else if err != nil {
+		return err
 	}
 	mongoPort, err := s.mongoPort(ctx, inst)
 	if err != nil {
