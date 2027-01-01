@@ -247,7 +247,7 @@ func TestPauseService_Resume_RefusedWhenNoPodSlotsAreFree(t *testing.T) {
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 109)}) // the Free plan needs 2
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 109)}, nil) // the Free plan needs 2
 
 	if err := svc.Resume(context.Background(), "p1"); !errors.Is(err, ErrNoPodSlots) {
 		t.Fatalf("err = %v, want ErrNoPodSlots", err)
@@ -259,7 +259,7 @@ func TestPauseService_Resume_RefusedWhenNoPodSlotsAreFree(t *testing.T) {
 		t.Errorf("status = %s, want PAUSED kept", got.Status)
 	}
 
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 108)})
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 108)}, nil)
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("Resume with room: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestPauseService_Resume_RetryOfAStuckResumeIsNotCheckedForSlots(t *testing.
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusResuming),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 110)})
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 110)}, nil)
 
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("retry of a stuck resume refused: %v", err)
@@ -289,7 +289,7 @@ func TestPauseService_Resume_ProceedsWhenPodSlotsCannotBeRead(t *testing.T) {
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{err: errors.New("api down")})
+	svc.SetPodSlots(&fakePodSource{err: errors.New("api down")}, nil)
 
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("Resume: %v", err)
@@ -311,7 +311,7 @@ func TestPauseService_Resume_NeedsSlotsForTheCopiesTheDatabaseRuns(t *testing.T)
 			ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 			DeploymentMode: domain.ModeK8s, Tier: domain.Standard, Namespace: "o-p1", Copies: &c.copies,
 		})
-		svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, int64(110-c.free))})
+		svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, int64(110-c.free))}, nil)
 		err := svc.Resume(context.Background(), "p1")
 		if c.refuse != errors.Is(err, ErrNoPodSlots) {
 			t.Errorf("%d copies with %d slots free: err = %v, refuse = %v", c.copies, c.free, err, c.refuse)

@@ -781,6 +781,9 @@ func addPodRequest(capacity *ClusterCapacity, byNode map[string]int, p *corev1.P
 	capacity.RequestedMemBytes += mem
 	if i, ok := byNode[p.Spec.NodeName]; ok {
 		capacity.countPod(p.Namespace)
+		if isDatabasePod(p.Labels) {
+			capacity.countDatabasePod(p.Namespace)
+		}
 		capacity.Nodes[i].Pods++
 		capacity.Nodes[i].RequestedCPUMilli += cpu
 		capacity.Nodes[i].RequestedMemBytes += mem

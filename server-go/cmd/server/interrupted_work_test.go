@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 type countedDeletions struct{ n int }
@@ -43,4 +44,15 @@ func TestTheServerStartsTheInterruptedWork(t *testing.T) {
 			t.Fatal("nobody looked")
 		}
 	})
+}
+
+// A resume's room counts only when every server takes the same lock.
+func TestTheServerSharesTheRoomLock(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil || !strings.Contains(string(src), "pauseSvc.SetPodSlots(k8sClient, roomLockOf(sqlStore))") {
+		t.Fatal("runServer lost the shared lock", err)
+	}
+	if roomLockOf(&postgres.Store{}) == nil || roomLockOf(nil) != nil {
+		t.Error("the shared lock is the platform database's, a single host has none")
+	}
 }

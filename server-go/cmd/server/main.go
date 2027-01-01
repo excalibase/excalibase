@@ -321,7 +321,7 @@ func runServer(cfg config.AppConfig) {
 		})
 		// A paused project's database is down while it stays paused; its pool must not keep connections open against it.
 		if k8sClient != nil {
-			pauseSvc.SetPodSlots(k8sClient)
+			pauseSvc.SetPodSlots(k8sClient, roomLockOf(sqlStore))
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)

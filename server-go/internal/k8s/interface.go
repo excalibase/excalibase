@@ -273,6 +273,8 @@ type ClusterCapacity struct {
 	Pods            int64
 	// PodsIn is Pods by namespace.
 	PodsIn map[string]int64
+	// DatabasePodsIn counts only the database instances and their change watcher, by namespace.
+	DatabasePodsIn map[string]int64
 	// Nodes is the same accounting per schedulable node: a pod must fit on one.
 	Nodes []NodeCapacity
 }
@@ -284,6 +286,21 @@ func (c *ClusterCapacity) countPod(namespace string) {
 		c.PodsIn = map[string]int64{}
 	}
 	c.PodsIn[namespace]++
+}
+
+func (c *ClusterCapacity) countDatabasePod(namespace string) {
+	if c.DatabasePodsIn == nil {
+		c.DatabasePodsIn = map[string]int64{}
+	}
+	c.DatabasePodsIn[namespace]++
+}
+
+// isDatabasePod reports a pod a resume starts: an instance (databaseSelectors) or the watcher.
+func isDatabasePod(labels map[string]string) bool {
+	if labels["cnpg.io/cluster"] != "" {
+		return labels["cnpg.io/podRole"] != "pooler"
+	}
+	return labels[mocoCreatedByLabel] == "moco" || labels["app.kubernetes.io/name"] == "excalibase-watcher-go"
 }
 
 // NodeCapacity is one schedulable node's allocatable and what its pods request.

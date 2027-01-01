@@ -124,11 +124,13 @@ func TestAResumeThatLosesItsLeaseKeepsNoPodRoom(t *testing.T) {
 	lost := false
 	svc, store := pauseBesideService(t, losingClaimer{&lost}, &slowPauser{}, nil)
 	addProject(t, store, "", "b", "two", "PAUSED")
-	svc.SetPodSlots(slotsThatDropTheLease{&lost})
+	svc.SetPodSlots(slotsThatDropTheLease{&lost}, nil)
 	if err := svc.Resume(context.Background(), "b"); err == nil {
 		t.Fatal("resumed without its lease")
 	}
-	if n := len(svc.room.orders); n != 0 || projectState(store, "b") != "PAUSED" {
-		t.Errorf("%d resumes still counted, reads %s", n, projectState(store, "b"))
+	now, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := svc.roomLock(now, roomLockKey); err != nil || projectState(store, "b") != "PAUSED" {
+		t.Errorf("the room is still locked (%v), reads %s", err, projectState(store, "b"))
 	}
 }
