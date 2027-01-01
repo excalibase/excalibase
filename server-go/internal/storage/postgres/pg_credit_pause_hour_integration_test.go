@@ -16,7 +16,8 @@ import (
 )
 
 // hourRig plays an hour of twelve slots through the real status write, so the plan budget samples before and after
-// each step as a click does. Moments are written as seconds of the slot and put into the rows afterwards.
+// each step as a click does. An event is written with its second of the slot, and the moments it leaves in the rows are
+// put there afterwards.
 type hourRig struct {
 	t                 *testing.T
 	store             *Store
@@ -127,14 +128,55 @@ func (r *hourRig) sample() {
 	}
 }
 
-// moments rewrites the moments kept in the breakdowns: one just taken from the clock (it has a fraction) becomes that
-// second of its slot, and all move with their slot.
-func (r *hourRig) moments(second int, by time.Duration) {
+// While a slot is played, a second of it is written as a millisecond: every moment an event left stays behind the clock,
+// as real ones do, also where the clock itself is set back a little. A reading of the clock is never that close to the
+// slot's start (slot waits for that), so the two cannot be taken for one another.
+const (
+	playedSecond = time.Millisecond
+	playedPart   = time.Second
+)
+
+// playedMoment is where a moment of the open slot stands once an event at this second is over: a clock reading is from
+// that event, anything else was written before and stays.
+func playedMoment(at, slot time.Time, second int) time.Time {
+	if at.Sub(slot) < playedPart {
+		return at
+	}
+	return slot.Add(time.Duration(second) * playedSecond)
+}
+
+// eventAt ends an event: what it left in the open slot is from this second.
+func (r *hourRig) eventAt(second int) {
+	r.t.Helper()
+	open := r.clock().Truncate(meterSlot)
+	r.moveMoments(func(slot, at time.Time) time.Time {
+		if slot.Equal(open) {
+			return playedMoment(at, slot, second)
+		}
+		return at
+	})
+	mustExec(r.t, r.store, `UPDATE usage_samples SET sampled_at = slot_start + make_interval(secs => $3) WHERE org_id = $1 AND slot_start = $2`, r.org, open, (time.Duration(second) * playedSecond).Seconds())
+}
+
+// slotIsPlayed gives the moments of the open slot their real distance from its start.
+func (r *hourRig) slotIsPlayed() {
+	r.t.Helper()
+	open := r.clock().Truncate(meterSlot)
+	r.moveMoments(func(slot, at time.Time) time.Time {
+		if slot.Equal(open) {
+			return slot.Add(at.Sub(slot) / playedSecond * time.Second)
+		}
+		return at
+	})
+}
+
+// moveMoments rewrites every moment kept in the breakdowns of the customer's slots.
+func (r *hourRig) moveMoments(moved func(slot, at time.Time) time.Time) {
 	r.t.Helper()
 	for slot, services := range r.breakdowns() {
 		changed := false
 		for _, service := range services {
-			changed = moveMoments(service, slot.Add(time.Duration(second)*time.Second), by) || changed
+			changed = moveRuns(service, func(at time.Time) time.Time { return moved(slot, at) }) || changed
 		}
 		if !changed {
 			continue
@@ -147,23 +189,37 @@ func (r *hourRig) moments(second int, by time.Duration) {
 	}
 }
 
-func moveMoments(service map[string]any, moment time.Time, by time.Duration) (changed bool) {
+func moveRuns(service map[string]any, moved func(time.Time) time.Time) (changed bool) {
 	runs, _ := service["ran"].([]any)
 	for _, run := range runs {
 		run := run.(map[string]any)
 		for _, key := range []string{"from", "to"} {
 			text, _ := run[key].(string)
-			at, err := time.Parse(time.RFC3339Nano, text)
-			if err != nil {
-				continue
+			if at, err := time.Parse(time.RFC3339Nano, text); err == nil {
+				run[key], changed = moved(at).Format(time.RFC3339Nano), true
 			}
-			if at.Nanosecond() != 0 {
-				at, changed = moment, true
-			}
-			run[key], changed = at.Add(by), changed || by != 0
 		}
 	}
 	return changed
+}
+
+// The clock can read a whole second. That reading is from its event like any other one.
+func TestAClockReadingOfAWholeSecondIsMovedToItsEvent(t *testing.T) {
+	slot := time.Date(2026, 5, 4, 12, 35, 0, 0, time.UTC)
+	for name, c := range map[string]struct{ at, want time.Duration }{
+		"the start of the slot":                  {0, 0},
+		"a reading with a fraction":              {122300 * time.Millisecond, 74 * playedSecond},
+		"a reading of a whole second":            {122 * time.Second, 74 * playedSecond},
+		"a moment an earlier event left":         {30 * playedSecond, 30 * playedSecond},
+		"a reading of the second of its event":   {74 * time.Second, 74 * playedSecond},
+		"the last second an event can stand for": {300 * playedSecond, 300 * playedSecond},
+	} {
+		service := map[string]any{"ran": []any{map[string]any{"from": slot.Add(c.at).Format(time.RFC3339Nano)}}}
+		moveRuns(service, func(at time.Time) time.Time { return playedMoment(at, slot, 74) })
+		if got, want := service["ran"].([]any)[0].(map[string]any)["from"], slot.Add(c.want).Format(time.RFC3339Nano); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
 }
 
 func (r *hourRig) breakdowns() map[time.Time][]map[string]any {
@@ -189,15 +245,20 @@ func (r *hourRig) breakdowns() map[time.Time][]map[string]any {
 	return found
 }
 
+func (r *hourRig) clock() time.Time {
+	r.t.Helper()
+	now, err := r.store.MeterNow(context.Background())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return now
+}
+
 // slot plays one slot, "PAUSING@240 S@250", and moves everything recorded five minutes into the past.
 func (r *hourRig) slot(events string) {
 	r.t.Helper()
 	for {
-		now, err := r.store.MeterNow(context.Background())
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		if now.Truncate(meterSlot).Add(meterSlot).Sub(now) > 15*time.Second {
+		if now := r.clock(); now.Sub(now.Truncate(meterSlot)) > 2*playedPart && now.Sub(now.Truncate(meterSlot)) < meterSlot-15*time.Second {
 			break
 		}
 		time.Sleep(time.Second)
@@ -223,9 +284,9 @@ func (r *hourRig) slot(events string) {
 		default:
 			r.step(project, what)
 		}
-		r.moments(second, 0)
-		mustExec(r.t, r.store, `UPDATE usage_samples SET sampled_at = slot_start + make_interval(secs => $2) WHERE org_id = $1 AND slot_start = date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01')`, r.org, second)
+		r.eventAt(second)
 	}
+	r.slotIsPlayed()
 	r.fiveMinutesPass()
 	r.played++
 }
@@ -233,7 +294,7 @@ func (r *hourRig) slot(events string) {
 // fiveMinutesPass moves everything recorded five minutes into the past, as if the clock had gone over a slot's end.
 func (r *hourRig) fiveMinutesPass() {
 	r.t.Helper()
-	r.moments(0, -meterSlot)
+	r.moveMoments(func(_, at time.Time) time.Time { return at.Add(-meterSlot) })
 	mustExec(r.t, r.store, `UPDATE usage_samples SET slot_start = slot_start - interval '1000 days' WHERE org_id IN ($1, $2)`, r.org, r.beside)
 	mustExec(r.t, r.store, `UPDATE usage_samples SET slot_start = slot_start + interval '1000 days' - interval '5 minutes' WHERE org_id IN ($1, $2)`, r.org, r.beside)
 	mustExec(r.t, r.store, `UPDATE serverless_state_log SET at = at - interval '5 minutes' WHERE project_id IN ($1, $1 || '-b')`, r.project)
