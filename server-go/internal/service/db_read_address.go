@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -177,6 +178,11 @@ func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.Da
 	if domain.ReplicasOf(int64(copies)) == 0 {
 		return r.withdrawReader(ctx, inst)
 	}
+	if err := r.inner.portStanding(ctx, inst.ProjectID); errors.Is(err, orgguard.ErrOrgSuspended) {
+		return nil // closed until the release, which finds the replicas there are by then
+	} else if err != nil {
+		return err
+	}
 	return r.republishReader(ctx, inst)
 }
 
@@ -192,7 +198,11 @@ func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain
 	if err != nil || replicas == 0 {
 		return err
 	}
-	return r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port))
+	return r.publishReader(ctx, inst, reader.Port)
+}
+
+func (r *DBReadAddressService) publishReader(ctx context.Context, inst *domain.DatabaseInstance, port int) error {
+	return r.inner.closeIfSuspended(ctx, inst, r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, port)), r.inner.deleteReaderService)
 }
 
 // Release takes the read Service and port down before the primary teardown.
@@ -240,7 +250,7 @@ func (r *DBReadAddressService) SetReadAddress(ctx context.Context, projectID str
 		}
 		return r.view(ctx, inst)
 	}
-	if err := r.inner.orgGuard.CheckProject(ctx, projectID); err != nil {
+	if err := r.inner.portStanding(ctx, projectID); err != nil {
 		return DBReadAddressView{}, err
 	}
 	if err := r.open(ctx, inst); err != nil {
@@ -268,7 +278,7 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 	if err != nil {
 		return err
 	}
-	if err := r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port)); err != nil {
+	if err := r.publishReader(ctx, inst, reader.Port); err != nil {
 		return err
 	}
 	// The primary port may have closed meanwhile; never leave a read port open on its own.
@@ -276,7 +286,7 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 		return errors.Join(err, r.closeReader(ctx, inst))
 	}
 	if _, err := r.store.SetDatabaseEndpointRolePublic(ctx, inst.ProjectID, domain.DBEndpointRoleReader, true); err != nil {
-		return errors.Join(err, r.deleteReaderService(ctx, inst))
+		return errors.Join(err, r.inner.deleteReaderService(ctx, inst))
 	}
 	return nil
 }
@@ -335,7 +345,7 @@ func (r *DBReadAddressService) closeReader(ctx context.Context, inst *domain.Dat
 	if err != nil || !held {
 		return err
 	}
-	if err := r.deleteReaderService(ctx, inst); err != nil {
+	if err := r.inner.deleteReaderService(ctx, inst); err != nil {
 		return err
 	}
 	return r.inner.endpoints.ReleaseDatabaseEndpointPort(ctx, inst.ProjectID, domain.DBEndpointRoleReader, time.Now())
@@ -347,7 +357,7 @@ func (r *DBReadAddressService) withdrawReader(ctx context.Context, inst *domain.
 	if err != nil || !held {
 		return err
 	}
-	return r.deleteReaderService(ctx, inst)
+	return r.inner.deleteReaderService(ctx, inst)
 }
 
 // holdsReader reports whether the project holds a read port or a record of one.
@@ -357,19 +367,6 @@ func (r *DBReadAddressService) holdsReader(ctx context.Context, projectID string
 		return false, err
 	}
 	return reader.Port > 0 || reader.PublicEnabled, nil
-}
-
-func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *domain.DatabaseInstance) error {
-	name := domain.DBReadAddressServiceName(inst.Infra, inst.DBType)
-	for _, service := range []string{name, name + ipv6ServiceSuffix} {
-		if err := r.inner.kube.DeletePublicDBService(ctx, inst.Namespace, service); err != nil {
-			return fmt.Errorf("withdraw database read address: %w", err)
-		}
-		if err := r.inner.awaitServiceGone(ctx, inst.Namespace, service); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // readerSpec fronts the operator's replica Service: its selector, copied,

@@ -134,7 +134,7 @@ const CASES: readonly Case[] = [
   { name: 'outbound hosts', need: 'developer', node: <FunctionEgressCard projectId="p1" />, controls: [['textbox', /host/i]] },
   { name: 'AI activity', need: 'developer', node: <AiActivityFeed projectId="p1" />, controls: [button(/revoke/i)] },
   { name: 'sign-in settings', need: 'admin', node: <AuthSettingsSections />, controls: [['textbox', /site url/i], button(/^save$/i), ['checkbox', /new users/i]] },
-  { name: 'function deploy', need: 'developer', node: <DeployForm projectId="p1" editing={null} onNew={() => {}} onDone={() => {}} />, controls: [button(/add file/i), ['textbox', /id \(slug\)/i]] },
+  { name: 'function deploy', need: 'developer', node: <DeployForm projectId="p1" editing={null} onNew={() => {}} onDone={() => {}} onOpen={() => {}} />, controls: [button(/add file/i), ['textbox', /id \(slug\)/i]] },
   { name: 'registry logins', need: 'developer', node: <RegistryCredentials projectId="p1" />, controls: [button(/remove/i), ['textbox', /^registry$/i]] },
   { name: 'app domains', need: 'developer', node: <AppDomains projectId="p1" appId="a1" />, controls: [button(/remove/i), ['textbox', /domain/i]] },
   { name: 'app disk', need: 'developer', node: <AppDiskCard app={app} />, controls: [button(/refresh/i)] },

@@ -90,7 +90,7 @@ describe('DeployFunctionV2', () => {
     // Two clicks in one tick, before the button can show it is busy.
     await act(async () => { deploy.click(); deploy.click(); });
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith('/projects/p1/functions', expect.objectContaining({ id: 'greet', name: 'Greeter', files: [expect.objectContaining({ path: 'index.ts' })] }));
+    expect(api.post).toHaveBeenCalledWith('/projects/p1/functions', expect.objectContaining({ id: 'greet', name: 'Greeter', files: [expect.objectContaining({ path: 'index.ts' })] }), { headers: { 'If-None-Match': '*' } });
     finish({ data: { ...fn, id: 'greet', name: 'Greeter', version: 1 } });
     const done = await screen.findByTestId('deploy-done');
     expect(done).toHaveTextContent('Greeter');
@@ -106,6 +106,38 @@ describe('DeployFunctionV2', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('index.ts does not compile');
     expect(screen.getByLabelText('ID (slug)')).toHaveValue('greet');
     expect(screen.queryByTestId('deploy-done')).not.toBeInTheDocument();
+  });
+
+  test('a new function never replaces one: the taken ID is named, and that function opens from there', async () => {
+    world.functions = () => Promise.resolve({ data: [] });
+    vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 412, data: { error: 'a function with the ID "hello" exists already; nothing was changed', code: 'function_exists' } } }));
+    mount();
+    await fill('hello', 'Mine');
+    // Another tab deployed it after this page read the list.
+    world.functions = () => Promise.resolve({ data: [fn] });
+    await userEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('A function with the ID hello exists already, and it was not changed. Choose another ID, or open that function');
+    expect(screen.getByLabelText('ID (slug)')).toHaveValue('hello');
+    expect(screen.queryByTestId('deploy-done')).not.toBeInTheDocument();
+    await userEvent.click(within(alert).getByRole('button', { name: 'Open hello' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Redeploy Hello function' })).toBeInTheDocument();
+    expect(screen.getByLabelText('File content')).toHaveValue('export default () => new Response("hi")');
+  });
+
+  test('a taken ID whose function cannot be read opens nothing, and the sentence and the code stay', async () => {
+    world.functions = () => Promise.resolve({ data: [] });
+    vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 412, data: { error: 'exists', code: 'function_exists' } } }));
+    mount();
+    await fill('hello', 'Mine');
+    await userEvent.click(screen.getByRole('button', { name: 'Deploy' }));
+    const read = vi.fn(() => Promise.reject(new Error('down')));
+    world.functions = read;
+    await userEvent.click(await screen.findByRole('button', { name: 'Open hello' }));
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Open hello' }).closest('[role=alert]')).toHaveTextContent('A function with the ID hello exists already');
+    expect(screen.getByRole('heading', { level: 2, name: 'New function' })).toBeInTheDocument();
+    expect(screen.getByLabelText('ID (slug)')).toHaveValue('hello');
   });
 
   test('a deployed function opens its source for editing, and Deploy sends that id again', async () => {

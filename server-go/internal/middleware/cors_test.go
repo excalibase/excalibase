@@ -195,6 +195,10 @@ func TestCORS_PreflightAllowsIfMatch(t *testing.T) {
 	if got := rr.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "If-Match") {
 		t.Errorf("Allow-Headers: got %q, want it to include If-Match", got)
 	}
+	// Studio creates a function with it, so that it never replaces one (EXC-1547).
+	if got := rr.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "If-None-Match") {
+		t.Errorf("Allow-Headers: got %q, want it to include If-None-Match", got)
+	}
 }
 
 // Studio asks for an asynchronous project create with Prefer: respond-async.
