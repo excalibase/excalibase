@@ -222,7 +222,7 @@ func runServer(cfg config.AppConfig) {
 	// survives, the namespace will not terminate, and the teardown times out
 	// waiting for it (EXC-431).
 	provSvc.AddDeletionObserver(deps.schemaHandler)
-	wireSchemaHandler(provSvc, deps.schemaHandler)
+	wireSchemaHandler(provSvc, deps.schemaHandler, deps.migrationSvc)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)

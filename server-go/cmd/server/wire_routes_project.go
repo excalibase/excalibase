@@ -88,7 +88,8 @@ func mountFunctionRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgS
 		r.Get("/", d.fnHandler.List)
 		r.Get("/_metadata", d.fnHandler.ListExportMetadata)
 		r.Get("/runtime/status", d.fnHandler.RuntimeStatus)
-		r.With(dev).Post("/", d.fnHandler.Create)
+		// A deploy makes the tables the function declares.
+		r.With(dev, d.schemaHandler.AnnounceSchemaChange).Post("/", d.fnHandler.Create)
 		// Function secrets can hold API keys — Developer+ to read or write.
 		r.With(dev).Get(secretsRoute, d.fnHandler.ListSecrets)
 		r.With(dev, custommw.LimitBody(custommw.DefaultBodyLimit)).Post(secretsRoute, d.fnHandler.SetSecret)
@@ -227,7 +228,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
 		r.Use(d.activity)
-		r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore), custommw.RequireProjectDatabase(store)).Post("/apply", d.fnHandler.ApplySchemaFromStore)
+		r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore), custommw.RequireProjectDatabase(store), d.schemaHandler.AnnounceSchemaChange).Post("/apply", d.fnHandler.ApplySchemaFromStore)
 	})
 	// What the caller may do on the project, for tools that confirm before a delete (EXC-824).
 	r.Route("/api/projects/{projectId}/access", func(r chi.Router) {
@@ -409,7 +410,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 			r.Use(custommw.RequireProjectDatabase(store))
 			r.Use(d.activity)
-			d.documentsHandler.Routes(r)
+			d.documentsHandler.Routes(r, d.schemaHandler.AnnounceSchemaChange)
 		})
 	}
 	if d.storageHandler != nil {

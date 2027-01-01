@@ -67,6 +67,8 @@ type MigrationService struct {
 	terminate func(ctx context.Context, inst *domain.DatabaseInstance, tag string) ([]reapedBackend, error)
 	// ask is what a project's database says happened to a transaction. Tests replace it.
 	ask func(ctx context.Context, inst *domain.DatabaseInstance, ref schema.TransactionRef) schema.TransactionOutcome
+	// announce tells the engine of a schema change; see SetSchemaAnnouncer.
+	announce func(ctx context.Context, projectID string)
 
 	runsMu  sync.Mutex
 	runs    map[string]*migrationRun

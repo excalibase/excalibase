@@ -107,7 +107,8 @@ const browserBase = "/api/projects/proj-doc1/documentdb"
 
 func browserRouter(api DocumentBrowserAPI) http.Handler {
 	r := chi.NewRouter()
-	r.Route("/api/projects/{projectId}/documentdb", NewDocumentBrowserHandler(api).Routes)
+	unchanged := func(next http.Handler) http.Handler { return next }
+	r.Route("/api/projects/{projectId}/documentdb", func(r chi.Router) { NewDocumentBrowserHandler(api).Routes(r, unchanged) })
 	return r
 }
 

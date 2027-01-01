@@ -86,8 +86,12 @@ func (s *MigrationService) explainedHistory(ctx context.Context, inst *domain.Da
 		}
 		applyOutcome(&record, outcome)
 		// False is another replica having explained it meanwhile; the list is read again either way.
-		if _, err := s.history.Resolve(ctx, record); err != nil {
+		explained, err := s.history.Resolve(ctx, record)
+		if err != nil {
 			return nil, err
+		}
+		if explained {
+			s.announceExplained(inst.ProjectID, outcome)
 		}
 		settled = true
 	}
