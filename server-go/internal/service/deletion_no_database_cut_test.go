@@ -379,3 +379,65 @@ func TestAProjectWhoseDeleteWasGivenBackTakesTheProtectionRightAfter(t *testing.
 		t.Fatalf("delete: %v, want it refused for the protection", err)
 	}
 }
+
+// A delete whose server loses the project while the apps stop says that it goes on: the record stands, and another
+// server finishes it.
+func TestADeleteWithoutADatabaseThatLosesItsLeaseSaysThatItGoesOn(t *testing.T) {
+	b, claims := newBareLab(t), &cutClaimer{}
+	b.svc.SetOperationClaimer(claims)
+	b.svc.SetProjectWorkloadStopper(actingStopper{b.kept, func() { claims.outages++ }})
+	err := b.remove(context.Background())
+	if !errors.Is(err, ErrDeletionStopFailed) || !errors.Is(err, ErrDeletionContinues) || !errors.Is(err, errLeaseLost) {
+		t.Fatalf("got %v, want it to say that the deletion goes on", err)
+	}
+	if row := b.bare(t); !bareDeletionRecorded(row) || b.kept.resumed != 0 {
+		t.Fatalf("status %s, reason %q, apps started %d; want the record to stand", row.Status, row.PauseReason, b.kept.resumed)
+	}
+	b.svc.SetProjectWorkloadStopper(b.kept)
+	if err := b.svc.finishBareDeletion(context.Background(), bareProject); err != nil {
+		t.Fatal(err)
+	}
+	if row := b.bare(t); row.Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("status %s, want PENDING_DELETION", row.Status)
+	}
+}
+
+// answerLost does the write with that number and says that it failed.
+type answerLost struct {
+	bareStore
+	at int
+}
+
+func (s *answerLost) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	err := s.bareStore.UpdateIfStatus(inst, expected)
+	if s.at--; s.at == 0 && err == nil {
+		return errors.New("the connection was lost before the answer")
+	}
+	return err
+}
+
+// The record or the schedule was written and only its answer lost. A deletion that stands never says that nothing
+// happened: an account's deletion would take the project off its list, and a cancel would not bring it back.
+func TestADeleteWithoutADatabaseWhoseAnswerIsLostIsToldAsGoingOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		at   int
+		want domain.ProvisioningStage
+	}{
+		"of the record":   {1, domain.StatusActive},
+		"of the schedule": {2, domain.StatusPendingDeletion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBareLab(t)
+			b.pauses.SetAccountDeletions(leavingAccount{day: time.Now().Add(20 * 24 * time.Hour), pending: true})
+			b.svc.store = &answerLost{bareStore{dyingStore{b.store, &dyingServer{}}, b.store}, tc.at}
+			err := b.remove(context.Background())
+			row := b.bare(t)
+			if row.Status != string(tc.want) || row.DeletionScheduledAt == nil {
+				t.Fatalf("status %s, asked for at %v; want the write done", row.Status, row.DeletionScheduledAt)
+			}
+			if !errors.Is(err, ErrDeletionStopFailed) || !errors.Is(err, ErrDeletionContinues) {
+				t.Fatalf("got %v, want it to say that the deletion goes on", err)
+			}
+		})
+	}
+}

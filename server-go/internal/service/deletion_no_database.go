@@ -43,7 +43,7 @@ func (s *ProvisioningService) scheduleWithoutDatabase(ctx context.Context, proje
 		return nil, err
 	}
 	if err := s.recordBareDeletion(ctx, inst, opts); err != nil {
-		return nil, err
+		return nil, s.afterFailedRecord(ctx, projectID, err)
 	}
 	scheduled, err := s.stopAndSchedule(ctx, projectID, opts)
 	if err != nil {
@@ -71,6 +71,19 @@ func (s *ProvisioningService) recordBareDeletion(ctx context.Context, inst *doma
 	return whileHeld(ctx, func() error { return s.store.UpdateIfStatus(inst, string(domain.StatusActive)) })
 }
 
+// afterFailedRecord looks whether the record stands after all: a write can be done and only its answer lost. Where
+// nobody can tell, the delete does not say that nothing happened.
+func (s *ProvisioningService) afterFailedRecord(ctx context.Context, projectID string, cause error) error {
+	inst, err := foundProject(s.store, projectID)
+	switch {
+	case err != nil && !errors.Is(err, ErrProjectNotFound):
+		return fmt.Errorf("%w: %w", ErrDeletionStopFailed, cause)
+	case err == nil && bareDeletionRecorded(inst):
+		return s.giveBareDeletionBack(ctx, projectID, cause)
+	}
+	return cause
+}
+
 // stopAndSchedule stops a recorded project and begins its grace period.
 func (s *ProvisioningService) stopAndSchedule(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
 	inst, err := s.stopAndRead(ctx, projectID)
@@ -83,10 +96,11 @@ func (s *ProvisioningService) stopAndSchedule(ctx context.Context, projectID str
 // giveBareDeletionBack starts what ran and takes the record away, in this order: a server lost in between leaves the
 // record, and the deletion is finished. So is one that cannot be taken back, and one of an account being deleted.
 func (s *ProvisioningService) giveBareDeletionBack(ctx context.Context, projectID string, cause error) error {
-	if leaseLost(ctx) != nil || ctx.Err() != nil {
-		return cause
-	}
 	goesOn := fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, cause)
+	// The record stands, and whoever holds the project now finishes it: an account's deletion must still know it as its own.
+	if leaseLost(ctx) != nil || ctx.Err() != nil {
+		return goesOn
+	}
 	if pauses, ok := s.deletionPauser.(*PauseService); ok && pauses.accountIsLeaving(projectID) {
 		return goesOn
 	}
@@ -96,7 +110,11 @@ func (s *ProvisioningService) giveBareDeletionBack(ctx context.Context, projectI
 		log.Printf("ERROR: read %s to take its deletion back: %v", projectID, err)
 		return goesOn
 	}
-	// Scheduled after all. A record alone may be gone while the apps are down: the owner's own change wrote over it.
+	// Scheduled after all, and only the answer was lost.
+	if inst.Status == string(domain.StatusPendingDeletion) {
+		return goesOn
+	}
+	// A record alone may be gone while the apps are down: the owner's own change wrote over it.
 	if !awaitsNoWork(inst) {
 		return cause
 	}
