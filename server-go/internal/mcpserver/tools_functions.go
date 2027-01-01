@@ -45,6 +45,12 @@ type functionView struct {
 	Broken bool `json:"broken,omitempty"`
 }
 
+// deployedView is a deployed function and whether it was created or replaced one of the same id.
+type deployedView struct {
+	functionView
+	Outcome string `json:"outcome"`
+}
+
 type functionIDArgs struct {
 	projectArg
 	ID string `json:"id" jsonschema:"the edge function's id (list_functions)"`
@@ -71,7 +77,7 @@ const secretWarning = "WARNING: the value passes through this conversation and t
 func functionTools() []entry {
 	return []entry{
 		tool("list_functions", "List the project's edge functions. One marked broken has a stored record that cannot be read: delete it, or deploy it again.", readTool, listFunctions),
-		tool("deploy_function", "Create or update an edge function from its source files and deploy it. "+functionContract+
+		tool("deploy_function", "Create an edge function from its source files and deploy it. An id that exists already is replaced: its old code is gone, so look with list_functions first if it should be a new one; the answer's outcome says created or replaced. "+functionContract+
 			" "+functionSecretsWarning+" Functions are for APIs and webhooks, not web pages: an answer typed HTML, XHTML, SVG, any XML or multipart is served as text/plain, and every answer carries a sandboxing Content-Security-Policy (script-src 'self', no forms, no same-origin access), so a page's inline scripts never run and its forms cannot submit. Host a web page as a container app (create_app).", writeTool, deployFunction),
 		tool("delete_function", "Delete one edge function: it stops answering at once."+confirmNote, writeTool, deleteFunction),
 		tool("set_function_outbound_hosts", "Allow or stop allowing outside hosts the project's edge functions may call (fetch); anything not listed is blocked. "+
@@ -183,12 +189,14 @@ func deployFunction(ctx context.Context, c *call, in deployFunctionArgs) (any, e
 	if in.VerifyJWT != nil {
 		body["verifyJwt"] = *in.VerifyJWT
 	}
-	var deployed functionView
+	var deployed deployedView
 	if err := c.send(ctx, http.MethodPost, projectsAPI+projectID+functionsSegment, nil, body, &deployed); err != nil {
 		return nil, err
 	}
-	return map[string]any{"function": deployed}, nil
+	return map[string]any{keyFunction: deployed.functionView, "outcome": deployed.Outcome}, nil
 }
+
+const keyFunction = "function"
 
 func setFunctionSecret(ctx context.Context, c *call, in functionSecretArgs) (any, error) {
 	projectID, err := c.useProject(in.ProjectID)

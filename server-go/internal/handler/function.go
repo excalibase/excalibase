@@ -594,11 +594,8 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// From here the work is the turn's, not the request's: a caller that closes its tab does not stop it half done.
 	r = r.WithContext(turnCtx)
 
-	// A failed redeploy must leave the version the runtime still serves.
-	// A record that cannot be read is deployed over, with no version to go back to.
-	previous, err := h.store.Get(projectID, fn.ID)
-	if err != nil && !errors.Is(err, edgefn.ErrUnreadableRecord) {
-		writeLookupNotStarted(w, projectID, err)
+	previous, replaces, ok := h.replacedBy(w, r, projectID, fn.ID)
+	if !ok {
 		return
 	}
 	// The runtime loads the new version first and the record is stored only after it said yes (EXC-31), so nothing
@@ -667,9 +664,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		log.Printf("WARN: commit cron sync for %s/%s: %v", projectID, fn.ID, commitErr)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(fn)
+	writeJSONStatus(w, http.StatusCreated, deployedFunction(fn, replaces))
 }
 
 // applyExtractedSchema extracts the user-declared schema from the bundled code,

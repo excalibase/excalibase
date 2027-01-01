@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useCreateEdgeFunction } from '../../../hooks/useEdgeFunctions';
 import type { EdgeFunction } from '../../../types/edgefn';
-import { serverErrorMessage } from '../../../utils/serverError';
+import { serverErrorCode, serverErrorMessage } from '../../../utils/serverError';
 import { Alert } from '../../ui/v2/PageParts';
 import { canDeploy, deployProblem, draftOf, blankDraft, INDEX, type Draft } from './functionDraft';
 import { FilesEditor } from './FilesEditor';
@@ -14,11 +14,12 @@ interface Props {
   readonly onNew: () => void;
   // Called with the function's name once it is deployed, and with null when a new deploy starts.
   readonly onDone: (name: string | null) => void;
+  // Opens the deployed function of this id in the form.
+  readonly onOpen: (id: string) => void;
 }
 
-
 // Deploys one function: a new one, or a deployed one's source sent again under its id.
-export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
+export function DeployForm({ projectId, editing, onNew, onDone, onOpen }: Props) {
   const create = useCreateEdgeFunction(projectId);
   const inFlight = useRef(false);
   const [draft, setDraft] = useState<Draft>(() => (editing ? draftOf(editing) : blankDraft()));
@@ -27,6 +28,8 @@ export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
   const problem = deployProblem(draft) ?? (unwritten ? 'index.ts is empty.' : null);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The id a new function asked for and another one has.
+  const [taken, setTaken] = useState<string | null>(null);
   const redeploy = editing !== null;
   const verb = redeploy ? 'Redeploy' : 'Deploy';
 
@@ -35,14 +38,19 @@ export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
     if (inFlight.current || !canDeploy(draft) || unwritten) return;
     inFlight.current = true;
     setError(null);
+    setTaken(null);
     onDone(null);
     try {
-      const saved = await create.mutateAsync({ id: draft.id.trim(), name: draft.name.trim(), files: [...draft.files] });
+      const saved = await create.mutateAsync({ id: draft.id.trim(), name: draft.name.trim(), files: [...draft.files], createOnly: !redeploy });
       onDone(saved.name);
       if (redeploy) onNew();
       setDraft(blankDraft());
       setActive(0);
     } catch (err) {
+      if (serverErrorCode(err) === 'function_exists') {
+        setTaken(draft.id.trim());
+        return;
+      }
       setError(serverErrorMessage(err, 'The function was not deployed'));
     } finally {
       inFlight.current = false;
@@ -58,6 +66,12 @@ export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
         </div>
         {editing?.broken && <p className="text-xs text-bad-text">This function&apos;s stored record is unreadable, so its code cannot be read. Put your code in index.ts and redeploy.</p>}
         {error && <Alert>{error}</Alert>}
+        {taken && (
+          <Alert>
+            <span>A function with the ID {taken} exists already, and it was not changed. Choose another ID, or open that function to change it; what you wrote here is then gone. </span>
+            <button type="button" className="ghost" onClick={() => onOpen(taken)}>Open {taken}</button>
+          </Alert>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="fn-id-field">ID (slug)</label>

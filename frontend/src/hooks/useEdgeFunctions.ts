@@ -30,8 +30,13 @@ export function useCreateEdgeFunction(projectId: string) {
       name: string;
       description?: string;
       files: { path: string; content: string }[];
+      // A new function: the server refuses a name that is taken instead of replacing its code.
+      createOnly?: boolean;
     }) => {
-      const res = await api.post<EdgeFunction>(baseUrl(projectId), body);
+      const { createOnly, ...fn } = body;
+      const res = await (createOnly
+        ? api.post<EdgeFunction>(baseUrl(projectId), fn, { headers: { 'If-None-Match': '*' } })
+        : api.post<EdgeFunction>(baseUrl(projectId), fn));
       return res.data;
     },
     onSuccess: () => {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useRuntimeStatus } from '../../../hooks/useEdgeFunctions';
+import { useEdgeFunctions, useRuntimeStatus } from '../../../hooks/useEdgeFunctions';
 import { useFunctionsOffered } from '../../../hooks/useDeploymentMode';
 import type { EdgeFunction } from '../../../types/edgefn';
 import { Badge, type BadgeTone } from '../../ui/v2/Badge';
@@ -34,6 +34,13 @@ function Deploying({ projectId }: { readonly projectId: string }) {
   const [editing, setEditing] = useState<EdgeFunction | null>(null);
   // Kept here, not in the form: a redeploy puts the form back to a new function, which remounts it.
   const [done, setDone] = useState<string | null>(null);
+  const functions = useEdgeFunctions(projectId);
+  const edit = (fn: EdgeFunction) => { setDone(null); setEditing(fn); };
+  // Read again first: the function may be newer than the list below.
+  const open = async (id: string) => {
+    const fn = (await functions.refetch()).data?.find((one) => one.id === id);
+    if (fn) edit(fn);
+  };
   return (
     <div data-testid="edge-functions-page" className={PAGE_CONTAINER_CLASS}>
       <PageHeader
@@ -51,8 +58,8 @@ function Deploying({ projectId }: { readonly projectId: string }) {
           <Link to={`/project/${projectId}?service=functions&tab=functions`} className="underline">Open it in the Functions panel</Link>
         </p>
       )}
-      <DeployForm key={editing?.id ?? 'new'} projectId={projectId} editing={editing} onNew={() => setEditing(null)} onDone={setDone} />
-      <ExistingFunctions projectId={projectId} editingId={editing?.id ?? null} onEdit={(fn) => { setDone(null); setEditing(fn); }} />
+      <DeployForm key={editing?.id ?? 'new'} projectId={projectId} editing={editing} onNew={() => setEditing(null)} onDone={setDone} onOpen={(id) => { void open(id); }} />
+      <ExistingFunctions projectId={projectId} editingId={editing?.id ?? null} onEdit={edit} />
     </div>
   );
 }

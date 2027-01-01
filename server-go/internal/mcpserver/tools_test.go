@@ -423,12 +423,12 @@ func baseRouteCases() []routeCase {
 			name: "deploy_function", tool: "deploy_function",
 			args: map[string]any{"project_id": testProjectA, "id": "hello", "files": []map[string]any{{"path": "index.ts", "content": "export default () => new Response('hi')"}}},
 			setup: func(f *fakeRoutes) {
-				f.on(http.MethodPost, projectsA+"/functions/", 201, `{"id":"hello","version":1}`)
+				f.on(http.MethodPost, projectsA+"/functions/", 201, `{"id":"hello","version":2,"outcome":"replaced"}`)
 			},
 			expect: []string{"POST " + projectsA + "/functions/"},
-			check: func(t *testing.T, calls []recordedCall, _ map[string]any) {
-				if !strings.Contains(calls[0].Body, `"id":"hello"`) || !strings.Contains(calls[0].Body, `"path":"index.ts"`) {
-					t.Errorf("body = %s", calls[0].Body)
+			check: func(t *testing.T, calls []recordedCall, out map[string]any) {
+				if out["outcome"] != "replaced" || !strings.Contains(calls[0].Body, `"id":"hello"`) || !strings.Contains(calls[0].Body, `"path":"index.ts"`) {
+					t.Errorf("body = %s, answer = %v, want it to say that a function was replaced", calls[0].Body, out)
 				}
 			},
 		},
@@ -787,7 +787,7 @@ func TestToolDescriptionsSteerTheClient(t *testing.T) {
 	}
 	wants := map[string][]string{
 		// EXC-640: the handler contract and the route the SDK calls.
-		"deploy_function": {"APIs", "not web pages", "script-src 'self'", "create_app",
+		"deploy_function": {"is replaced", "APIs", "not web pages", "script-src 'self'", "create_app",
 			"export default (req: Request) => Response", "named exports", "/functions/v1/{projectId}/{id}", "db.functions.", `{"args"`},
 		"get_ci_snippet":      {"after the app exists"},
 		"deploy_app":          {"public", "pass its tag"},
