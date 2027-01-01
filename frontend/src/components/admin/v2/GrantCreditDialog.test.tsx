@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GrantCreditDialog } from './GrantCreditDialog';
@@ -16,6 +16,12 @@ const fill = async (amount: string, reason: string, code = '123456') => {
   await userEvent.type(screen.getByLabelText('Amount in dollars'), amount);
   await userEvent.type(screen.getByLabelText('Reason'), reason);
   if (code) await userEvent.type(screen.getByLabelText('Two-step code'), code);
+};
+
+// A half typed date as Chrome, Firefox and Safari report it: no value, no change event, only this mark.
+const halfType = (field: HTMLElement, half: boolean) => {
+  Object.defineProperty(field, 'validity', { configurable: true, value: { badInput: half } });
+  fireEvent.keyUp(field);
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -53,6 +59,32 @@ describe('Grant credit dialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/at most \$1,000.00/);
     expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a year that is too long is said beside the field, and nothing is sent until it is right', async () => {
+    setup();
+    await fill('5', 'goodwill after the outage');
+    const expiry = screen.getByLabelText('Expires on (UTC, optional)');
+    fireEvent.change(expiry, { target: { value: '202612-12-04' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('This is not a complete date: fill in every part, and write the year with four digits.');
+    expect(expiry).toHaveValue('202612-12-04');
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
+
+    fireEvent.change(expiry, { target: { value: '2026-12-04' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Amount in dollars')).toHaveValue('5');
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeEnabled();
+  });
+
+  test('a half typed expiry never means credit without one', async () => {
+    setup();
+    await fill('5', 'goodwill after the outage');
+    halfType(screen.getByLabelText('Expires on (UTC, optional)'), true);
+    expect(screen.getByRole('alert')).toHaveTextContent(/not a complete date/);
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
+
+    await userEvent.selectOptions(screen.getByLabelText('Action'), 'take');
+    expect(screen.getByRole('button', { name: 'Take back credit' })).toBeEnabled();
   });
 
   test('without a full two-step code nothing can be sent', async () => {
