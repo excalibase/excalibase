@@ -1,8 +1,9 @@
-import { Suspense, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
 import { lazyPart } from '../../../../utils/lazyPart';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DatabaseRequired } from '../../../DatabaseRequired';
 import { DatabaseRunning } from '../../../DatabaseRunning';
+import { LazyPart } from '../../../ui/v2/LazyPart';
 import { cn } from '../../../../utils/cn';
 import { mayLeave } from '../../../../stores/held-secret';
 import type { DatabaseInstance } from '../../../../types';
@@ -35,7 +36,7 @@ const GROUPS: readonly MoreGroup[] = ['Structure', 'Access', 'Operations'];
 function Body({ project, view }: { readonly project: DatabaseInstance; readonly view: MoreView }) {
   const entry = MORE_VIEWS.find((e) => e.key === view);
   const View = VIEWS[view];
-  const page = <Suspense fallback={<ListLoading />}><View project={project} /></Suspense>;
+  const page = <LazyPart key={view} fallback={<ListLoading />}><View project={project} /></LazyPart>;
   return <DatabaseRequired mysql={entry?.mysql ?? false}>{entry?.running ? <DatabaseRunning>{page}</DatabaseRunning> : page}</DatabaseRequired>;
 }
 
