@@ -38,6 +38,38 @@ func AcquireWait(ctx context.Context, lock LeaderLock, every time.Duration) (Lea
 	}
 }
 
+// PoolWait bounds the wait for a free lock connection where nobody can leave (a pass, a detached run) or an answer
+// is due before the proxies in front give up at 100 s. A variable so tests need not wait it out.
+var PoolWait = 90 * time.Second
+
+const poolRetry = 200 * time.Millisecond
+
+// AcquireQueued is lock.Acquire that waits while the lock's pool has no free connection: as long as ctx lives, or
+// PoolWait when ctx cannot end. A key somebody else holds is answered at once.
+func AcquireQueued(ctx context.Context, lock LeaderLock) (LeaderLease, bool, error) {
+	if ctx.Done() == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, PoolWait)
+		defer cancel()
+	}
+	for {
+		lease, got, err := lock.Acquire(ctx)
+		if err == nil {
+			return lease, got, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, fmt.Errorf("%w: %v", ErrPoolBusy, err)
+		}
+		if !errors.Is(err, ErrPoolBusy) {
+			return nil, false, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(poolRetry):
+		}
+	}
+}
+
 // LockKey maps a name and an id onto the advisory-lock key space. Every replica
 // must compute the same key for the same pair, so the prefix is a wire format:
 // changing one leaves a rolling update with two keys for one thing. The high

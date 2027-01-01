@@ -198,7 +198,7 @@ func (s *AppTemplateService) Deploy(ctx context.Context, projectID, templateID, 
 	if err := tpl.CheckInputs(opts.Inputs); err != nil {
 		return nil, err
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx = watchLease(ctx)
 	release, claimed, err := s.claimer.Claim(ctx, "app-template:"+projectID, OperationAppTemplate)
 	if err != nil {
 		return nil, fmt.Errorf("claim project for %s: %w", OperationAppTemplate, err)
@@ -206,6 +206,7 @@ func (s *AppTemplateService) Deploy(ctx context.Context, projectID, templateID, 
 	if !claimed {
 		return nil, fmt.Errorf("%w (%s)", ErrProjectOperationRunning, projectID)
 	}
+	ctx = context.WithoutCancel(ctx)
 	result, runs, err := s.create(ctx, projectID, tpl, actor, opts)
 	if err != nil {
 		release()

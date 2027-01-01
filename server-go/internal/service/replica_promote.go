@@ -80,6 +80,7 @@ func (s *ProvisioningService) preparePromotion(ctx context.Context, sourceID, re
 	if !ok {
 		return nil, ErrReplicaPromoteUnavailable
 	}
+	ctx = watchLease(ctx)
 	held, releaseLifecycle, err := s.holdProject(ctx, replicaID, OperationPromote, requireActive)
 	if err != nil {
 		return nil, err

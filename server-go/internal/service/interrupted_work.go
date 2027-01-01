@@ -61,7 +61,12 @@ func (w *InterruptedWork) Start(ctx context.Context) (stop func()) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					w.look(ctx, deletions)
+					if deletions {
+						w.look(ctx, true)
+						continue
+					}
+					// Not waited for: a pause that hangs keeps only itself, and the places bound how many run.
+					go w.look(ctx, false)
 				}
 			}
 		}()
@@ -106,7 +111,8 @@ func (w *InterruptedWork) due(inst *domain.DatabaseInstance) bool {
 	w.mu.Lock()
 	last, tried := w.tried[inst.ProjectID]
 	w.mu.Unlock()
-	if tried && now.Sub(last) < interruptedAgainAfter {
+	// Written after that try: it is a new order.
+	if tried && now.Sub(last) < interruptedAgainAfter && (inst.UpdatedAt == nil || !inst.UpdatedAt.After(last)) {
 		return false
 	}
 	switch inst.Status {
@@ -143,8 +149,8 @@ func (w *InterruptedWork) finish(ctx context.Context, inst *domain.DatabaseInsta
 	default:
 		err = w.deletions.FinishInterruptedDeletion(ctx, inst)
 	}
-	// Held by a run that is alive: it was not interrupted.
-	if errors.Is(err, ErrProjectOperationRunning) {
+	// Held by a run that is alive: it was not interrupted. Without a place or a lease it was not tried.
+	if errors.Is(err, ErrProjectOperationRunning) || errors.Is(err, storage.ErrPoolBusy) {
 		return
 	}
 	w.mu.Lock()

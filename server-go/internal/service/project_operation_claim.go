@@ -112,24 +112,69 @@ func (c *inProcessOperationClaimer) Claim(ctx context.Context, projectID string,
 // standing leadership, this lease is per call: it covers exactly one run.
 type advisoryOperationClaimer struct {
 	newLock func(key int64) storage.LeaderLock
+	inner   func(key int64) storage.LeaderLock
+	// nested bounds the inner pool's connections that second leases hold: the rest is for the short locks of the
+	// other customers (function secrets, disk room, a backup's name). nil bounds nothing.
+	nested chan struct{}
 }
 
 // NewAdvisoryOperationClaimer builds a claimer over per-project advisory
 // locks. newLock returns a lock for one int64 key, derived from the project.
 func NewAdvisoryOperationClaimer(newLock func(key int64) storage.LeaderLock) ProjectOperationClaimer {
-	return &advisoryOperationClaimer{newLock: newLock}
+	return &advisoryOperationClaimer{newLock: newLock, inner: newLock}
+}
+
+// NewNestingOperationClaimer is NewAdvisoryOperationClaimer with a second pool for the lease a run takes while it
+// holds one (the apps a deletion stops). From one pool, runs that each hold a lease and wait for another could wait
+// for each other. The keys are the database's, so a lease of either pool keeps everybody out.
+func NewNestingOperationClaimer(newLock, inner func(key int64) storage.LeaderLock, innerConns int) ProjectOperationClaimer {
+	return &advisoryOperationClaimer{newLock: newLock, inner: inner, nested: make(chan struct{}, max(1, innerConns-2))}
+}
+
+// enterNested waits for one of the places second leases have, as AcquireQueued waits for a connection.
+func (c *advisoryOperationClaimer) enterNested(ctx context.Context) (func(), error) {
+	if c.nested == nil || !holdsLease(ctx) {
+		return func() {}, nil
+	}
+	if ctx.Done() == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, storage.PoolWait)
+		defer cancel()
+	}
+	if err := enter(ctx, c.nested); err != nil {
+		return nil, err
+	}
+	return func() { <-c.nested }, nil
+}
+
+func (c *advisoryOperationClaimer) lock(ctx context.Context, key int64) storage.LeaderLock {
+	if holdsLease(ctx) {
+		return c.inner(key)
+	}
+	return c.newLock(key)
 }
 
 func (c *advisoryOperationClaimer) Claim(ctx context.Context, projectID string, _ ProjectOperation) (func(), bool, error) {
 	// One lease per claim: the run that took it is the only thing that can
 	// give it back, and a run that lost holds nothing to give back.
-	lease, got, err := c.newLock(projectLifecycleLockKey(projectID)).Acquire(ctx)
+	// A full pool is waited for here, for every caller; a project in use is not.
+	ctx, cancel := waitingUntil(ctx)
+	defer cancel()
+	leave, err := c.enterNested(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	lease, got, err := storage.AcquireQueued(ctx, c.lock(ctx, projectLifecycleLockKey(projectID)))
 	if err != nil || !got {
+		leave()
 		return nil, false, err
 	}
 	// Asked on the session that holds the key, so another holder does not count.
 	noteLease(ctx, lease.Valid)
-	return func() { _ = lease.Release(context.WithoutCancel(ctx)) }, true, nil
+	return sync.OnceFunc(func() {
+		_ = lease.Release(context.WithoutCancel(ctx))
+		leave()
+	}), true, nil
 }
 
 // lifecycleLockPrefix is effectively a wire format: replicas only exclude one
@@ -166,7 +211,7 @@ func (c *inProcessOperationClaimer) ClaimPromotionRunner(_ context.Context, proj
 }
 
 func (c *advisoryOperationClaimer) ClaimPromotionRunner(ctx context.Context, projectID string) (func(), bool, error) {
-	lease, got, err := c.newLock(promotionRunnerLockKey(projectID)).Acquire(ctx)
+	lease, got, err := storage.AcquireQueued(ctx, c.lock(ctx, promotionRunnerLockKey(projectID)))
 	if err != nil || !got {
 		return nil, false, err
 	}

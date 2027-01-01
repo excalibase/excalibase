@@ -64,7 +64,7 @@ func NewLeaseExportLocker(lock func(key int64) storage.LeaderLock) ExportLocker 
 func (l *leaseExportLocker) TryLock(ctx context.Context, project string) (func(), bool, error) {
 	hash := fnv.New64a()
 	_, _ = hash.Write([]byte(exportLockPrefix + project))
-	lease, ok, err := l.lock(int64(hash.Sum64())).Acquire(ctx)
+	lease, ok, err := storage.AcquireQueued(ctx, l.lock(int64(hash.Sum64())))
 	if errors.Is(err, storage.ErrPoolBusy) {
 		return nil, false, ErrTooManyExports
 	}

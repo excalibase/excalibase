@@ -231,8 +231,8 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	// connection dies. Deletion, pause and resume all take it, so one
 	// project can only be under one lifecycle operation at a time.
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
-		lifecycleClaimer = service.NewAdvisoryOperationClaimer(
-			pg.LifecycleLock)
+		lifecycleClaimer = service.NewNestingOperationClaimer(
+			pg.LifecycleLock, pg.InnerLock, pgstore.InnerLockConns(cfg.PlatformDBMaxConns))
 		provSvc.SetOperationClaimer(lifecycleClaimer)
 		// A deleted project's apps go with it, whether or not hosting is on now.
 		provSvc.SetAppPurger(apphost.NewPostgresAppStore(pg.DB()))

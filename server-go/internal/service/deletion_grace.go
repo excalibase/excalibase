@@ -152,16 +152,14 @@ func (s *ProvisioningService) ScheduleDeletion(ctx context.Context, projectID st
 	if answered || err != nil {
 		return scheduled, err
 	}
-	// The pause waits for a backup; a caller hanging up must not leave the
-	// project half paused. The pause bounds itself (EXCALIBASE_PAUSE_TIMEOUT).
-	ctx = context.WithoutCancel(ctx)
 	if err := s.recordDeletionRequest(projectID, opts); err != nil {
 		return nil, err
 	}
 	if err := s.deletionPauser.PauseForDeletion(ctx, projectID, s.appsStopperFor(projectID)); err != nil {
 		return nil, s.orGoesOn(projectID, deletionStopError(err))
 	}
-	scheduled, err = s.markPendingDeletion(ctx, projectID, opts)
+	// The pause is done; a caller hanging up now must not leave the deletion unscheduled.
+	scheduled, err = s.markPendingDeletion(context.WithoutCancel(ctx), projectID, opts)
 	if err != nil {
 		return nil, s.orGoesOn(projectID, err)
 	}
@@ -193,11 +191,12 @@ func (s *ProvisioningService) ScheduleDeletionInBackground(ctx context.Context, 
 	if answered || err != nil {
 		return scheduled, err
 	}
-	ctx = context.WithoutCancel(ctx)
 	if err := s.recordDeletionRequest(projectID, opts); err != nil {
 		return nil, err
 	}
-	started, err := pauser.StartPauseForDeletion(ctx, projectID, s.appsStopperFor(projectID), func(err error) {
+	waitCtx := ctx
+	ctx = context.WithoutCancel(ctx)
+	started, err := pauser.StartPauseForDeletion(waitCtx, projectID, s.appsStopperFor(projectID), func(err error) {
 		s.finishDeletionStop(ctx, projectID, opts, err)
 	})
 	if err != nil {
@@ -402,7 +401,7 @@ func (s *ProvisioningService) holdLifecycle(ctx context.Context, projectID strin
 }
 
 func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
-	ctx = watchLease(ctx)
+	ctx = watchLease(ctx) // the apps it stops again take leases of their own
 	release, err := s.holdLifecycle(ctx, projectID)
 	if err != nil {
 		return nil, err

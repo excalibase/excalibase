@@ -17,7 +17,7 @@ import (
 )
 
 // EXC-1284: a database that freezes in the middle of pg_basebackup sends nothing more, and a pause or a deletion
-// waits for that backup under a lock all projects share.
+// waits for that backup. Another project does not (EXC-1377).
 
 // pacedSDK sends chunks, waiting gap before each, and then either ends the stream or says nothing more.
 type pacedSDK struct {
@@ -200,17 +200,18 @@ func (b *busyMachine) count(inst *domain.DatabaseInstance, err error) error {
 	return err
 }
 
-func silentAdapter(t *testing.T) *DockerBackupAdapter {
+// silentAdapter has a database that stops sending; its backup is given up after silence.
+func silentAdapter(t *testing.T, silence time.Duration) *DockerBackupAdapter {
 	t.Helper()
 	adapter, _, _, _, _ := setupDockerAdapter(t)
-	adapter.runner = &DockerBackupRunner{sdk: &pacedSDK{chunks: 2, silent: true}, silence: testSilence}
+	adapter.runner = &DockerBackupRunner{sdk: &pacedSDK{chunks: 2, silent: true}, silence: silence}
 	return adapter
 }
 
 // A test that gives up early leaves a pause and a resume behind. Its directories go only after their last rows.
 func TestAPauseAndAResumeAreOverBeforeTheirTestIs(t *testing.T) {
 	machine := &busyMachine{}
-	t.Run("gives up early", func(t *testing.T) { pauseBesideAnother(t, silentAdapter(t), machine.slow) })
+	t.Run("gives up early", func(t *testing.T) { pauseBesideAnother(t, silentAdapter(t, testSilence), machine.slow) })
 	for project, rows := range machine.written {
 		// The first row says that the work began, the second how it ended.
 		if rows.Load() != 2 {
@@ -219,12 +220,12 @@ func TestAPauseAndAResumeAreOverBeforeTheirTestIs(t *testing.T) {
 	}
 }
 
-// Without this order the tests below pass although nobody waited.
-func TestTheOtherProjectsResumeWaitsBehindABackupThatStartsLate(t *testing.T) {
-	ended, resumed := pauseBesideAnother(t, silentAdapter(t), (&busyMachine{}).slow)
+// The silent backup is given up only seconds later: the other project is resumed long before that.
+func TestTheOtherProjectsResumeDoesNotWaitForASilentBackup(t *testing.T) {
+	ended, resumed := pauseBesideAnother(t, silentAdapter(t, 10*testSilence), nil)
 	resumes(t, resumed)
-	if len(ended) == 0 {
-		t.Error("the other project was resumed before the backup ended")
+	if len(ended) != 0 {
+		t.Error("the other project was resumed only after the backup ended")
 	}
 }
 

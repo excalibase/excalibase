@@ -37,9 +37,10 @@ func (s *PauseService) SetPodSlots(source PodSlotReader) { s.podSlots = source }
 // one already RESUMING, retried after a stall, has its pods, and refusing it
 // for the slots they hold would leave it half resumed for ever. A capacity
 // read that fails does not refuse; the resume itself reports what then happens.
-func (s *PauseService) requirePodSlotsToResume(ctx context.Context, inst *domain.DatabaseInstance) error {
+// Resumes under way count with the pods the cluster does not show yet; the returned func ends this one's part.
+func (s *PauseService) requirePodSlotsToResume(ctx context.Context, inst *domain.DatabaseInstance) (func(), error) {
 	if s.podSlots == nil || inst.DeploymentMode != domain.ModeK8s || inst.Status == string(domain.StatusResuming) {
-		return nil
+		return func() {}, nil
 	}
 	instances := 1
 	if tier, err := config.GetTierConfig(inst.Tier); err == nil {
@@ -49,12 +50,19 @@ func (s *PauseService) requirePodSlotsToResume(ctx context.Context, inst *domain
 		// What the database runs is what it needs slots for, not what its plan offers (EXC-952).
 		instances = max(*inst.Copies, 1)
 	}
+	need := int64(instances + resumeSidecarPods)
+	order := s.room.enter(inst.Namespace, need)
+	leave := func() { s.room.leave(order) }
 	capacity, err := s.podSlots.GetClusterCapacity(ctx)
 	if err != nil {
 		log.Printf("resume %s: pod slots unknown: %v", inst.ProjectID, err)
-		return nil
+		return leave, nil
 	}
-	return requirePodSlots(capacity, int64(instances+resumeSidecarPods), "resume of "+inst.ProjectID)
+	if err := requirePodSlots(capacity, need+s.room.ahead(order, capacity), "resume of "+inst.ProjectID); err != nil {
+		leave()
+		return nil, err
+	}
+	return leave, nil
 }
 
 // requirePodSlots refuses when the nodes report a pod limit and fewer than

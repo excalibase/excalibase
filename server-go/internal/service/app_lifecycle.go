@@ -328,6 +328,9 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID string, confirmDeleteDisk bool) (err error) {
 	defer func() { s.settleLifecycle(projectID, appID, OperationDeletion, err) }()
 	ctx = context.WithoutCancel(ctx)
+	if !holdsLease(ctx) {
+		ctx = watchLease(ctx) // the apps of its previews take leases of their own
+	}
 	release, err := s.holdAppForLifecycle(ctx, projectID, appID, OperationDeletion)
 	if err != nil {
 		return err

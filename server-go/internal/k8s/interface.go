@@ -268,8 +268,19 @@ type ClusterCapacity struct {
 	// Pods the pods that hold a slot on them; 0 allocatable means not reported.
 	AllocatablePods int64
 	Pods            int64
+	// PodsIn is Pods by namespace.
+	PodsIn map[string]int64
 	// Nodes is the same accounting per schedulable node: a pod must fit on one.
 	Nodes []NodeCapacity
+}
+
+// countPod counts a pod that holds a slot.
+func (c *ClusterCapacity) countPod(namespace string) {
+	c.Pods++
+	if c.PodsIn == nil {
+		c.PodsIn = map[string]int64{}
+	}
+	c.PodsIn[namespace]++
 }
 
 // NodeCapacity is one schedulable node's allocatable and what its pods request.

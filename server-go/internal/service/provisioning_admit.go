@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // ProvisionInBackground admits the project as Provision does and answers as
@@ -24,7 +25,9 @@ func (s *ProvisioningService) ProvisionInBackground(ctx context.Context, req dom
 	if req.NoDatabase {
 		return s.provisionWithoutDatabase(ctx, req)
 	}
-	admitted, err := s.admitProject(ctx, req)
+	admitCtx, cancel := context.WithTimeout(ctx, storage.PoolWait)
+	defer cancel()
+	admitted, err := s.admitProject(admitCtx, req)
 	if err != nil {
 		return nil, err
 	}

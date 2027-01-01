@@ -25,6 +25,32 @@ func noteLease(ctx context.Context, alive func(context.Context) bool) {
 	}
 }
 
+type waitUntilKey struct{}
+
+// WaitUntil bounds how long an operation waits for its turn and its lease: whoever asked is told something then, and
+// it must be the truth. It outlives context.WithoutCancel and does not end a run that has its lease.
+func WaitUntil(ctx context.Context, until time.Time) context.Context {
+	return context.WithValue(ctx, waitUntilKey{}, until)
+}
+
+// waitingUntil is ctx with that limit. Late, after a long stop of apps, there is still time for one try.
+func waitingUntil(ctx context.Context) (context.Context, context.CancelFunc) {
+	until, ok := ctx.Value(waitUntilKey{}).(time.Time)
+	if !ok || holdsLease(ctx) {
+		return ctx, func() {}
+	}
+	if soonest := time.Now().Add(passWait); until.Before(soonest) {
+		until = soonest
+	}
+	return context.WithDeadline(ctx, until)
+}
+
+// holdsLease reports a run that was handed a lease on the way here.
+func holdsLease(ctx context.Context) bool {
+	lease, ok := ctx.Value(runLeaseKey{}).(*runLease)
+	return ok && lease.alive != nil
+}
+
 // ownLeaseAlive says the run's own lease is still held. No record, or no answer in time, is a no.
 func ownLeaseAlive(ctx context.Context) bool {
 	lease, ok := ctx.Value(runLeaseKey{}).(*runLease)

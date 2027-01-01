@@ -84,11 +84,11 @@ func projectReads() map[string]func(storage.InstanceStore) error {
 			return err
 		},
 		"pause": func(s storage.InstanceStore) error {
-			_, err := (&PauseService{instances: s}).admitPause(ctx, id, "", nil)
+			_, err := (&PauseService{instances: s}).admitPause(ctx, id, "", nil, true)
 			return err
 		},
 		"resume": func(s storage.InstanceStore) error {
-			_, err := (&PauseService{instances: s}).admitResume(ctx, id, false)
+			_, err := (&PauseService{instances: s}).admitResume(ctx, id, false, true)
 			return err
 		},
 		"stuck retry": func(s storage.InstanceStore) error { return (&stuckRetry{}).confirm(context.Background(), s, id) },

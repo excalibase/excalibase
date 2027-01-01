@@ -1119,7 +1119,11 @@ with "the platform is busy" (`TestThePoolsCarryABusyPod`).
 - **In-flight lifecycle operations — 1 each, for their whole duration.**
   Pause, resume and delete take a per-project lease so two replicas cannot
   act on one project at once. A pause waits for a backup to complete and for
-  the database to shut down, so it can hold its connection for minutes.
+  the database to shut down, so it can hold its connection for minutes. A
+  replica runs as many pauses and resumes at once as the lifecycle pool has
+  connections less two, and one organization a little over half of those. An
+  operation that finds the pool full waits for it, up to 90 seconds when nobody
+  is waiting for the answer.
 - **Inner locks — a pool of their own, the lifecycle pool's size (EXC-914).**
   The function-secrets lock (a deletion takes it while it removes the vault
   entries; every secrets change takes it), the storage budget's
@@ -1129,7 +1133,9 @@ with "the platform is busy" (`TestThePoolsCarryABusyPod`).
   It is half of `PLATFORM_DB_MAX_CONNS`, like the lifecycle pool, so every
   operation the lifecycle pool admits can get its inner lock, and the exports'
   share of the lifecycle pool is the room left for MySQL dumps, which hold one
-  inner connection for their whole run. A wait for an inner lock gives up after
+  inner connection for their whole run. The apps a
+  deletion stops take their leases from this pool too, at most all but two of
+  its connections at once. A wait for an inner lock gives up after
   30 seconds (a 409 or a refused step), never forever, and giving a lock back
   has its own 10-second limit. Snapshot exports are capped at a quarter of
   `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per

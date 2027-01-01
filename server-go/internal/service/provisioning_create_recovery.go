@@ -38,8 +38,8 @@ const noProvisionerFormat = "no provisioner for database type %s"
 
 // holdCreate takes the lease of a project about to be created, before its row exists.
 func (s *ProvisioningService) holdCreate(ctx context.Context, projectID string) (func(), error) {
-	// The request that asked for the create does not own the build or its lease.
-	release, claimed, err := s.claimer().Claim(context.WithoutCancel(ctx), projectID, OperationCreate)
+	// The request owns the wait, not the build or its lease.
+	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationCreate)
 	if err != nil {
 		return nil, fmt.Errorf(banClaimFailure, OperationCreate, err)
 	}
