@@ -60,6 +60,9 @@ func buildLostProject(err error) bool {
 // alive on another replica holds its lease and is left alone, as is everything the other recoveries own (an add,
 // a read replica, a restore).
 func (s *ProvisioningService) RecoverInterruptedCreates(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to recover interrupted creates: %v", err)

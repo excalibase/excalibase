@@ -49,12 +49,15 @@ if tenant is not None and verbs(tenant, "", "namespaces") & {"update", "patch"}:
             ("matches('^prj-[a-z2-7]{12}$')", "the container id check"),
             ("variables.old[variables.key] == variables.new[variables.key]", "the set-once check"),
             ("variables.new.all(k, k == variables.key || k in variables.old)", "the no-other-label check"),
-            ("annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})", "the annotations check"),
+            ("variables.notes.all(k, k in variables.ours || k in variables.notesBefore)", "the no-other-annotation check"),
+            ("variables.notesBefore.all(k, k in variables.ours || (k in variables.notes && variables.notes[k] == variables.notesBefore[k]))", "the annotations check"),
             ("object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])", "the owners check"),
             ("object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])", "the finalizers check"),
             ("object.?spec.?finalizers.orValue([]) == oldObject.?spec.?finalizers.orValue([])", "the spec finalizers check"),
         ]:
             if needle not in text: failures.append("container label policy lacks " + what)
+        ours = next((v["expression"] for v in relabel["spec"]["variables"] if v["name"] == "ours"), "")
+        if ours != "['excalibase.io/claim-number', 'excalibase.io/claim-job']": failures.append("container label policy lets other annotations change: " + ours)
         if relabel["spec"]["matchConstraints"]["resourceRules"][0]["operations"] != ["UPDATE"]:
             failures.append("container label policy does not hold every namespace update")
 check = next((d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "excalibase-provisioning-operator-check"), None)

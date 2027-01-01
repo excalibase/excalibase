@@ -380,6 +380,9 @@ func (s *ProvisioningService) purgeAddedDatabaseBackups(ctx context.Context, ins
 // with the interruption recorded, so the add can be retried. An add alive on
 // another replica holds its lease and is left alone.
 func (s *ProvisioningService) RecoverInterruptedDatabaseAdds(ctx context.Context) []string {
+	if !s.older.mayRemove(ctx) {
+		return nil
+	}
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to recover interrupted database adds: %v", err)

@@ -39,6 +39,7 @@ const (
 // ServiceBackupPurger removes the retained service backups whose retention has ended: the stored
 // object first, then the record, so a failed removal leaves the record to retry later with a backoff.
 type ServiceBackupPurger struct {
+	Older   RemovalGate
 	store   storage.RetainedServiceBackupStore
 	remover ServiceBackupObjectRemover
 }
@@ -50,6 +51,9 @@ func NewServiceBackupPurger(store storage.RetainedServiceBackupStore, remover Se
 // PurgeDue works through one batch of due records and returns how many it purged. Every failure is
 // returned together; one backup failing never stops the others, and is held back for a while.
 func (p *ServiceBackupPurger) PurgeDue(ctx context.Context) (int, error) {
+	if !p.Older.mayRemove(ctx) {
+		return 0, nil
+	}
 	due, err := p.store.DueRetainedServiceBackups(ctx, serviceBackupPurgeBatch)
 	if err != nil {
 		return 0, fmt.Errorf("list the retained service backups that are due: %w", err)
