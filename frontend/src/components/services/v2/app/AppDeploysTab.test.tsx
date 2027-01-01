@@ -51,11 +51,12 @@ describe('app Deploys tab', () => {
   test('a deploy the pause ended is called so, and can be asked for again', async () => {
     world.deploys = [deploy(2, 'aborted', { spec: { endedBy: 'pause' } }), deploy(1, 'succeeded')];
     renderApp('deploys');
-    expect(await screen.findByTestId('paused-deploy-note')).toHaveTextContent('Revision 2 was not fully deployed, because the app was paused. Deploy it now');
+    const again = await screen.findByRole('button', { name: 'Deploy it now' });
+    expect(screen.getByTestId('paused-deploy-note')).toHaveTextContent('Revision 2 was not fully deployed, because the app was paused. Deploy it now');
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(within(rows[0]).getByText('Stopped: the app was paused')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Live')).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: 'Deploy it now' }));
+    await userEvent.click(again);
     expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploys/d2/redeploy');
   });
 
