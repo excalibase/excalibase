@@ -25,7 +25,8 @@ func routeStore(t *testing.T) routeTest { return routeTest{dueStore(t), t} }
 func (r routeTest) start(route, project, org string, data map[string]string, replaces ...string) error {
 	r.t.Helper()
 	return r.inTx(r.t.Context(), func(tx *sql.Tx) error {
-		return StartRouteTx(r.t.Context(), tx, storage.RouteJob{ProjectID: project, OrgID: org, Route: route, Steps: []string{"work", "end"}, Data: data}, replaces...)
+		_, err := StartRouteTx(r.t.Context(), tx, storage.RouteJob{ProjectID: project, OrgID: org, Route: route, Steps: []string{"work", "end"}, Data: data}, replaces...)
+		return err
 	})
 }
 
@@ -352,7 +353,7 @@ var errGone = errors.New("gone")
 // resumeClick saves its job, lets between happen, and then writes the project's status.
 func (r routeTest) resumeClick(p string, between func()) error {
 	return r.inTx(context.Background(), func(tx *sql.Tx) error {
-		if err := StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: p, OrgID: "o", Route: "resume", Steps: []string{"work"}}, "pause"); err != nil {
+		if _, err := StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: p, OrgID: "o", Route: "resume", Steps: []string{"work"}}, "pause"); err != nil {
 			return err
 		}
 		between()

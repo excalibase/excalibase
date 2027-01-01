@@ -625,7 +625,7 @@ func replacedBy(route string) []string {
 func (r *rig) click(route, project, org string) error {
 	return r.tx(func(tx *sql.Tx) error {
 		job := storage.RouteJob{ProjectID: project, OrgID: org, Route: route, Steps: r.routes()[route].Names()}
-		if err := postgres.StartRouteTx(context.Background(), tx, job, replacedBy(route)...); err != nil {
+		if _, err := postgres.StartRouteTx(context.Background(), tx, job, replacedBy(route)...); err != nil {
 			return err
 		}
 		return setStatus(context.Background(), tx, project, strings.ToUpper(route)+"_ASKED", "")
@@ -642,7 +642,8 @@ func (r *rig) mustClick(route, project, org string) {
 // order saves a job with steps and data of the test's own.
 func (r *rig) order(route, p, org string, data map[string]string, steps []string, replaces ...string) error {
 	return r.tx(func(tx *sql.Tx) error {
-		return postgres.StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: p, OrgID: org, Route: route, Steps: steps, Data: data}, replaces...)
+		_, err := postgres.StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: p, OrgID: org, Route: route, Steps: steps, Data: data}, replaces...)
+		return err
 	})
 }
 

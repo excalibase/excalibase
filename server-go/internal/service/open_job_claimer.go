@@ -13,28 +13,39 @@ type OpenJobClaimer struct {
 	Inner ProjectOperationClaimer
 	// Open says whether the project has an open job on the queue.
 	Open func(ctx context.Context, projectID string) (bool, error)
+	// Held says whether staff hold the project's job: then a delete of today's way does not get the project either.
+	Held func(ctx context.Context, projectID string) (bool, error)
 	// Older is asked before what removes or replaces a database: our own one may be older than the work done.
 	Older RemovalGate
 }
 
-// OperationDeletionChange is a delete taken back, or another choice for its backups. It is not a delete: beside an open job it
-// is busy, for the job would go on with what it was told before, and delete what the customer has just kept.
+// OperationDeletionChange is another choice for the backups of a scheduled delete. It is not a delete: beside an open job it is
+// busy, for the job would go on with what it was told before, and delete what the customer has just kept.
 const OperationDeletionChange ProjectOperation = "deletion change"
 
+// OperationDeletionBack is a scheduled delete taken back. It goes past an open job, also one staff hold: the state it writes is newer
+// than the job's word, so the job does nothing more. From its step without return on the project is DELETING, and there is nothing
+// to take back.
+const OperationDeletionBack ProjectOperation = "deletion taken back"
+
 // replaces are the operations that go by our rows and remove or replace a customer's database, or promise that it stays.
-var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true}
+var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationDeletionBack: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true}
 
 // Claim takes the lease first and looks then, so a job saved in between is seen or waits for this lease. A delete is let
-// through: it takes over any open job, whose row goes with the project's rows.
+// through, unless staff hold the job: it takes over any open one, whose row goes with the project's rows.
 func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
 	if replaces[op] && !c.Older.mayRemove(ctx) {
 		return nil, false, ErrPlatformDatabaseOlder
 	}
 	release, claimed, err := c.Inner.Claim(ctx, projectID, op)
-	if err != nil || !claimed || op == OperationDeletion {
+	if err != nil || !claimed || op == OperationDeletionBack {
 		return release, claimed, err
 	}
-	open, err := c.Open(ctx, projectID)
+	busy := c.Open
+	if op == OperationDeletion {
+		busy = c.Held
+	}
+	open, err := busy(ctx, projectID)
 	if err != nil {
 		release()
 		return nil, false, fmt.Errorf("look for an open job of the project: %w", err)
@@ -44,6 +55,21 @@ func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op Project
 		return nil, false, nil
 	}
 	return release, true, nil
+}
+
+// RefuseDeletion says no before a delete stops anything, for the reasons Claim has later; nil: go on.
+func (c *OpenJobClaimer) RefuseDeletion(ctx context.Context, projectID string) error {
+	if !c.Older.mayRemove(ctx) {
+		return ErrPlatformDatabaseOlder
+	}
+	held, err := c.Held(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("look whether staff hold the project's job: %w", err)
+	}
+	if held {
+		return fmt.Errorf(errForProjectFmt, ErrProjectOperationRunning, projectID)
+	}
+	return nil
 }
 
 // ClaimPromotionRunner is the inner claimer's: it is a key of its own and says only that a run is alive.

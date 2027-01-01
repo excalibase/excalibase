@@ -14,6 +14,9 @@ const DueProject = "project"
 // share, or a machine that comes back would open the database meanwhile; after it the row is given back to wait in turn.
 const CloseStep = "close"
 
+// NoReturnStep is the step of a delete after which nothing can be taken back. Its Save writes that the project is being deleted.
+const NoReturnStep = "no_return"
+
 // ErrOldNumber says a newer claim has been at this place; nothing was changed.
 var ErrOldNumber = errors.New("a newer claim has been here")
 
@@ -63,6 +66,9 @@ type RouteStore interface {
 	ClaimRoutes(ctx context.Context, claim RouteClaim) ([]RouteJob, error)
 	// FreeClaim gives back the rows of a claim whose answer was lost.
 	FreeClaim(ctx context.Context, owner string) error
+	// TakenBack says whether somebody else wrote the project's state since the click, or since the job's own last write.
+	// SaveRoute and EndRoute ask the same in their transaction and answer ErrTakenBack.
+	TakenBack(ctx context.Context, job RouteJob) (bool, error)
 	// SaveRoute writes the job's progress and gives work the same transaction. False: the row is no longer this holder's.
 	SaveRoute(ctx context.Context, job RouteJob, work func(tx *sql.Tx) error) (bool, error)
 	// EndRoute removes the row together with work's writes.

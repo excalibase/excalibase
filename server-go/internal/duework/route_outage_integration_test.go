@@ -259,7 +259,7 @@ func TestNoSecretAndNothingHugeIsSavedWithAJob(t *testing.T) {
 		t.Errorf("%s saved rows hold a password or a huge value", n)
 	}
 	for _, bad := range []storage.RouteJob{{OrgID: "o", Route: "create", Steps: []string{"x"}}, {ProjectID: "p", OrgID: "o", Route: "create"}} {
-		if err := r.tx(func(tx *sql.Tx) error { return postgres.StartRouteTx(context.Background(), tx, bad) }); err == nil {
+		if err := r.tx(func(tx *sql.Tx) error { _, err := postgres.StartRouteTx(context.Background(), tx, bad); return err }); err == nil {
 			t.Errorf("an empty job was saved: %+v", bad)
 		}
 	}

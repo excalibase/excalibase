@@ -1,0 +1,1 @@
+ALTER TABLE due_work DROP COLUMN IF EXISTS said_at;

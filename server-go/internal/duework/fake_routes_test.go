@@ -32,6 +32,13 @@ type fakeRoutes struct {
 	hand                              []storage.RouteJob
 	freed                             []string
 	accepted, backFails, extendedRows int
+	// takenBack is the answer whether the customer took the job back; takenErr the database's error to that question.
+	takenBack bool
+	takenErr  error
+}
+
+func (f *fakeRoutes) TakenBack(context.Context, storage.RouteJob) (bool, error) {
+	return f.takenBack, f.takenErr
 }
 
 func (f *fakeRoutes) ClaimRoutes(_ context.Context, claim storage.RouteClaim) ([]storage.RouteJob, error) {
