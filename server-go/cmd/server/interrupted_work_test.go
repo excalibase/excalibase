@@ -23,7 +23,7 @@ func (c *countedDeletions) FinishInterruptedDeletion(context.Context, *domain.Da
 // The server starts the pass, and the pass looks by itself.
 func TestTheServerStartsTheInterruptedWork(t *testing.T) {
 	src, err := os.ReadFile("main.go")
-	if err != nil || !strings.Contains(string(src), "startInterruptedWork(store, provSvc, pauseSvc)") {
+	if err != nil || !strings.Contains(string(src), "startInterruptedWork(store, provSvc, pauseSvc, deps.adminHandler.FinishOrgDeletes)") {
 		t.Fatal("runServer does not start it", err)
 	}
 	store, err := storage.NewFileSystemStore(t.TempDir())
@@ -36,7 +36,7 @@ func TestTheServerStartsTheInterruptedWork(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		d := &countedDeletions{}
-		stop := startInterruptedWork(store, d, nil)
+		stop := startInterruptedWork(store, d, nil, nil)
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		stop()
@@ -54,5 +54,13 @@ func TestTheServerSharesTheRoomLock(t *testing.T) {
 	}
 	if roomLockOf(&postgres.Store{}) == nil || roomLockOf(nil) != nil {
 		t.Error("the shared lock is the platform database's, a single host has none")
+	}
+}
+
+// An organisation's delete outlives its server only when the orders are wired.
+func TestTheServerKeepsTheOrgDeleteOrders(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil || !strings.Contains(string(src), "adminHandler.SetOrgDeleteOrders(") {
+		t.Fatal("runServer lost the orders", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,9 +50,14 @@ type AdminHandler struct {
 	// teardownStore and teardownRemover finish a container the old binary left marked DELETED; nil answers 503.
 	teardownStore   ContainerTeardownStore
 	teardownRemover StuckServiceRemover
-	// orgCascades are the orgs whose delete is running in this process; detached starts one's work (nil: a goroutine).
-	orgCascades sync.Map
-	detached    func(func())
+	// orgDeletes names the orgs staff ordered deleted (nil: nothing is kept); noticeRest is when a closure mail that
+	// failed may be tried again by the pass; detached starts one's work (nil: a goroutine).
+	orgDeletes func(ctx context.Context) ([]string, error)
+	noticeRest sync.Map
+	// orgCascades are the orgs whose delete is running in this process, orgDeleteLock keeps the other servers out.
+	orgCascades   sync.Map
+	orgDeleteLock func(key int64) storage.LeaderLock
+	detached      func(func())
 	// databaseStates names the databases that are down or unknown (EXC-1202).
 	databaseStates DatabaseStatesLookup
 }
@@ -287,30 +293,48 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 
 // suspendOwner blocks the org owner's account and answers the request itself
 // when it cannot.
-func (h *AdminHandler) suspendOwner(w http.ResponseWriter, r *http.Request, org *domain.Org, reason string) bool {
+func (h *AdminHandler) suspendOwner(w http.ResponseWriter, r *http.Request, org *domain.Org, reason string) (ok, ordered bool) {
 	if org.OwnerID == "" {
-		return true
+		return true, false
 	}
 	if h.suspender == nil {
 		httpError(w, "owner suspension unavailable; nothing was deleted", http.StatusServiceUnavailable)
-		return false
+		return false, false
 	}
 	actor := adminconsole.Actor{ID: extractUserID(r), IP: clientIP(r)}
-	if _, err := h.suspender.Suspend(r.Context(), actor, org.OwnerID, adminconsole.Reason{Code: adminconsole.ReasonOther, Text: "org revoked: " + reason, OrgClosed: true}); err != nil {
+	if _, err := h.suspender.Suspend(r.Context(), actor, org.OwnerID, adminconsole.Reason{Code: adminconsole.ReasonOther, Text: "org revoked: " + reason, OrgClosed: true, DeleteOrg: org.ID}); err != nil {
 		switch {
 		case errors.Is(err, adminconsole.ErrProtectedAccount):
 			httpError(w, "the org's owner is a platform account and cannot be suspended; nothing was deleted", http.StatusConflict)
 		case errors.Is(err, adminconsole.ErrReasonTooLong):
 			httpError(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, adminconsole.ErrUserNotFound):
-			return true
+			return true, false
 		default:
 			log.Printf("ERROR: revoke org %s: suspend owner: %v", org.ID, err)
+			// The suspension and the order are one write; what failed may have come after it. Then the delete stands.
+			kept, readErr := h.orderKept(r.Context(), org.ID)
+			if kept {
+				return true, true
+			}
+			if readErr != nil {
+				httpError(w, "it is not known whether the delete was saved; look at the organisation again in a minute", http.StatusInternalServerError)
+				return false, false
+			}
 			httpError(w, "the owner could not be suspended; nothing was deleted", http.StatusInternalServerError)
 		}
-		return false
+		return false, false
 	}
-	return true
+	return true, true
+}
+
+// orderKept says whether the delete of the org is written down, also when the caller has hung up.
+func (h *AdminHandler) orderKept(ctx context.Context, orgID string) (bool, error) {
+	if h.orgDeletes == nil {
+		return false, nil
+	}
+	ids, err := h.orgDeletes(context.WithoutCancel(ctx))
+	return slices.Contains(ids, orgID), err
 }
 
 // deprovisionOrgProjects removes deletion protection and deprovisions every
@@ -319,7 +343,8 @@ func (h *AdminHandler) suspendOwner(w http.ResponseWriter, r *http.Request, org 
 // DELETING with the reason, and the caller keeps the org. The reasons go to
 // the server log rather than the response — they name cluster and vault
 // internals. An unreadable project list is an error, not an empty cascade.
-func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string) (int, []string, error) {
+func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, run revokeRun) (int, []string, error) {
+	orgID := run.org.ID
 	instances, err := h.store.FindAll()
 	if err != nil {
 		return 0, nil, fmt.Errorf("list projects: %w", err)
@@ -333,6 +358,13 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 	// through. Sequential costs the cascade wall-clock time and nothing else.
 	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
 	for _, inst := range h.provSvc.DeletionOrder(ctx, orgProjects(instances, orgID)) {
+		if run.byPass && inst.DeletionError != "" {
+			failed = append(failed, inst.ProjectID) // the deletion sweep tries it again, with its own rests
+			continue
+		}
+		if err := h.stillOrdered(ctx, run); err != nil {
+			return dropped, nil, err
+		}
 		if err := h.dropOrgProject(ctx, inst); err != nil {
 			log.Printf("action=revoke_org org=%s project=%s status=failed err=%v", orgID, inst.ProjectID, err)
 			failed = append(failed, inst.ProjectID)

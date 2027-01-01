@@ -338,7 +338,7 @@ func runServer(cfg config.AppConfig) {
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
-	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
+	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc, deps.adminHandler.FinishOrgDeletes), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
 	defer stopStorageReap()
 
@@ -927,6 +927,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	replicaHandler, containerProjects := wireProjectMarks(provHandler, adminHandler, adminConsole, handler.NewReplicaHandler(a.provSvc, sqlStore), buildContainerProjects(sqlStore, a.provSvc), pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs, alertSvc)
 	// Revoking an org suspends its owner through the same operation the console uses.
 	adminHandler.SetOwnerSuspender(suspensions)
+	adminHandler.SetOrgDeleteOrders(pgstore.NewAdminConsole(sqlStore.DB()).OrgDeletesOrdered, func(key int64) storage.LeaderLock { return leaderLock(sqlStore, key) })
 	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
 		adminHandler.SetContainerTeardown(teardown, stuckServiceRemover{apps: appDeploySvc, sites: sitesSvc})
 	}

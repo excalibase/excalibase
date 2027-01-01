@@ -10,11 +10,13 @@ import (
 
 // startInterruptedWork finishes the pauses, resumes and deletions a stopped server left half done (EXC-1479). It
 // runs on every server: the project's lease lets one of them work.
-func startInterruptedWork(store storage.InstanceStore, deletions service.InterruptedDeletions, pauses *service.PauseService) func() {
-	if pauses == nil {
-		return service.NewInterruptedWork(store, nil, nil, deletions).Start(context.Background())
+func startInterruptedWork(store storage.InstanceStore, deletions service.InterruptedDeletions, pauses *service.PauseService, orgDeletes func(context.Context)) func() {
+	work := service.NewInterruptedWork(store, nil, nil, deletions)
+	if pauses != nil {
+		work = service.NewInterruptedWork(store, pauses, pauses, deletions)
 	}
-	return service.NewInterruptedWork(store, pauses, pauses, deletions).Start(context.Background())
+	work.SetOrgDeletes(orgDeletes)
+	return work.Start(context.Background())
 }
 
 // roomLockOf is the platform database's lock for counting free pod places, nil when the store has none.

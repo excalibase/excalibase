@@ -33,6 +33,8 @@ type Reason struct {
 	// OrgClosed is set only by an org revoke, which deletes the organisation:
 	// its mail says so. A request cannot set it.
 	OrgClosed bool
+	// DeleteOrg is the organisation that revoke deletes: the order is kept with the suspension until it is done.
+	DeleteOrg string
 }
 
 // ParseReasonCode reads a code from a request; an empty one is "other".

@@ -36,7 +36,9 @@ type InterruptedWork struct {
 	pauses    IdlePauser
 	resumes   IdleResumer
 	deletions InterruptedDeletions
-	now       func() time.Time
+	// orgDeletes goes on with the organisations staff ordered deleted (EXC-1563); nil has none.
+	orgDeletes func(ctx context.Context)
+	now        func() time.Time
 
 	mu    sync.Mutex
 	tried map[string]time.Time
@@ -48,36 +50,42 @@ func NewInterruptedWork(instances storage.InstanceStore, pauses IdlePauser, resu
 		now: time.Now, tried: map[string]time.Time{}}
 }
 
+// SetOrgDeletes wires the deletes of whole organisations.
+func (w *InterruptedWork) SetOrgDeletes(goOn func(context.Context)) { w.orgDeletes = goOn }
+
 // Start looks every 30 seconds until the returned stop is called. Deletions have a turn of their own, so a pause
 // that waits for its backup holds none up. Stop does not wait: another server finishes what this one is at.
 func (w *InterruptedWork) Start(ctx context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	for _, deletions := range []bool{false, true} {
-		go func() {
-			ticker := time.NewTicker(interruptedLookEvery)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if deletions {
-						w.look(ctx, true)
-						continue
-					}
-					// Not waited for: a pause that hangs keeps only itself, and the places bound how many run.
-					go w.look(ctx, false)
-				}
-			}
-		}()
+	// Not waited for: a pause that hangs keeps only itself, and the places bound how many run.
+	go every(ctx, func() { go w.look(ctx, false) })
+	go every(ctx, func() { w.look(ctx, true) })
+	if w.orgDeletes != nil {
+		go every(ctx, func() { w.orgDeletes(ctx) })
 	}
 	return cancel
+}
+
+func every(ctx context.Context, look func()) {
+	ticker := time.NewTicker(interruptedLookEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			look()
+		}
+	}
 }
 
 // RunOnce looks once at everything.
 func (w *InterruptedWork) RunOnce(ctx context.Context) {
 	w.look(ctx, false)
 	w.look(ctx, true)
+	if w.orgDeletes != nil {
+		w.orgDeletes(ctx)
+	}
 }
 
 func (w *InterruptedWork) look(ctx context.Context, deletions bool) {

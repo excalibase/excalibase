@@ -12,6 +12,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+
+	"github.com/lib/pq"
 )
 
 func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.UserRef, error) {
@@ -91,9 +93,10 @@ func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Susp
 			return errors.Join(adminconsole.ErrUserNotFound, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO abuse_suspensions (user_id, email, reason, reason_code, suspended_at) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, reason = EXCLUDED.reason, reason_code = EXCLUDED.reason_code, suspended_at = EXCLUDED.suspended_at`,
-			suspension.UserID, suspension.Email, suspension.Reason, string(suspension.Code), suspension.At); err != nil {
+			INSERT INTO abuse_suspensions (user_id, email, reason, reason_code, suspended_at, delete_orgs) VALUES ($1, $2, $3, $4, $5, array_remove(ARRAY[$6::text], ''))
+			ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, reason = EXCLUDED.reason, reason_code = EXCLUDED.reason_code, suspended_at = EXCLUDED.suspended_at,
+				delete_orgs = array_remove(abuse_suspensions.delete_orgs, $6) || EXCLUDED.delete_orgs`,
+			suspension.UserID, suspension.Email, suspension.Reason, string(suspension.Code), suspension.At, suspension.DeleteOrg); err != nil {
 			return fmt.Errorf("record suspension: %w", err)
 		}
 		if err := noteAccountWorkTx(ctx, tx, storage.DueAccountClose, suspension.UserID, adminconsole.FinishQuiet); err != nil {
@@ -104,6 +107,15 @@ func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Susp
 		}
 		return recordSuspendedApps(ctx, tx, suspension.UserID, apps)
 	})
+}
+
+// OrgDeletesOrdered lists the organisations staff ordered deleted and that are still there, the oldest order first. The
+// order is part of the suspension's row, so whoever releases the owner, an older server too, takes it back.
+func (a *AdminConsole) OrgDeletesOrdered(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := a.db.QueryRowContext(ctx, `SELECT COALESCE(array_agg(o.id ORDER BY s.suspended_at, o.id), '{}')
+		FROM abuse_suspensions s JOIN orgs o ON o.owner_id = s.user_id AND o.id = ANY(s.delete_orgs)`).Scan(pq.Array(&ids))
+	return ids, err
 }
 
 // RecordSuspendedApps keeps the apps a suspension is about to stop, with their replicas. On an account released
