@@ -18,14 +18,20 @@ interface Props {
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])';
 
+// The controls a person can reach: a step kept in the page but hidden has none.
+function controls(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[hidden]'));
+}
+
 // The checked radio, else the first field, else the first button: never the close or back button of the header.
-function firstFocus(root: HTMLElement | null): HTMLElement | null {
+function firstFocus(root: HTMLElement | null): HTMLElement | null | undefined {
   if (!root) return null;
-  const body = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[data-dialog-header]'));
+  const all = controls(root);
+  const body = all.filter((el) => !el.closest('[data-dialog-header]'));
   return body.find((el) => el.matches('input[type=radio]:checked'))
     ?? body.find((el) => el.matches('input:not([type=radio]):not([type=checkbox]),select,textarea'))
     ?? body.find((el) => el.matches('input,button'))
-    ?? root.querySelector<HTMLElement>(FOCUSABLE);
+    ?? all[0];
 }
 
 // The modal of the Add service boards: a scrim, a titled panel, Escape closes, Tab stays inside, focus returns to where it was.
@@ -48,7 +54,7 @@ export function DialogFrame({ titleId, title, onClose, onBack, aside, mark, lock
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !hold.current) close.current();
       if (event.key !== 'Tab' || !panel.current) return;
-      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const items = controls(panel.current);
       const first = items[0];
       const last = items.at(-1);
       const outside = !panel.current.contains(document.activeElement);
