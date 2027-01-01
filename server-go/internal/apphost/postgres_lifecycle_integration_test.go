@@ -51,7 +51,7 @@ func TestPGAppStore_TransitionMovesOnlyFromAnAllowedStatus(t *testing.T) {
 	}
 }
 
-func TestPGAppStore_TransitionSupersedesUnfinishedDeploys(t *testing.T) {
+func TestPGAppStore_TransitionEndsUnfinishedDeploys(t *testing.T) {
 	ensureProjects(t, "proj_life_sup")
 	s, app := createdApp(t, "proj_life_sup", "app_life_sup")
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
@@ -64,15 +64,15 @@ func TestPGAppStore_TransitionSupersedesUnfinishedDeploys(t *testing.T) {
 		t.Fatalf("transition: %v", err)
 	}
 	got, err := deploys.Get(app.ProjectID, app.ID, deploy.ID)
-	if err != nil || got.Status != apphost.DeployStatusSuperseded {
-		t.Fatalf("deploy = %+v, %v; want superseded", got, err)
+	if err != nil || !got.EndedByAppPause() || got.AbortedCanary() || got.FailureReason == "" || got.FinishedAt == nil {
+		t.Fatalf("deploy = %+v, %v; want it ended by the pause, with the reason and the time", got, err)
 	}
 	if err := deploys.Finish(deploy.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
 	after, _ := s.Get(app.ProjectID, app.ID)
 	if after.Status != apphost.StatusPausing {
-		t.Errorf("a superseded deploy spoke for the app: status %q", after.Status)
+		t.Errorf("an ended deploy spoke for the app: status %q", after.Status)
 	}
 }
 

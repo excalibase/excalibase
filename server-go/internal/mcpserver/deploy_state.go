@@ -150,7 +150,8 @@ type deployState struct {
 	Status        string `json:"status"`
 	FailureReason string `json:"failureReason"`
 	Spec          struct {
-		Report *apphost.DeployReport `json:"report"`
+		Report  *apphost.DeployReport `json:"report"`
+		EndedBy string                `json:"endedBy"`
 	} `json:"spec"`
 }
 
@@ -196,6 +197,9 @@ func describeDeploy(ctx context.Context, c *call, path string, app appView, depl
 	case state.Status == apphost.DeployStatusCanary:
 		out["state"] = apphost.DeployStatusCanary
 		out["next"] = "the new version takes a share of the traffic beside the one that serves; promote_deploy with app.version from this answer makes it serve everything, abort_deploy sends everything back; it is aborted by itself at canaryUntil"
+	case state.Status == apphost.DeployStatusAborted && state.Spec.EndedBy == apphost.EndedByPause:
+		out["state"] = state.Status
+		out["next"] = "the app was paused before this deploy was finished; starting the app in Studio brings back the copies it had, redeploy_app with this deploy deploys it again"
 	default:
 		out["state"] = state.Status
 	}

@@ -97,3 +97,10 @@ func TestDeployStatus_SaysWhenNothingAnswersOnThePort(t *testing.T) {
 		}
 	}
 }
+
+func TestDeployStatus_SaysThatAPauseEndedTheDeploy(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d3","status":"aborted","spec":{"endedBy":"pause"}}]`, nil)
+	if next, _ := out["next"].(string); !strings.Contains(next, "paused before this deploy was finished") {
+		t.Errorf("out = %v", out)
+	}
+}

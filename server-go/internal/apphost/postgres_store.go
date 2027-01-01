@@ -363,21 +363,15 @@ WHERE project_id = $1 AND id = $2`
 // Transition locks the app row before the deploy rows, the same order Finish
 // and the deploy store's Create take them in.
 func (s *PostgresAppStore) Transition(projectID, id string, from []string, to string) (*App, error) {
-	return s.transition(projectID, id, from, to, "")
+	return s.transition(projectID, id, from, to, "", "")
 }
 
 func (s *PostgresAppStore) Stop(projectID, id string, from []string, by StoppedBy) (*App, error) {
-	return s.transition(projectID, id, from, StatusPausing, by)
+	return s.transition(projectID, id, from, StatusPausing, by, "")
 }
 
-// supersedeUnfinished ends the app's deploys that are under way: a new status means they no longer speak for the app.
-func supersedeUnfinished(tx *sql.Tx, projectID, id string) error {
-	if _, err := tx.Exec(
-		`UPDATE app_deploys SET status = $3 WHERE project_id = $1 AND app_id = $2 AND status IN ($4, $5)`,
-		projectID, id, DeployStatusSuperseded, DeployStatusPending, DeployStatusRolling); err != nil {
-		return fmt.Errorf("supersede unfinished deploys: %w", err)
-	}
-	return nil
+func (s *PostgresAppStore) Resumed(projectID, id, serving string) (*App, error) {
+	return s.transition(projectID, id, []string{StatusResuming}, StatusRunning, "", serving)
 }
 
 // asked is the status a transition of an app in status writes. The owner's pause of a paused app writes only the name:
@@ -404,7 +398,7 @@ func stopName(status, to string, had, by StoppedBy) StoppedBy {
 	return by
 }
 
-func (s *PostgresAppStore) transition(projectID, id string, from []string, to string, by StoppedBy) (*App, error) {
+func (s *PostgresAppStore) transition(projectID, id string, from []string, to string, by StoppedBy, serving string) (*App, error) {
 	if err := ValidateProjectID(projectID); err != nil {
 		return nil, err
 	}
@@ -447,7 +441,7 @@ func (s *PostgresAppStore) transition(projectID, id string, from []string, to st
 		return nil, fmt.Errorf("record app status: %w", err)
 	}
 	if !nameOnly {
-		if err := supersedeUnfinished(tx, projectID, id); err != nil {
+		if err := settleDeploys(tx, projectID, id, to, serving); err != nil {
 			return nil, err
 		}
 	}

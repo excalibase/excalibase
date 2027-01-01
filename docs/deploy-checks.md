@@ -31,6 +31,8 @@ A change of `replicas` is saved at once and runs from the next new deploy. Going
    - `restore-failed`: putting it back did not work; `detail` says why.
    - `nothing-to-restore`: there was nothing serving to go back to: this was the first deploy, or the app ran no copies before it. The new copies are stopped (scaled to zero on Kubernetes, removed on a single host), so they do not keep crash-looping on your quota. Their last log lines stay in `spec.report.logTail`.
 
+A pause ends a deploy that is not finished: its status is `aborted` and `spec.endedBy` is `pause` (a canary that is aborted has no `endedBy`). Starting the app brings back the copies it had when it was paused. If those are the new version's, that deploy becomes `succeeded`; if not, the earlier one stays the current one, and the new version waits until somebody deploys it again: its pre-deploy command may have run already, so it is never run a second time by itself.
+
 Putting the previous deploy back runs at the size the app has now (after a resize), within the plan's limit. It is a start like any other: if the organisation was suspended or the app was replaced meanwhile, nothing is started and the report says so.
 
 ## Is the address ready?

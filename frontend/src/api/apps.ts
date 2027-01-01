@@ -227,7 +227,8 @@ export interface Deploy {
   redeployOf?: string;
   status: DeployStatus;
   failureReason?: string;
-  spec?: { report?: DeployReport };
+  // endedBy 'pause': the app was paused before this deploy was finished (EXC-1595). Any other aborted deploy is a canary.
+  spec?: { report?: DeployReport; endedBy?: 'pause' };
   createdBy: string;
   createdAt: string;
   finishedAt?: string;

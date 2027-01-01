@@ -55,12 +55,15 @@ type Store interface {
 	// transition moves it. Refused with ErrAppBusy while the app is deleting.
 	Update(app *App, expectedVersion int) error
 	// Transition moves the status to `to` only from one of `from`, and
-	// supersedes any unfinished deploy in the same write, so a rollout still
+	// ends any unfinished deploy in the same write, so a rollout still
 	// being watched can no longer speak for the app.
 	Transition(projectID, id string, from []string, to string) (*App, error)
 	// Stop is Transition to StatusPausing and writes who asks for it in the same write. A stop already begun or done
 	// keeps its name, but the owner's always counts: on a paused app that is not in from, it writes only the name.
 	Stop(projectID, id string, from []string, by StoppedBy) (*App, error)
+	// Resumed is the end of a start: RESUMING becomes RUNNING, and the deploy whose copies came up, when serving names
+	// one, is recorded as the one that succeeded, in the same write. A pause or a failure may have ended it before.
+	Resumed(projectID, id, serving string) (*App, error)
 	// Delete removes the app and its deploy history, only once its status is
 	// StatusDeleting: the row outlives the workload, never the other way round.
 	Delete(projectID, id string) error

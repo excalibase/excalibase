@@ -143,9 +143,10 @@ func (s *RegistrySweeper) quotaKeep(ctx context.Context, repository, pushed stri
 	if err != nil {
 		return keep, err
 	}
-	for _, deploy := range recent {
+	for i, deploy := range recent {
 		keepDeployImage(keep.recorded, deploy)
-		if inFlight(deploy) {
+		// The copies of a newest deploy that a pause ended may be the ones a start brings back.
+		if inFlight(deploy) || i == 0 && deploy.EndedByAppPause() {
 			keepDeployImage(keep.keep, deploy)
 		}
 	}

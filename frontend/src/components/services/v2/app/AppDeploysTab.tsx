@@ -4,6 +4,7 @@ import { apiErrorMessage, useDeployApp, useRedeployApp, type App, type Deploy } 
 import { isTrustRequired } from '../../../../api/trust';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
 import { currentDeploy } from '../../../containers/currentDeploy';
+import { PausedDeployNote } from '../../../containers/PausedDeployNote';
 import { ReplacesNote } from '../../../containers/ReplacesNote';
 import { DeployReportPanel } from '../../../containers/DeployReportPanel';
 import { AppGitBuilds } from '../../../containers/AppGitBuilds';
@@ -95,6 +96,7 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
         </div>
       </div>
       {canDevelop && <ReplacesNote current={newest} />}
+      <PausedDeployNote newest={newest} canDevelop={canDevelop} busy={redeploy.isPending} onDeploy={redeploy.mutate} />
       {deploys.length === 0
         ? <p className="text-sm text-text-secondary">No deploys yet. Press Deploy to start the app.</p>
         : <DeployTable rows={deployRows(deploys, nameOf)} canAct={canDevelop} onAct={(row, action) => setAsking({ row, action })} />}

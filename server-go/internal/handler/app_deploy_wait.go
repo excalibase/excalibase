@@ -150,6 +150,9 @@ func (h *AppDeployHandler) answerWaited(w http.ResponseWriter, r *http.Request, 
 	case deploy.Status == apphost.DeployStatusCanary:
 		writeJSONStatus(w, http.StatusAccepted, waitedDeployView{view, fmt.Sprintf(
 			"deploy %s runs as a canary beside the version that serves; promote or abort it: %s/deploys/%s/promote", deploy.ID, appPathOf(r), deploy.ID)})
+	case deploy.EndedByAppPause():
+		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
+			fmt.Sprintf("deploy %s was not finished: the app was paused; deploy again to run it", deploy.ID)})
 	case deploy.Status == apphost.DeployStatusAborted:
 		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
 			fmt.Sprintf("deploy %s was aborted as a canary; the previous version kept serving", deploy.ID)})

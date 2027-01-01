@@ -14,6 +14,7 @@ import { ContainersHeader, HostingGate, Spinner } from '../components/containers
 import { ReadFailed } from '../components/containers/ReadFailed';
 import { Alert } from '../components/ui/v2/PageParts';
 import { currentDeploy } from '../components/containers/currentDeploy';
+import { PausedDeployNote } from '../components/containers/PausedDeployNote';
 import { ReplacesNote } from '../components/containers/ReplacesNote';
 import { PipelineDeploys } from '../components/containers/PipelineDeploys';
 import { RoleGate } from '../components/shared/RoleGate';
@@ -47,6 +48,7 @@ function Pipeline({
       <section className="space-y-2 mb-6">
         <h2 className="text-sm font-semibold text-text-primary">Deploys</h2>
         <ReplacesNote current={current} />
+        <PausedDeployNote newest={current} canDevelop={false} busy={redeploy.isPending} onDeploy={redeploy.mutate} />
         <div className="rounded-lg border border-border-primary bg-bg-secondary">
           <RoleGate projectId={projectId} need="developer" what="redeploying" className="block min-w-0">
             <PipelineDeploys deploys={deploys} busy={redeploy.isPending} onRedeploy={(id) => redeploy.mutate(id)} />

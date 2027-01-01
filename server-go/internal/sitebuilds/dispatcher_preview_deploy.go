@@ -65,6 +65,9 @@ func (e *execution) awaitPreviewDeploy(ctx context.Context, deployID string) boo
 		case deploy.Status == apphost.DeployStatusSuperseded:
 			e.failPreviewPastDeadline(ctx, deadline, "the preview's deploy was replaced and no newer deploy made it ready")
 			return false
+		case deploy.Status == apphost.DeployStatusAborted:
+			e.failPreviewPastDeadline(ctx, deadline, "the preview was paused before its deploy was finished")
+			return false
 		case deploy.Status == apphost.DeployStatusFailed:
 			e.failPreviewDeploy(ctx, cmp.Or(deploy.FailureReason, "the preview's deploy failed"))
 			return false

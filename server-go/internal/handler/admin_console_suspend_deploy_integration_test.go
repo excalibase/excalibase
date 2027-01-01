@@ -316,8 +316,8 @@ func TestSuspend_APausedAppWhoseDeployRollsEndsStopped(t *testing.T) {
 
 	f.wantNothingRuns(suspendedApp, secondSuspendedApp)
 	for appID, deployID := range map[string]string{suspendedApp: first.ID, secondSuspendedApp: second.ID} {
-		if got := f.deployStatus(appID, deployID); got != apphost.DeployStatusSuperseded {
-			t.Errorf("deploy of %s = %s, want %s", appID, got, apphost.DeployStatusSuperseded)
+		if got := f.deployStatus(appID, deployID); got != apphost.DeployStatusAborted {
+			t.Errorf("deploy of %s = %s, want %s", appID, got, apphost.DeployStatusAborted)
 		}
 	}
 	if len(result.AppsFailed) != 0 || f.recordedToRestart() != 0 {
@@ -340,8 +340,8 @@ func TestSuspend_APausedAppsDeployOfNoCopiesIsEndedToo(t *testing.T) {
 	f.finishRollouts()
 
 	f.wantNothingRuns(suspendedApp)
-	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusSuperseded {
-		t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusSuperseded)
+	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusAborted {
+		t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusAborted)
 	}
 }
 
@@ -383,8 +383,8 @@ func TestSuspend_APausedAppsBlueGreenOrCanaryDeployEndsStopped(t *testing.T) {
 			f.finishRollouts()
 
 			f.wantNothingRuns(suspendedApp)
-			if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusSuperseded {
-				t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusSuperseded)
+			if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusAborted {
+				t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusAborted)
 			}
 		})
 	}
@@ -472,8 +472,8 @@ func TestSuspend_APausedAppsPreDeployCommandEndsWithNothingStarted(t *testing.T)
 
 	f.waitFor("every deploy to end", func() bool { u, e := f.history.ListUnfinished(); return e == nil && len(u) == 0 })
 	f.wantNothingRuns(suspendedApp)
-	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusSuperseded {
-		t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusSuperseded)
+	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusAborted {
+		t.Errorf("deploy = %s, want %s", got, apphost.DeployStatusAborted)
 	}
 }
 
@@ -489,7 +489,7 @@ func TestSuspend_AStopTheClusterRefusesIsReportedAndFinishedBySuspendingAgain(t 
 	if len(result.AppsFailed) != 1 || result.AppsFailed[0].AppID != suspendedApp {
 		t.Errorf("failed = %+v, want the paused app named", result.AppsFailed)
 	}
-	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusSuperseded {
+	if got := f.deployStatus(suspendedApp, deploy.ID); got != apphost.DeployStatusAborted {
 		t.Errorf("deploy = %s, want it ended before the cluster is asked", got)
 	}
 	f.cluster.AppPauseErr = nil

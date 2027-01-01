@@ -61,6 +61,8 @@ type DeploySpec struct {
 	// Report is how the deploy went: its pre-deploy command, why it did not become
 	// healthy, and what became of the previous deploy (EXC-907). Only UpdateReport writes it.
 	Report *DeployReport `json:"report,omitempty"`
+	// EndedBy is why a deploy that was under way is aborted without having been a canary: EndedByPause, or empty.
+	EndedBy string `json:"endedBy,omitempty"`
 }
 
 // DeployConfig is the full app config a deploy froze and rolled out: literal

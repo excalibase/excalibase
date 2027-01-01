@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { Deploy } from '../../api/apps';
-import { DEPLOY_STATUS, canRollBack, formatWhen, onPlatformRegistry } from './appCopy';
+import { deployStatus, canRollBack, formatWhen, onPlatformRegistry } from './appCopy';
 import { ToneBadge, primaryButton, secondaryButton } from './ContainerBits';
 import { rerunText } from './pipelineCopy';
 
@@ -35,8 +35,7 @@ function DeployRow({
   onConfirm,
 }: RowProps) {
   // Every rollout that finished well stays succeeded; only the newest of them still serves.
-  const status =
-    DEPLOY_STATUS[deploy.status === 'succeeded' && !isServing ? 'superseded' : deploy.status];
+  const status = deployStatus(deploy, isServing);
   return (
     <li
       className="px-4 py-3 border-b border-border-primary last:border-b-0"

@@ -67,6 +67,14 @@ export const DEPLOY_STATUS: Record<DeployStatus, { label: string; tone: Tone }> 
   aborted: { label: 'Canary aborted', tone: 'neutral' },
 };
 
+export const wasPaused = (deploy: Deploy): boolean => deploy.status === 'aborted' && deploy.spec?.endedBy === 'pause';
+
+// How a deploy of the history is called; one that succeeded and no longer serves was replaced.
+export function deployStatus(deploy: Deploy, isServing = true): { label: string; tone: Tone } {
+  if (wasPaused(deploy)) return { label: 'Stopped: the app was paused', tone: 'neutral' };
+  return DEPLOY_STATUS[deploy.status === 'succeeded' && !isServing ? 'superseded' : deploy.status];
+}
+
 const LIFECYCLE_STATUS: Record<string, { label: string; tone: Tone }> = {
   PAUSING: { label: 'Pausing', tone: 'progress' },
   RESUMING: { label: 'Resuming', tone: 'progress' },

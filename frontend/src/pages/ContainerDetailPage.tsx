@@ -13,7 +13,7 @@ import {
   type EnvVar,
 } from '../api/apps';
 import {
-  DEPLOY_STATUS,
+  deployStatus,
   appDisplayStatus,
   describeTier,
   diskStopReason,
@@ -23,6 +23,7 @@ import {
 } from '../components/containers/appCopy';
 import { DeployReportPanel } from '../components/containers/DeployReportPanel';
 import { currentDeploy } from '../components/containers/currentDeploy';
+import { PausedDeployNote } from '../components/containers/PausedDeployNote';
 import { ReplacesNote } from '../components/containers/ReplacesNote';
 import { DeployPolicyCard } from '../components/containers/DeployPolicyCard';
 import { DeployHistory } from '../components/containers/DeployHistory';
@@ -51,7 +52,7 @@ const MASK = '••••••••';
 
 export function CurrentDeploy({ deploy }: { readonly deploy?: Deploy }) {
   if (!deploy) return null;
-  const status = DEPLOY_STATUS[deploy.status];
+  const status = deployStatus(deploy);
   const checking = deploy.status === 'pending' && deploy.spec?.report?.preDeploy?.status === 'running';
   return (
     <div
@@ -265,6 +266,7 @@ function Detail({
       <RestartsBanner app={app} />
       <CurrentDeploy deploy={newest} />
       {canDevelop && <div className="mb-4"><ReplacesNote current={newest} /></div>}
+      <div className="mb-4"><PausedDeployNote newest={newest} canDevelop={canDevelop} busy={redeploy.isPending} onDeploy={redeploy.mutate} /></div>
       <div className="grid gap-6 lg:grid-cols-2 mb-6">
         <section className="space-y-2">
           <h4 className="text-sm font-semibold text-text-primary">Settings</h4>

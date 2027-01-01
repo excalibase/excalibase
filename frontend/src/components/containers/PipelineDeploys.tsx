@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { Deploy } from '../../api/apps';
 import {
-  DEPLOY_STATUS,
+  deployStatus,
   canRollBack,
   formatWhen,
   onPlatformRegistry,
@@ -84,8 +84,7 @@ function DeployRow({
   readonly onCancel: () => void;
   readonly onRedeploy: () => void;
 }) {
-  const status =
-    DEPLOY_STATUS[deploy.status === 'succeeded' && !isServing ? 'superseded' : deploy.status];
+  const status = deployStatus(deploy, isServing);
   return (
     <li className="px-4 py-3" data-testid={`pipeline-deploy-${deploy.id}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">

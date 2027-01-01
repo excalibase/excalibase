@@ -256,7 +256,7 @@ func (s *AppDeployService) AbortCanary(ctx context.Context, projectID, appID, de
 	if err != nil {
 		return nil, err
 	}
-	if deploy.Status == apphost.DeployStatusAborted {
+	if deploy.AbortedCanary() {
 		return deploy, nil
 	}
 	if deploy.Status != apphost.DeployStatusCanary {

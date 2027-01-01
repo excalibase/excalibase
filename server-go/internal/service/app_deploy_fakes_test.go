@@ -109,10 +109,28 @@ func (f *fakeAppStoreForDeploy) Transition(projectID, id string, from []string, 
 	app.Status = to
 	f.transitions = append(f.transitions, to)
 	if f.deploys != nil {
-		f.deploys.supersedeUnfinished(id)
+		f.deploys.endUnfinished(id, to)
 	}
 	copied := *app
 	return &copied, nil
+}
+
+func (f *fakeAppStoreForDeploy) Resumed(projectID, id, serving string) (*apphost.App, error) {
+	app, err := f.Transition(projectID, id, []string{apphost.StatusResuming}, apphost.StatusRunning)
+	if err == nil && f.deploys != nil {
+		f.deploys.recordServing(serving)
+	}
+	return app, err
+}
+
+func (f *fakeDeployStore) recordServing(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, d := range f.deploys {
+		if d.ID == id {
+			d.Status, d.Spec.EndedBy, d.FailureReason = apphost.DeployStatusSucceeded, "", ""
+		}
+	}
 }
 
 func (f *fakeAppStoreForDeploy) Stop(projectID, id string, from []string, by apphost.StoppedBy) (*apphost.App, error) {
@@ -224,12 +242,17 @@ func (f *fakeAppStoreForDeploy) statusOf(projectID, id string) string {
 	return ""
 }
 
-func (f *fakeDeployStore) supersedeUnfinished(appID string) {
+func (f *fakeDeployStore) supersedeUnfinished(appID string) { f.endUnfinished(appID, "") }
+
+func (f *fakeDeployStore) endUnfinished(appID, appStatus string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, d := range f.deploys {
 		if d.AppID == appID && (d.Status == apphost.DeployStatusPending || d.Status == apphost.DeployStatusRolling) {
 			d.Status = apphost.DeployStatusSuperseded
+			if appStatus == apphost.StatusPausing {
+				d.Status, d.Spec.EndedBy = apphost.DeployStatusAborted, apphost.EndedByPause
+			}
 		}
 	}
 }
