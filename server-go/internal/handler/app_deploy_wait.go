@@ -14,9 +14,10 @@ import (
 )
 
 // POST .../deploy?wait=true answers once the deploy has finished, so a CI step
-// is one `curl --fail`: 200 live, 422 failed, 409 superseded, and 504 when the
-// wait ran out first (the deploy goes on; poll GET .../deploys/{id}). Each poll
-// reads the store once, so the wait holds no connection.
+// is one `curl --fail`: 200 live, 422 failed, 409 superseded, and 202 when the
+// wait ran out first: the deploy goes on and is not live yet, so a caller that
+// needs to know reads `status` and polls GET .../deploys/{id}, as the published
+// deploy action does. Each poll reads the store once, so the wait holds no connection.
 const (
 	// defaultDeployWait outlasts the rollout timeout (10 minutes), so a waited
 	// deploy normally finishes inside it. The edge must allow longer.
@@ -141,7 +142,7 @@ func (h *AppDeployHandler) answerWaited(w http.ResponseWriter, r *http.Request, 
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return
 	case errors.Is(err, errDeployWaitEnded):
-		writeJSONStatus(w, http.StatusGatewayTimeout, waitedDeployView{view, fmt.Sprintf(
+		writeJSONStatus(w, http.StatusAccepted, waitedDeployView{view, fmt.Sprintf(
 			"deploy %s is still %s; it carries on: poll %s/deploys/%s", deploy.ID, deploy.Status, appPathOf(r), deploy.ID)})
 	case err != nil:
 		h.writeError(w, err)

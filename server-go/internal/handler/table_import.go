@@ -592,7 +592,7 @@ func importStatus(err error) (int, bool) {
 	case errors.As(err, &tooLarge):
 		return http.StatusRequestEntityTooLarge, true
 	case errors.Is(err, tableimport.ErrSheetDownload):
-		return http.StatusBadGateway, true
+		return http.StatusServiceUnavailable, true
 	case errors.As(err, &reqErr), errors.Is(err, tableimport.ErrNotASheetsURL):
 		return http.StatusBadRequest, true
 	case errors.Is(err, tableimport.ErrFileTooLarge), errors.Is(err, tableimport.ErrTooManyRows), errors.Is(err, tableimport.ErrRecordTooLarge):
@@ -633,6 +633,9 @@ func writeImportError(w http.ResponseWriter, err error) {
 	status, known := importStatus(err)
 	if !known {
 		log.Printf("ERROR: table import: %v", err)
+	}
+	if status == http.StatusServiceUnavailable {
+		status = outsideFailed(w)
 	}
 	body := map[string]any{"error": importErrorMessage(err), "status": status}
 	var rowErrs *tableimport.RowErrors

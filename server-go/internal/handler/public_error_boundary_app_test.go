@@ -45,7 +45,7 @@ func TestKnownKindsOfAppFailureNeverCarryTheirCause(t *testing.T) {
 			rec = httptest.NewRecorder()
 			write(rec)
 		})
-		if rec.Code != http.StatusBadGateway && rec.Code != http.StatusInternalServerError {
+		if rec.Code != http.StatusServiceUnavailable && rec.Code != http.StatusInternalServerError {
 			t.Fatalf("%s: status %d (%s)", name, rec.Code, rec.Body.String())
 		}
 		if !strings.Contains(rec.Body.String(), domain.MsgTryAgain) || strings.Contains(rec.Body.String(), leakMarker) {

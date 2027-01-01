@@ -27,8 +27,10 @@ var (
 	ErrDenied      = errors.New("the registry refused access to the image; save a credential for its registry")
 	ErrRateLimited = errors.New("the registry is rate limiting requests; try again later")
 	ErrUnavailable = errors.New("the registry did not answer")
-	ErrNotPublic   = errors.New("the image's registry is not a public address")
-	ErrUnusable    = errors.New("the image cannot be used")
+	// ErrNoSuchRegistry is a registry whose name nobody has: asking again does not help, the image's name does.
+	ErrNoSuchRegistry = errors.New("the image's registry does not exist; check the name of the image")
+	ErrNotPublic      = errors.New("the image's registry is not a public address")
+	ErrUnusable       = errors.New("the image cannot be used")
 )
 
 // Docker Hub serves its API from another host than the one images are named by.
@@ -125,7 +127,7 @@ func (r *Resolver) Resolve(ctx context.Context, image string, cred *apphost.Regi
 	defer cancel()
 	desc, err := repo.Resolve(ctx, reference)
 	if err != nil {
-		return "", classify(image, err)
+		return "", r.classify(image, err)
 	}
 	return desc.Digest.String(), nil
 }
@@ -195,9 +197,12 @@ func splitReference(image string) (string, string) {
 	return image[:colon], image[colon+1:]
 }
 
-func classify(image string, err error) error {
+func (r *Resolver) classify(image string, err error) error {
 	var response *errcode.ErrorResponse
+	_, ours := r.routes[apphost.ImageRegistry(image)]
 	switch {
+	case unknownHost(err) && !ours:
+		return fmt.Errorf("%w: %s", ErrNoSuchRegistry, apphost.ImageRegistry(image))
 	case errors.Is(err, publicaddr.ErrInternalAddress):
 		return fmt.Errorf("%w: %s", ErrNotPublic, apphost.ImageRegistry(image))
 	case errors.Is(err, errdef.ErrNotFound):

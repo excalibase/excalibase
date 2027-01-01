@@ -156,7 +156,7 @@ func TestCanaryHandler_AWaitedPromoteAnswersHowItEnded(t *testing.T) {
 		"promoted":        {"wait=true", []*apphost.Deploy{promoting, {ID: "dep-9", Status: apphost.DeployStatusSucceeded}}, http.StatusOK, "succeeded"},
 		"aborted":         {"wait=true", []*apphost.Deploy{{ID: "dep-9", Status: apphost.DeployStatusAborted}}, http.StatusConflict, "aborted"},
 		"did not finish":  {"wait=true", []*apphost.Deploy{promoting, back}, http.StatusUnprocessableEntity, "no room"},
-		"still promoting": {"wait=true&timeout=1", []*apphost.Deploy{promoting}, http.StatusGatewayTimeout, "carries on"},
+		"still promoting": {"wait=true&timeout=1", []*apphost.Deploy{promoting}, http.StatusAccepted, "carries on"},
 		"not a wait":      {"wait=maybe", nil, http.StatusBadRequest, "wait"},
 	} {
 		t.Run(name, func(t *testing.T) {

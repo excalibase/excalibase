@@ -261,7 +261,7 @@ func writeRuntimeFailure(w http.ResponseWriter, action string, err error) bool {
 		httpError(w, msgRuntimeRestarting, http.StatusServiceUnavailable)
 	case errors.Is(err, edgefn.ErrRuntimeTransport):
 		log.Printf("ERROR: %s: %v", action, err)
-		httpError(w, msgRuntimeDidNotAnswer, http.StatusBadGateway)
+		httpError(w, msgRuntimeDidNotAnswer, statusMayBeDone)
 	default:
 		return false
 	}
@@ -318,7 +318,7 @@ func writeSecretWriteFailure(w http.ResponseWriter, err error) {
 // functions did not take it, instead of answering as if they had.
 func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 	log.Printf("ERROR: redeploy functions of %s: %v", projectID, err)
-	httpError(w, msgRedeployFailed, http.StatusBadGateway)
+	httpError(w, msgRedeployFailed, outsideFailed(w))
 }
 
 // remakeError is a runtime that was gone and could not be made again. It is answered as any other failure to get one.

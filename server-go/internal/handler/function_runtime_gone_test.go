@@ -100,7 +100,7 @@ func TestInvoke_ACallThatReachedTheRuntimeIsNotSentTwice(t *testing.T) {
 	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) { return k8s.DenoRuntimeAbsent, nil }
 
 	w := doJSON(f.router, http.MethodPost, testRestartBase+"/hello/invoke", map[string]any{})
-	if w.Code != http.StatusBadGateway {
+	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("a call cut off mid-way: %d %s", w.Code, w.Body.String())
 	}
 	if err := f.handler.SchedulerInvoker().Invoke(t.Context(), testRestartProject, "hello", "default", nil); err == nil {

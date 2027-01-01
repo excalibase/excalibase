@@ -112,6 +112,6 @@ func writeAppNetworkError(w http.ResponseWriter, err error) {
 		httpError(w, safeError(err), http.StatusConflict)
 	default:
 		log.Printf("app private network: %v", err)
-		httpError(w, "the cluster did not confirm the change; read the setting again", http.StatusBadGateway)
+		httpError(w, "the cluster did not confirm the change; read the setting again", outsideFailed(w))
 	}
 }

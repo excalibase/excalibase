@@ -27,7 +27,7 @@ func TestDBEndpointIPv6ErrorsMapToTheirMeaning(t *testing.T) {
 	cases := map[error]int{
 		service.ErrDBIPv6Unavailable:                                    http.StatusServiceUnavailable,
 		fmt.Errorf("allocate: %w", domain.ErrDBIPv6Exhausted):           http.StatusServiceUnavailable,
-		fmt.Errorf("%w: answers on \"\"", service.ErrDBIPv6NotObserved): http.StatusBadGateway,
+		fmt.Errorf("%w: answers on \"\"", service.ErrDBIPv6NotObserved): http.StatusServiceUnavailable,
 	}
 	for err, code := range cases {
 		w := dbEndpointCall(t, &fakeDBEndpoints{err: err}, http.MethodGet, "")

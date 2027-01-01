@@ -115,14 +115,14 @@ func TestAppNetworkErrorsMapToTheirMeaning(t *testing.T) {
 		service.ErrAppNetworkUnsupported:      http.StatusConflict,
 		service.ErrProjectNotActive:           http.StatusConflict,
 		service.ErrProjectOperationRunning:    http.StatusConflict,
-		errors.New("cilium: internal detail"): http.StatusBadGateway,
+		errors.New("cilium: internal detail"): http.StatusServiceUnavailable,
 	}
 	for err, want := range cases {
 		w := callAppNetwork(appNetworkRouter(&fakeAppNetwork{err: err}, adminAccess), http.MethodPut, `{"privateNetwork":true}`)
 		if w.Code != want {
 			t.Errorf("%v: status %d, want %d", err, w.Code, want)
 		}
-		if want == http.StatusBadGateway && strings.Contains(w.Body.String(), "cilium") {
+		if want == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), "cilium") {
 			t.Errorf("a cluster failure leaked its detail: %s", w.Body)
 		}
 	}
@@ -139,7 +139,7 @@ func TestAppNetworkRefusesAnInvalidProjectID(t *testing.T) {
 
 func TestAppNetworkGetReportsAFailedRead(t *testing.T) {
 	w := callAppNetwork(appNetworkRouter(&fakeAppNetwork{err: errors.New("api down")}, adminAccess), http.MethodGet, "")
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, want 502", w.Code)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", w.Code)
 	}
 }

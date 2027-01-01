@@ -118,7 +118,7 @@ func TestPutReadAddressMapsRefusals(t *testing.T) {
 		{service.ErrDBEndpointUnsupported, http.StatusConflict},
 		{service.ErrDBEndpointNotConfigured, http.StatusServiceUnavailable},
 		{service.ErrReadAddressCopiesUnreadable, http.StatusServiceUnavailable},
-		{service.ErrDBEndpointNotObserved, http.StatusBadGateway},
+		{service.ErrDBEndpointNotObserved, http.StatusServiceUnavailable},
 		{errors.New("pq: secret internal detail"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {

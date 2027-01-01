@@ -59,8 +59,8 @@ func TestAppLifecycleHandler_MapsTheRefusals(t *testing.T) {
 		{service.ErrProjectOperationRunning, http.StatusConflict},
 		{k8s.ErrAppNotDeployed, http.StatusConflict},
 		{k8s.ErrAppNotPaused, http.StatusConflict},
-		{fmt.Errorf("%w after 3m0s: web-1", k8s.ErrAppPodsRemain), http.StatusGatewayTimeout},
-		{fmt.Errorf("%w: web did not become ready within 5m0s", k8s.ErrAppRollout), http.StatusBadGateway},
+		{fmt.Errorf("%w after 3m0s: web-1", k8s.ErrAppPodsRemain), http.StatusServiceUnavailable},
+		{fmt.Errorf("%w: web did not become ready within 5m0s", k8s.ErrAppRollout), http.StatusServiceUnavailable},
 		{errors.New("pq: connection reset"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {

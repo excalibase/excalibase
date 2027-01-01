@@ -16,13 +16,14 @@ import (
 func TestAFailedImageReadSaysWhyWithoutInnerNames(t *testing.T) {
 	const inner = "registry.excalibase.internal"
 	for cause, want := range map[error]string{
-		imagedigest.ErrUnavailable:  "the image registry did not answer",
-		imagedigest.ErrDenied:       "refused access",
-		imagedigest.ErrNotFound:     "no longer in its registry",
-		imagedigest.ErrRateLimited:  "limiting requests",
-		imagedigest.ErrNotPublic:    "not a public address",
-		imagedigest.ErrUnusable:     "cannot be used",
-		errors.New("10.0.0.10 eof"): "could not be read",
+		imagedigest.ErrUnavailable:    "the image registry did not answer",
+		imagedigest.ErrNoSuchRegistry: "registry does not exist",
+		imagedigest.ErrDenied:         "refused access",
+		imagedigest.ErrNotFound:       "no longer in its registry",
+		imagedigest.ErrRateLimited:    "limiting requests",
+		imagedigest.ErrNotPublic:      "not a public address",
+		imagedigest.ErrUnusable:       "cannot be used",
+		errors.New("10.0.0.10 eof"):   "could not be read",
 	} {
 		app := sampleDeployApp()
 		svc, deploys, _ := newDeployTestService(t, app)

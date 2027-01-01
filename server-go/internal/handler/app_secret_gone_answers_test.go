@@ -30,7 +30,7 @@ func TestSwitchBackOfAVersionWhoseSecretIsGoneNamesTheVariable(t *testing.T) {
 func TestASwitchBackWhoseRouteWasNotWrittenSaysToSwitchAgain(t *testing.T) {
 	err := fmt.Errorf("%w: %v", service.ErrSwitchBackRouteNotWritten, appInnerText)
 	rec := postSwitchBack(switchBackRouter(&fakeSwitcher{err: err}, nil), `{"deployId":"dep-1"}`)
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), service.ErrSwitchBackRouteNotWritten.Error()) {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), service.ErrSwitchBackRouteNotWritten.Error()) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 	assertNoInnerNames(t, "route not written", rec)

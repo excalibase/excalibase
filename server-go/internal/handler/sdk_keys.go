@@ -225,7 +225,7 @@ func (h *SDKKeysHandler) record(r *http.Request, action, projectID string, detai
 }
 
 // writeSDKKeyError maps an auth failure. A refusal of our own credential is
-// the platform's fault (502), not the caller's.
+// the platform's fault (503), not the caller's.
 func writeSDKKeyError(w http.ResponseWriter, err error) {
 	var refused *sdkkeys.RefusedError
 	switch {
@@ -237,7 +237,7 @@ func writeSDKKeyError(w http.ResponseWriter, err error) {
 		httpError(w, refused.Message, http.StatusBadRequest)
 	case errors.As(err, &refused):
 		log.Printf("ERROR: auth refused an sdk key request: %v", err)
-		httpError(w, "the auth service refused the request", http.StatusBadGateway)
+		httpError(w, "the auth service refused the request", outsideFailed(w))
 	default:
 		log.Printf("ERROR: sdk keys: %v", err)
 		httpError(w, "failed to manage SDK keys", http.StatusInternalServerError)

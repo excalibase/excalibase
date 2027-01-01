@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,8 +111,8 @@ func TestDeployWait_StopsAtItsBoundAndSaysWhereToKeepPolling(t *testing.T) {
 	statusesThen(deployer, apphost.DeployStatusRolling)
 	started := time.Now()
 	rec := ciDeployRequest(t, waitRouter(t, deployer, 30*time.Millisecond), http.MethodPost, waitDeployPath+"?wait=true", ciBody, ciToken)
-	if rec.Code != http.StatusGatewayTimeout {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted || rec.Header().Get(headerRetryAfter) != "" {
+		t.Fatalf("status %d, Retry-After %q (a second request would deploy twice): %s", rec.Code, rec.Header().Get(headerRetryAfter), rec.Body.String())
 	}
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("the wait ran %s past a 30ms bound", elapsed)
@@ -123,12 +124,33 @@ func TestDeployWait_StopsAtItsBoundAndSaysWhereToKeepPolling(t *testing.T) {
 	}
 }
 
+// followedByTheDeployAction is the rule of the published deploy action (excalibase/deploy-action, deploy.sh, v1.0.0
+// and v1.0.1): a deploy in one of these answers is taken as started, and 202 and 504 are polled until it has ended.
+// Any other answer ends the customer's pipeline as refused. Customers pin old versions of it.
+func followedByTheDeployAction(code int, body map[string]any) (started, polls bool) {
+	id, _ := body["id"].(string)
+	status, _ := body["status"].(string)
+	started = slices.Contains([]int{200, 202, 409, 422, 504}, code) && id != "" && status != ""
+	return started, started && (code == 202 || code == 504)
+}
+
+func TestDeployWait_TheDeployActionFollowsADeployThatOutlastsTheWait(t *testing.T) {
+	for _, status := range []string{apphost.DeployStatusPending, apphost.DeployStatusRolling} {
+		deployer := ciDeployer()
+		statusesThen(deployer, status)
+		rec := ciDeployRequest(t, waitRouter(t, deployer, 30*time.Millisecond), http.MethodPost, waitDeployPath+"?wait=true", ciBody, ciToken)
+		if started, polls := followedByTheDeployAction(rec.Code, deployBody(t, rec)); !started || !polls {
+			t.Errorf("%s: the deploy carries on and the action gives up on the answer %d: %s", status, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestDeployWait_TheCallerMayAskForAShorterWaitButNotALongerOne(t *testing.T) {
 	deployer := ciDeployer()
 	statusesThen(deployer, apphost.DeployStatusRolling)
 	started := time.Now()
 	rec := ciDeployRequest(t, waitRouter(t, deployer, time.Hour), http.MethodPost, waitDeployPath+"?wait=true&timeout=1", ciBody, ciToken)
-	if rec.Code != http.StatusGatewayTimeout || time.Since(started) > 10*time.Second {
+	if rec.Code != http.StatusAccepted || time.Since(started) > 10*time.Second {
 		t.Fatalf("a one second wait: status %d after %s", rec.Code, time.Since(started))
 	}
 
@@ -138,7 +160,7 @@ func TestDeployWait_TheCallerMayAskForAShorterWaitButNotALongerOne(t *testing.T)
 	for _, timeout := range []string{"3600", "99999999999999"} {
 		started = time.Now()
 		rec = ciDeployRequest(t, waitRouter(t, deployer, 30*time.Millisecond), http.MethodPost, waitDeployPath+"?wait=true&timeout="+timeout, ciBody, ciToken)
-		if rec.Code != http.StatusGatewayTimeout || time.Since(started) > 5*time.Second {
+		if rec.Code != http.StatusAccepted || time.Since(started) > 5*time.Second {
 			t.Fatalf("timeout=%s must be held to the bound: status %d after %s", timeout, rec.Code, time.Since(started))
 		}
 	}

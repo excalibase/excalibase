@@ -173,7 +173,7 @@ func writeDBAllowListError(w http.ResponseWriter, projectID string, err error) {
 		httpError(w, safeError(err), http.StatusConflict)
 	case errors.Is(err, service.ErrDBEndpointNotObserved),
 		errors.Is(err, service.ErrDBAllowListNotObserved):
-		writePublicError(w, err, http.StatusBadGateway)
+		writePublicError(w, err, outsideFailed(w))
 	default:
 		log.Printf("ERROR: database allow-list of %s: %v", safeLog(projectID), err)
 		httpError(w, "the allow-list could not be read or saved", http.StatusInternalServerError)

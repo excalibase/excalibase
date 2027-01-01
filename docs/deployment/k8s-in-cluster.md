@@ -149,5 +149,5 @@ organisation. `POST /api/provision` needs a signed-in caller.
 - **`dial tcp: lookup kubernetes.default.svc: no such host`** — pod isn't
   running in-cluster, or the ServiceAccount token isn't mounted. Check
   `automountServiceAccountToken`.
-- **Edge functions fail with 502** — `DENO_RUNTIME_SECRET` not set or
+- **Edge functions fail with 503** — `DENO_RUNTIME_SECRET` not set or
   mismatched between platform and Deno runtime pods.

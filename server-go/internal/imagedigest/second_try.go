@@ -87,7 +87,10 @@ func worthAnother(answer *http.Response, err error) bool {
 	if err == nil {
 		return answer.StatusCode >= http.StatusInternalServerError
 	}
+	return !unknownHost(err) && !errors.Is(err, publicaddr.ErrInternalAddress)
+}
+
+func unknownHost(err error) bool {
 	var name *net.DNSError
-	unknownHost := errors.As(err, &name) && name.IsNotFound
-	return !unknownHost && !errors.Is(err, publicaddr.ErrInternalAddress)
+	return errors.As(err, &name) && name.IsNotFound
 }

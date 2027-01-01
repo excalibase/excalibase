@@ -242,3 +242,29 @@ func TestTheClientItselfGivesUpAfterTheTotalTime(t *testing.T) {
 		t.Fatalf("%v after %s", err, time.Since(started))
 	}
 }
+
+func TestARegistryNobodyHasIsTheImagesNameAndNotAnOutage(t *testing.T) {
+	nobody := &net.DNSError{IsNotFound: true}
+	for name, c := range map[string]struct {
+		err  error
+		want error
+	}{
+		"no such host":               {nobody, ErrNoSuchRegistry},
+		"the name server is silent":  {&net.DNSError{IsTimeout: true}, ErrUnavailable},
+		"the name server is failing": {&net.DNSError{IsTemporary: true}, ErrUnavailable},
+	} {
+		resolver := newResolver(&http.Client{Transport: failing{c.err}}, false)
+		if _, err := resolver.Resolve(context.Background(), "nobody.example/acme/web:v1", nil); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	ours := &Resolver{routes: map[string]RegistryRoute{"nobody.example": {}}}
+	if err := ours.classify("nobody.example/acme/web:v1", nobody); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("the platform's own registry: %v, which is not the customer's to correct", err)
+	}
+}
+
+// failing is a registry no request reaches.
+type failing struct{ err error }
+
+func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }

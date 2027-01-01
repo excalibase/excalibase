@@ -27,11 +27,11 @@ interface FakeApi {
   url: string;
   deploys: Array<{ image: string; commitSha: string }>;
   waited: number;
-  outcome: 'succeeded' | 'failed' | 'superseded';
+  outcome: 'succeeded' | 'failed' | 'superseded' | 'rolling' | 'canary';
   refuse?: { code: number; error: string };
 }
 
-const WAIT_STATUS = { succeeded: 200, failed: 422, superseded: 409 } as const;
+const WAIT_STATUS = { succeeded: 200, failed: 422, superseded: 409, rolling: 202, canary: 202 } as const;
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
@@ -110,11 +110,25 @@ describe('deployCommand', () => {
     expect(result.out).toContain('https://web.apps.test');
   }, 30_000);
 
-  test.each(['failed', 'superseded'] as const)('fails the job when the deploy is %s, with what the API said', async (outcome) => {
+  test.each(['failed', 'superseded', 'rolling'] as const)('fails the job when the deploy is %s, with what the API said', async (outcome) => {
     fake.outcome = outcome;
     const result = await run(command(), ciEnv);
     expect(result.code).not.toBe(0);
     expect(result.out).toContain(`"status":"${outcome}"`);
+  }, 30_000);
+
+  test('a canary is what the app asked for: the step passes and prints the answer', async () => {
+    fake.outcome = 'canary';
+    const result = await run(command(), ciEnv, ['sh', '-e']);
+    expect(result.code, result.out).toBe(0);
+    expect(result.out).toContain('"status":"canary"');
+  }, 30_000);
+
+  test('says what the API answered also in a shell that stops at the first failure', async () => {
+    fake.outcome = 'failed';
+    const result = await run(command(), ciEnv, ['sh', '-e']);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('the container never became ready');
   }, 30_000);
 
   test('fails the job when the API refuses the deploy, with what it said', async () => {
@@ -130,12 +144,14 @@ describe('deployCommand', () => {
     expect(fake.deploys).toHaveLength(0);
   }, 30_000);
 
-  test('is one command naming the project and the app, never a token', () => {
+  test('is one call naming the project and the app, never a token, and then its check', () => {
     const text = command();
     expect(text).toContain(`${fake.url}/projects/proj-1/apps/app-1/deploy?wait=true`);
     expect(text).toContain('$EXCALIBASE_TOKEN');
     expect(text).not.toContain(TOKEN);
-    expect(text.split('\n').every((line, index, lines) => index === lines.length - 1 || line.endsWith('\\'))).toBe(true);
+    const [call, check] = text.split('\necho ');
+    expect(call.split('\n').every((line, index, lines) => index === lines.length - 1 || line.endsWith('\\'))).toBe(true);
+    expect(check.split('\n')).toHaveLength(2);
   });
 });
 

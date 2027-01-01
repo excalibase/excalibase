@@ -16,7 +16,9 @@ deploy:
     - IMAGE="$(docker inspect --format="{{range .RepoDigests}}{{println .}}{{end}}" "$IMAGE_REPOSITORY:$CI_COMMIT_SHA" | grep "^$IMAGE_REPOSITORY@" | head -n 1)"
     - apk add --no-cache curl
     - |
-      curl --fail-with-body -sS -X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true" \
+      DEPLOY="$(curl -sS -w ' %{http_code}' -X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true" \
         -H "Authorization: Bearer $EXCALIBASE_TOKEN" \
         -H "Content-Type: application/json" \
-        -d "{\"image\":\"$IMAGE\",\"commitSha\":\"$CI_COMMIT_SHA\"}"
+        -d "{\"image\":\"$IMAGE\",\"commitSha\":\"$CI_COMMIT_SHA\"}")"
+      echo "$DEPLOY"
+      [ "${DEPLOY##* }" = 200 ] || echo "$DEPLOY" | grep -q '"status":"canary"'

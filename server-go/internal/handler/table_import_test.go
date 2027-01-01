@@ -641,7 +641,7 @@ func TestImport_AWorkbookOverItsOwnCapIsRefused(t *testing.T) {
 
 func TestImportStatus_SheetDownloadFailuresAreBadGateway(t *testing.T) {
 	status, known := importStatus(fmt.Errorf("%w: timeout", tableimport.ErrSheetDownload))
-	if status != http.StatusBadGateway || !known {
+	if status != http.StatusServiceUnavailable || !known {
 		t.Fatalf("status %d", status)
 	}
 	if importErrorMessage(&http.MaxBytesError{Limit: 1}) != tableimport.ErrFileTooLarge.Error() {
@@ -668,7 +668,7 @@ func TestImportSheets_RefusalsAndOddAnswers(t *testing.T) {
 		t.Errorf("a sheet answering a workbook: status %d", rec.Code)
 	}
 	f.sheets.err = fmt.Errorf("%w: reset", tableimport.ErrSheetDownload)
-	if rec := f.do(sheetsRequestFor(t, previewPath(), nil)); rec.Code != http.StatusBadGateway {
+	if rec := f.do(sheetsRequestFor(t, previewPath(), nil)); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("download failure: status %d", rec.Code)
 	}
 	f.handler.sheets = nil

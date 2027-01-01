@@ -164,7 +164,7 @@ func TestSiteDeployFailureFromTheCDNIsABadGateway(t *testing.T) {
 	h.publisher.FailPut = &cdnRefusal{}
 	site := h.createSite(t, "shop")
 	response := h.do(t, http.MethodPost, "/"+site.ID+"/deploy", sitestest.Dist(t, "x"))
-	if response.Code != http.StatusBadGateway {
+	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("deploy = %d %s", response.Code, response.Body)
 	}
 }
@@ -318,7 +318,7 @@ func TestSiteDeployFailureShowsNoAccountDetail(t *testing.T) {
 	h.publisher.FailPut = errors.New("PUT /client/v4/accounts/acct-9f3e/workers/dispatch/namespaces/ns-prod-7/scripts/x: timeout")
 	site := h.createSite(t, "shop")
 	response := h.do(t, http.MethodPost, "/"+site.ID+"/deploy", sitestest.Dist(t, "x"))
-	if response.Code != http.StatusBadGateway || strings.Contains(response.Body.String(), "acct-9f3e") || strings.Contains(response.Body.String(), "ns-prod-7") {
+	if response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "acct-9f3e") || strings.Contains(response.Body.String(), "ns-prod-7") {
 		t.Fatalf("deploy = %d %s", response.Code, response.Body)
 	}
 	history := h.do(t, http.MethodGet, "/"+site.ID+"/deploys", nil).Body.String()

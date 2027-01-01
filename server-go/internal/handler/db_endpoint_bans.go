@@ -202,7 +202,7 @@ func writeDBBansError(w http.ResponseWriter, projectID string, err error) {
 	case errors.Is(err, service.ErrDBBanNotObserved),
 		errors.Is(err, service.ErrDBEndpointNotObserved),
 		errors.Is(err, service.ErrDBAllowListNotObserved):
-		writePublicError(w, err, http.StatusBadGateway)
+		writePublicError(w, err, outsideFailed(w))
 	default:
 		log.Printf("ERROR: blocked addresses of %s: %v", safeLog(projectID), err)
 		httpError(w, "the blocked addresses could not be read or saved", http.StatusInternalServerError)

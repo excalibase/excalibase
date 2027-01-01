@@ -148,7 +148,8 @@ func localErrorTexts(expr ast.Expr) []ast.Node {
 	return found
 }
 
-// isServerFailureStatus reads a status expression: 500 or 502 written as a constant, a number, or the
+// isServerFailureStatus reads a status expression: 500 or 502 written as a constant, a number, the words this package
+// has for a failure outside of it (outsideFailed, statusMayBeDone), or the
 // fallback of a helper that computes it (unsettledOr(err, http.StatusInternalServerError)).
 func isServerFailureStatus(expr ast.Expr) bool {
 	failure := false
@@ -158,6 +159,8 @@ func isServerFailureStatus(expr ast.Expr) bool {
 			if v.Sel.Name == "StatusInternalServerError" || v.Sel.Name == "StatusBadGateway" {
 				failure = true
 			}
+		case *ast.Ident:
+			failure = failure || v.Name == "outsideFailed" || v.Name == "statusMayBeDone"
 		case *ast.BasicLit:
 			if v.Value == "500" || v.Value == "502" {
 				failure = true
@@ -282,7 +285,9 @@ func e(w W, err error) { httpError(w, safeError(err), http.StatusBadRequest) }
 func g(w W, err error) { httpError(w, safeError(err), 502) }
 func h(w W, err error) { httpError(w, safeError(err), unsettledOr(err, http.StatusInternalServerError)) }
 func i(w W, err error) { httpError(w, err.Error(), http.StatusBadGateway) }
-func j(w W, err error) { http.Error(w, err.Error(), http.StatusInternalServerError) }`
+func j(w W, err error) { http.Error(w, err.Error(), http.StatusInternalServerError) }
+func k(w W, err error) { httpError(w, safeError(err), outsideFailed(w)) }
+func l(w W, err error) { httpError(w, err.Error(), statusMayBeDone) }`
 	found, err := scanSource("x.go", src)
 	if err != nil {
 		t.Fatal(err)
@@ -294,8 +299,8 @@ func j(w W, err error) { http.Error(w, err.Error(), http.StatusInternalServerErr
 		}
 		own += f.ownErrors
 	}
-	// zero rule: d, g, h (safeError at 500/502), i, j (own text at 500/502). Own text anywhere: a, b, i, j.
-	if zero != 5 || own != 4 {
-		t.Fatalf("the scan found %d zero-tolerance places and %d own texts; want 5 and 4: %v", zero, own, found)
+	// zero rule: d, g, h (safeError at 500/502), i, j (own text at 500/502), k, l (outside). Own text anywhere: a, b, i, j, l.
+	if zero != 7 || own != 5 {
+		t.Fatalf("the scan found %d zero-tolerance places and %d own texts; want 7 and 5: %v", zero, own, found)
 	}
 }

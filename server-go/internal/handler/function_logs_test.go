@@ -54,8 +54,8 @@ func TestFunctionHandler_Logs_RuntimeUnreachableNamesNoAddress(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/projects/proj_p1/functions/hello/logs", nil))
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, want 502", w.Code)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", w.Code)
 	}
 	if strings.Contains(w.Body.String(), "127.0.0.1") || strings.Contains(w.Body.String(), "http://") {
 		t.Fatalf("status %d body names the runtime: %s", w.Code, w.Body.String())

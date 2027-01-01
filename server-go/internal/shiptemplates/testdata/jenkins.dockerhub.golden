@@ -16,10 +16,12 @@ pipeline {
             docker build -t "$IMAGE_REPOSITORY:$GIT_COMMIT" .
             docker push "$IMAGE_REPOSITORY:$GIT_COMMIT"
             IMAGE="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE_REPOSITORY:$GIT_COMMIT" | grep "^$IMAGE_REPOSITORY@" | head -n 1)"
-            curl --fail-with-body -sS -X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true" \\
+            DEPLOY="$(curl -sS -w ' %{http_code}' -X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true" \\
               -H "Authorization: Bearer $EXCALIBASE_TOKEN" \\
               -H "Content-Type: application/json" \\
-              -d "{\\"image\\":\\"$IMAGE\\",\\"commitSha\\":\\"$GIT_COMMIT\\"}"
+              -d "{\\"image\\":\\"$IMAGE\\",\\"commitSha\\":\\"$GIT_COMMIT\\"}")"
+            echo "$DEPLOY"
+            [ "${DEPLOY##* }" = 200 ] || echo "$DEPLOY" | grep -q '"status":"canary"'
           '''
         }
       }

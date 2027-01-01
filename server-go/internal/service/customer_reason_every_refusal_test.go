@@ -127,7 +127,7 @@ var silentRefusals = map[string][]string{
 	viaValidate: {"apphost.ErrCanaryPercentUnreachable", "apphost.ErrEnvValueControlCharacter", "apphost.ErrInvalidImage"},
 	viaOther: {"abuse.ErrBlockedRegistry", "abuse.ErrEnvLoadsCode", "abuse.ErrProxyApp",
 		"apphost.ErrSharedVariableUnknown", "apphost.ErrPreviewVariableNotShareable", "imagedigest.ErrDenied",
-		"imagedigest.ErrNotFound", "imagedigest.ErrNotPublic", "imagedigest.ErrRateLimited", "imagedigest.ErrUnavailable",
+		"imagedigest.ErrNoSuchRegistry", "imagedigest.ErrNotFound", "imagedigest.ErrNotPublic", "imagedigest.ErrRateLimited", "imagedigest.ErrUnavailable",
 		"imagedigest.ErrUnusable", "storagebudget.countError", "trust.ErrVerificationRequired", "service.imageUnreadError"},
 }
 

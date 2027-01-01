@@ -26,8 +26,8 @@ exactly as before.
   `deploy refused: <reason>` in its logs.
 * A first deploy that is refused leaves no function: nothing is stored, nothing is in the runtime, and the 400 is
   the only record.
-* A runtime that is down or restarting is not the function's fault: the answer is **503** (**502** if the
-  connection broke) and never 400. The accepted version stays the stored one.
+* A runtime that is down or restarting is not the function's fault: the answer is **503** (without `Retry-After` if
+  the connection broke) and never 400. The accepted version stays the stored one.
 
 ## Rules for the cases around it
 
@@ -66,7 +66,7 @@ exactly as before.
 * **Secrets or environment changed between versions.** A secret change redeploys the stored version with the new
   values. If that version no longer loads with them (its top-level code reads a secret that is now missing), the
   redeploy is refused, the running copies keep the previous values, and the change is answered as saved but not
-  applied (502).
+  applied (503).
 * **Schedules and webhooks.** Schedules (`cron`) are written in a transaction held open across the check, so a
   refused deploy leaves the schedule as it was. HTTP routes and the function's metadata come from the stored record,
   which a refused deploy never touches; the runtime's metadata callback waits for the deploy's turn, so it lands on the

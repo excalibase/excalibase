@@ -153,7 +153,7 @@ func TestSiteDomainCDNFailureIsABadGatewayWithoutDetail(t *testing.T) {
 	site := h.createSite(t, "shop")
 	h.zone.FailCreate = context.DeadlineExceeded
 	response := h.addProven(t, site.ID, "www.example.com")
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "check the custom domain") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "check the custom domain") {
 		t.Fatalf("check = %d %s", response.Code, response.Body)
 	}
 }

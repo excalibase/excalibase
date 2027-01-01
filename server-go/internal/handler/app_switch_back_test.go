@@ -138,14 +138,14 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"bad image":       {fmt.Errorf("%w: x", apphost.ErrInvalidImage), http.StatusBadRequest},
 		"registry rate":   {imagedigest.ErrRateLimited, http.StatusServiceUnavailable},
 		"registry gone":   {imagedigest.ErrNotFound, http.StatusUnprocessableEntity},
-		"registry down":   {imagedigest.ErrUnavailable, http.StatusBadGateway},
+		"registry down":   {imagedigest.ErrUnavailable, http.StatusServiceUnavailable},
 		"storage budget":  {storagebudget.ErrExceeded, http.StatusConflict},
 		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
 		"deploy missing":  {apphost.ErrDeployNotFound, http.StatusNotFound},
-		"route not saved": {fmt.Errorf("%w: x", service.ErrSwitchBackRouteNotWritten), http.StatusBadGateway},
+		"route not saved": {fmt.Errorf("%w: x", service.ErrSwitchBackRouteNotWritten), http.StatusServiceUnavailable},
 		"org suspended":   {orgguard.ErrOrgSuspended, http.StatusForbidden},
-		"cluster refused": {fmt.Errorf("%w: slow", k8s.ErrAppRollout), http.StatusBadGateway},
+		"cluster refused": {fmt.Errorf("%w: slow", k8s.ErrAppRollout), http.StatusServiceUnavailable},
 		"other":           {errors.New("database password is hunter2"), http.StatusInternalServerError},
 	}
 	for name, tc := range cases {
@@ -201,7 +201,7 @@ func TestSwitchBackHandler_ATrafficMoveIsAuditedEvenWhenTheRouteCouldNotBeWritte
 	f := &fakeSwitcher{deploy: servedDeploy(), err: fmt.Errorf("%w: x", service.ErrSwitchBackRouteNotWritten)}
 	audit := &recordingAudit{}
 	rec := postSwitchBack(switchBackRouter(f, audit), `{"deployId":"dep-0"}`)
-	if rec.Code != http.StatusBadGateway {
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d", rec.Code)
 	}
 	if len(audit.entries) != 1 {

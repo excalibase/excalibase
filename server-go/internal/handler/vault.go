@@ -458,7 +458,7 @@ func (h *VaultHandler) initWrapped(w http.ResponseWriter, r *http.Request, share
 	}
 	if err != nil {
 		log.Printf("ERROR: vault init under KMS: %v", err)
-		httpError(w, "vault init failed: the unseal key could not be encrypted with KMS", http.StatusBadGateway)
+		httpError(w, "vault init failed: the unseal key could not be encrypted with KMS", outsideFailed(w))
 		return
 	}
 	writeJSON(w, map[string]interface{}{

@@ -179,13 +179,17 @@ const DeployAction = "excalibase/deploy-action@v1"
 const defaultAPIURL = "https://app.excalibase.io/api"
 
 // deployCommand deploys $IMAGE built from the commit in commitVar. With
-// wait=true the API answers once the deploy has finished: 200 when it is live,
-// an error status (and so a failed step) when it is not.
+// wait=true the API answers 200 once the deploy is live; a canary answers 202
+// and is what the app asked for. Every other answer fails the step, also the
+// 202 of a deploy that was still going when the wait ended. The answer is
+// printed first, since it says why, and what a canary waits for.
 func deployCommand(target DeployTarget, commitVar string) string {
-	return `curl --fail-with-body -sS -X POST "` + appAPI(target) + `/deploy?wait=true" \
+	return `DEPLOY="$(curl -sS -w ' %{http_code}' -X POST "` + appAPI(target) + `/deploy?wait=true" \
   -H "Authorization: Bearer $EXCALIBASE_TOKEN" \
   -H "Content-Type: application/json" \
-  -d "{\"image\":\"$IMAGE\",\"commitSha\":\"` + commitVar + `\"}"`
+  -d "{\"image\":\"$IMAGE\",\"commitSha\":\"` + commitVar + `\"}")"
+echo "$DEPLOY"
+[ "${DEPLOY##* }" = 200 ] || echo "$DEPLOY" | grep -q '"status":"canary"'`
 }
 
 func indent(text string, spaces int) string {
@@ -210,6 +214,7 @@ func curlScript(target DeployTarget) string {
 		"#   EXCALIBASE_TOKEN  a write token bound to this project, kept as a CI secret\n" +
 		"#   IMAGE             the pushed image, best by digest: " + imageRepository(target.Image) + "@sha256:...\n" +
 		"#   COMMIT_SHA        the commit the image was built from\n" +
-		"# It answers once the deploy is live, and fails the step when it is not.\n" +
+		"# It waits for the deploy and fails the step unless the new version is live (the answer is 200) or runs as\n" +
+		"# the canary you asked for, which then waits for your promote.\n" +
 		deployCommand(target, "$COMMIT_SHA") + "\n"
 }

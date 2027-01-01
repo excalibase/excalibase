@@ -43,13 +43,13 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 		}
 		body, err := content.FetchAll(ctx, repo, desc)
 		if err != nil {
-			return nil, classify(image, err)
+			return nil, r.classify(image, err)
 		}
 		return body, nil
 	}
 	top, err := repo.Resolve(ctx, reference)
 	if err != nil {
-		return Declared{}, "", classify(image, err)
+		return Declared{}, "", r.classify(image, err)
 	}
 	manifests, err := linuxManifests(top, fetch, image)
 	if err != nil {
