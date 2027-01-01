@@ -938,7 +938,7 @@ var (
 	ErrBackupsNotPendingDelete = errors.New("project is not pending backup deletion; deprovision it with confirmDeleteBackups first")
 	// ErrDeletionProtected is returned when the project opted out of being
 	// deleted. Nothing is torn down.
-	ErrDeletionProtected = errors.New("deletion protection is enabled")
+	ErrDeletionProtected = storage.ErrDeletionProtected
 	// ErrProjectDeleting is returned when a project under teardown is asked
 	// to serve as a live project.
 	ErrProjectDeleting = errors.New("project is being deleted")

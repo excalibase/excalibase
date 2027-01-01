@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -36,12 +38,13 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 		return false, fmt.Errorf("lock the org before a deletion claim: %w", err)
 	}
 	var status, orgID string
-	var recorded, replica bool
+	var recorded, replica, protected bool
 	var lastMoved time.Time
 	err = tx.QueryRow(`
-		SELECT status, deletion_delete_backups, COALESCE(updated_at, created_at, to_timestamp(0)), kind = 'READ_REPLICA', COALESCE(org_id, '')
+		SELECT status, deletion_delete_backups, COALESCE(updated_at, created_at, to_timestamp(0)), kind = 'READ_REPLICA', COALESCE(org_id, ''),
+		       COALESCE(deletion_protection, false)
 		FROM database_instances WHERE project_id = $1 FOR UPDATE`,
-		projectID).Scan(&status, &recorded, &lastMoved, &replica, &orgID)
+		projectID).Scan(&status, &recorded, &lastMoved, &replica, &orgID, &protected)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, storage.ErrProjectNotFound
 	}
@@ -52,6 +55,9 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 		return false, fmt.Errorf("%w: %s is %s", storage.ErrProjectStatusChanged, projectID, status)
 	}
 	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
+		return false, err
+	}
+	if err := storage.CheckNotProtected(projectID, status, protected); err != nil {
 		return false, err
 	}
 	if err := refuseDeletionClaim(tx, projectID); err != nil {
@@ -78,4 +84,60 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 		s.sampleStepOrLater(ctx, tx, orgID)
 	}
 	return effective, tx.Commit()
+}
+
+var _ storage.DeletionRequestRecorder = (*Store)(nil)
+
+// RecordDeletionRequest writes the request alone, so protection turned on since the row was read stays on and refuses
+// it. See storage.DeletionRequestRecorder.
+func (s *Store) RecordDeletionRequest(inst *domain.DatabaseInstance) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin deletion request: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := refuseProtectedRow(context.Background(), tx, inst.ProjectID); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`
+		UPDATE database_instances
+		SET deletion_scheduled_at = $2, deletion_delete_backups = $3, pause_backup_id = $4, pause_backup_at = $5
+		WHERE project_id = $1 AND status = $6 AND status <> ALL($7)`,
+		inst.ProjectID, inst.DeletionScheduledAt, inst.DeletionDeleteBackups, inst.PauseBackupID,
+		flexTimePtr(inst.PauseBackupAt), inst.Status, pq.Array(deletionStatuses))
+	if err != nil {
+		return fmt.Errorf("record deletion request: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return explainRefusedUpdate(tx, inst.ProjectID, inst.Status)
+	}
+	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// refuseProtectedRow locks the row and refuses a deletion of a protected project that is not scheduled yet. The lock
+// makes the two clicks one after the other: either the protection stands and is seen here, or its write finds another
+// status.
+func refuseProtectedRow(ctx context.Context, tx *sql.Tx, projectID string) error {
+	var status string
+	var protected bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT status, COALESCE(deletion_protection, false) FROM database_instances WHERE project_id = $1 FOR UPDATE`,
+		projectID).Scan(&status, &protected)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // the write that follows says so
+	}
+	if err != nil {
+		return fmt.Errorf("read the protection of %s: %w", projectID, err)
+	}
+	if status == string(domain.StatusPendingDeletion) {
+		return nil
+	}
+	return storage.CheckNotProtected(projectID, status, protected)
 }

@@ -67,6 +67,9 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before scheduling a deletion: %w", err)
 	}
+	if err := refuseProtectedRow(ctx, tx, projectID); err != nil {
+		return err
+	}
 	stopped, err := stoppedForDeletion(ctx, tx, projectID)
 	if err != nil || stopped {
 		return err
@@ -98,6 +101,9 @@ func guardPauseForDeletion(ctx context.Context, tx *sql.Tx, projectID string) er
 	}
 	underWay, err := stoppedForDeletion(ctx, tx, projectID)
 	if err != nil || underWay {
+		return err
+	}
+	if err := refuseProtectedRow(ctx, tx, projectID); err != nil {
 		return err
 	}
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)

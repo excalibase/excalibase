@@ -60,6 +60,9 @@ func (s *ProvisioningService) recordDeletionRequest(projectID string, opts Depro
 	inst.DeletionScheduledAt = &at
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
 	recordLastBackupChoice(inst, opts.WithoutLastBackup)
+	if narrow, ok := s.store.(storage.DeletionRequestRecorder); ok {
+		return narrow.RecordDeletionRequest(inst)
+	}
 	return s.store.UpdateIfStatus(inst, inst.Status)
 }
 

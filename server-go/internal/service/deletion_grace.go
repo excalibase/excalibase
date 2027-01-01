@@ -355,7 +355,7 @@ func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, in
 }
 
 func deletionStopError(err error) error {
-	if errors.Is(err, ErrDeletionStopFailed) {
+	if errors.Is(err, ErrDeletionStopFailed) || errors.Is(err, ErrDeletionProtected) {
 		return err
 	}
 	// A sibling added meanwhile refused the stop before anything stopped: the caller is told which, as is.
