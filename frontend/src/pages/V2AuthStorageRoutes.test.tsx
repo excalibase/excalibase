@@ -26,13 +26,16 @@ function renderAt(path: string) {
   );
 }
 
+// The page's own file is loaded before the wait for its heading starts. Loading it (its first compile) is part of
+// the test's time, not of findBy's: on a busy machine it alone took longer than one wait.
 describe('v2 auth and storage routes', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test.each([
-    ['/project/p1/auth/users', 'Users'],
-    ['/project/p1/storage', 'Storage'],
-  ])('%s: the page on the canvas', async (path, heading) => {
+    ['/project/p1/auth/users', 'Users', () => import('../components/auth/v2/AuthUsersV2')],
+    ['/project/p1/storage', 'Storage', () => import('../components/storage/v2/StorageV2')],
+  ])('%s: the page on the canvas', async (path, heading, load) => {
+    await load();
     renderAt(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });

@@ -33,15 +33,18 @@ function renderAt(path: string) {
   );
 }
 
-const CASES: [string, string][] = [
-  ['/provision', 'New project'],
-  ['/project/p1/sites/new', 'New site'],
+// The page's own file is loaded before the wait for its heading starts. Loading it (its first compile) is part of
+// the test's time, not of findBy's: on a busy machine it alone took longer than one wait.
+const CASES: [string, string, () => Promise<unknown>][] = [
+  ['/provision', 'New project', () => import('../components/create/v2/NewProjectV2')],
+  ['/project/p1/sites/new', 'New site', () => import('../components/create/v2/NewSiteV2')],
 ];
 
 describe('v2 create form routes', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test.each(CASES)('%s: the page on the canvas', async (path, heading) => {
+  test.each(CASES)('%s: the page on the canvas', async (path, heading, load) => {
+    await load();
     renderAt(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });

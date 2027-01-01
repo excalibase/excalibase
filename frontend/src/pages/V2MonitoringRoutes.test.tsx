@@ -45,10 +45,12 @@ function renderAt(path: string, orgRole?: string) {
   );
 }
 
-const CASES: [string, string][] = [
-  ['/project/p1/auth/settings', 'Auth settings'],
-  ['/project/p1/monitoring/logs', 'Logs'],
-  ['/project/p1/monitoring/slow-queries', 'Slow queries'],
+// The page's own file is loaded before the wait for its heading starts. Loading it (its first compile) is part of
+// the test's time, not of findBy's: on a busy machine it alone took longer than one wait.
+const CASES: [string, string, () => Promise<unknown>][] = [
+  ['/project/p1/auth/settings', 'Auth settings', () => import('../components/auth/v2/AuthSettingsV2')],
+  ['/project/p1/monitoring/logs', 'Logs', () => import('../components/monitoring/v2/LogsV2')],
+  ['/project/p1/monitoring/slow-queries', 'Slow queries', () => import('../components/monitoring/v2/SlowQueriesV2')],
 ];
 
 describe('v2 auth settings and monitoring routes', () => {
@@ -57,7 +59,8 @@ describe('v2 auth settings and monitoring routes', () => {
     useAuthStore.setState({ user: { id: 'u1', username: 'root', email: 'r@e.test', role: 'platform_admin' }, isAuthenticated: true });
   });
 
-  test.each(CASES)('%s: the page on the canvas', async (path, heading) => {
+  test.each(CASES)('%s: the page on the canvas', async (path, heading, load) => {
+    await load();
     renderAt(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });
