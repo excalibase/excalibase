@@ -283,13 +283,7 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 		return true, nil, err
 	}
 	if inst.NoDatabase {
-		// No database to stop: the grace period keeps the project's files,
-		// stopped apps and settings. An add fills a project without a database, so none stands beside it.
-		if err := s.stopForDeletion(context.WithoutCancel(ctx), projectID); err != nil {
-			s.restoreServing(ctx, projectID)
-			return true, nil, err
-		}
-		scheduled, err := s.markPendingDeletion(ctx, projectID, opts)
+		scheduled, err := s.scheduleWithoutDatabase(ctx, projectID, opts)
 		return true, scheduled, err
 	}
 	if upgrading {
