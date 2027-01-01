@@ -77,12 +77,16 @@ func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 // call that first found the runtime stopped starts it again.
 func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
 	turn := ensureTurn{}
-	return retry.OnError(retry.DefaultRetry, writtenByAnother, func() error {
+	var err error
+	// OnError itself answers nil for a try that its caller's context cut off, so the try's own answer is used.
+	_ = retry.OnError(retry.DefaultRetry, writtenByAnother, func() error {
 		if turn.read && spec.Refresh != nil {
 			spec = spec.Refresh()
 		}
-		return c.ensureDenoRuntime(ctx, namespace, spec, &turn)
+		err = c.ensureDenoRuntime(ctx, namespace, spec, &turn)
+		return err
 	})
+	return err
 }
 
 // ensureTurn is what one call keeps from one attempt to the next.
@@ -136,9 +140,27 @@ func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec D
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Create(ctx, dep, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deno deployment: %w", err)
 	}
-	svc := buildDenoService(namespace, dep.Labels)
+	return c.createDenoService(ctx, namespace, dep)
+}
+
+// createDenoService makes the Service of dep's pods; one that exists is fine.
+func (c *Client) createDenoService(ctx context.Context, namespace string, dep *appsv1.Deployment) error {
+	svc := buildDenoService(namespace, dep.Spec.Selector.MatchLabels)
 	if _, err := c.clientset.CoreV1().Services(namespace).Create(ctx, svc, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deno service: %w", err)
+	}
+	return nil
+}
+
+// completeDenoService makes the Service a start that was cut off after its Deployment never got to. It follows the
+// Deployment's own labels: they name the plan the runtime was made under, and never change (EXC-1543).
+func (c *Client) completeDenoService(ctx context.Context, namespace string, dep *appsv1.Deployment) error {
+	_, err := c.clientset.CoreV1().Services(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return c.createDenoService(ctx, namespace, dep)
+	}
+	if err != nil {
+		return fmt.Errorf("read deno service: %w", err)
 	}
 	return nil
 }
@@ -166,6 +188,9 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 		return err
 	}
 	if err := c.applyDenoRuntimeSecret(ctx, namespace, spec.RuntimeSecret); err != nil {
+		return err
+	}
+	if err := c.completeDenoService(ctx, namespace, dep); err != nil {
 		return err
 	}
 	want := workerAllowedHosts(spec)
