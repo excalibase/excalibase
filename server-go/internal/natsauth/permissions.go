@@ -33,6 +33,8 @@ const (
 	subjectPoliciesAll = "policies.>"
 	// subjectSigningKeysChanged tells auth to reload its signing keys now (EXC-17).
 	subjectSigningKeysChanged = "signing-keys.changed"
+	// subjectWorkChanged tells the other servers of ours that a project's job was saved (EXC-1479).
+	subjectWorkChanged = "work.changed"
 
 	subjectJSInfo        = "$JS.API.INFO"
 	subjectJSStreamAll   = "$JS.API.STREAM.>"
@@ -138,7 +140,9 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 		// Control plane: announces policy changes and provisions the
 		// shared CDC stream. Reads no tenant traffic.
 		return withInbox(principal, Permissions{
-			Publish: []string{subjectPoliciesAll, subjectSigningKeysChanged, subjectJSInfo, subjectJSStreamAll},
+			Publish: []string{subjectPoliciesAll, subjectSigningKeysChanged, subjectWorkChanged, subjectJSInfo, subjectJSStreamAll},
+			// The queue: a server tells the others that there is work (EXC-1479).
+			Subscribe: []string{subjectWorkChanged},
 		}), nil
 	}
 

@@ -239,6 +239,7 @@ var catalogue = []Action{
 	PlatformHandOverOrg,
 	PlatformIsolateDatabase,
 	PlatformManageNotices,
+	PlatformManageQueue,
 	PlatformManageSSOProviders,
 	PlatformManageServiceAccounts,
 	PlatformManageSetup,

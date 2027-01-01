@@ -303,6 +303,7 @@ const (
 	PlatformHandOverOrg              Action = "platform:HandOverOrg"
 	PlatformIsolateDatabase          Action = "platform:IsolateDatabase"
 	PlatformManageNotices            Action = "platform:ManageNotices"
+	PlatformManageQueue              Action = "platform:ManageQueue"
 	PlatformManageSSOProviders       Action = "platform:ManageSSOProviders"
 	PlatformManageServiceAccounts    Action = "platform:ManageServiceAccounts"
 	PlatformManageSetup              Action = "platform:ManageSetup"

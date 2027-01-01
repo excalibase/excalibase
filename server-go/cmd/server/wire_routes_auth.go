@@ -144,6 +144,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
 		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
+		if d.adminQueueHandler != nil {
+			r.Route("/queue", func(r chi.Router) { d.adminQueueHandler.Routes(r) })
+		}
 		if d.dbIsolationHandler != nil {
 			r.Route("/db-isolation", func(r chi.Router) { d.dbIsolationHandler.Routes(r) })
 		}

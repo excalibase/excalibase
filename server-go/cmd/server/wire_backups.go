@@ -36,6 +36,7 @@ func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.Provi
 	provSvc.SetRestoreAlerter(alerter)
 	provSvc.SetRestoreWriteResumer(backupSvc.ResumeWrites)
 	provSvc.SetRestoreOpeningFinisher(backupSvc.FinishOpening, backupSvc.BackUpOpened, observers...)
+	backupSvc.SetRemovalGate(removalGateOf(provSvc))
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
 		Projects:  provSvc,
 		Instances: store,

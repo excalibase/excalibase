@@ -291,7 +291,7 @@ func runServer(cfg config.AppConfig) {
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
 	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
-	defer startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)()
+	defer releaseAll(startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler), startQueue(cfg, sqlStore, queueParts{lifecycleClaimer, policyPub, k8sClient, vc, provSvc, deps}))()
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
@@ -490,8 +490,8 @@ type handlerDeps struct {
 	adminConsoleHandler *handler.AdminConsoleHandler
 	// adminAnalyticsHandler is the read-only numbers behind the console's analytics tabs (EXC-898).
 	adminAnalyticsHandler *handler.AdminAnalyticsHandler
-	// adminNetworkHandler is the Network tab's attack view (EXC-924).
-	adminNetworkHandler *handler.AdminNetworkHandler
+	adminNetworkHandler   *handler.AdminNetworkHandler // the Network tab's attack view (EXC-924)
+	adminQueueHandler     *handler.AdminQueueHandler   // nil without the queue's table (EXC-1479)
 	// dbIsolationHandler is the admin's isolate / restore of a database under attack (EXC-921).
 	dbIsolationHandler *handler.AdminDBIsolationHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).

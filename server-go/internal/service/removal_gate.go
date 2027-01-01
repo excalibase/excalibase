@@ -28,3 +28,11 @@ func (g RemovalGate) mayRemove(ctx context.Context) bool {
 
 // SetRemovalGate wires the gate of the service's own passes.
 func (s *ProvisioningService) SetRemovalGate(gate RemovalGate) { s.older = gate }
+
+// RemovalGate is the same gate, for the sweeps beside the service.
+func (s *ProvisioningService) RemovalGate() RemovalGate {
+	if s == nil {
+		return nil // a server wired without it removes nothing
+	}
+	return s.older
+}

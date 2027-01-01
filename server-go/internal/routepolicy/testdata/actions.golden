@@ -43,6 +43,10 @@ DELETE	/api/admin/orgs/{orgId}	platform:DeleteOrg	platform:manage_orgs
 GET	/api/admin/projects	platform:ReadOperations	platform:view_any
 DELETE	/api/admin/projects/{projectId}	platform:DeleteProject	platform:delete
 POST	/api/admin/projects/{projectId}/finish-teardown	platform:DeleteProject	platform:delete
+GET	/api/admin/queue/	platform:ReadConsole	platform:manage_orgs
+POST	/api/admin/queue/accept	platform:ManageQueue	platform:manage_orgs
+POST	/api/admin/queue/{projectId}/hold	platform:ManageQueue	platform:manage_orgs
+POST	/api/admin/queue/{projectId}/start	platform:ManageQueue	platform:manage_orgs
 GET	/api/admin/service-accounts/	platform:ManageServiceAccounts	platform:manage_users
 POST	/api/admin/service-accounts/	platform:ManageServiceAccounts	platform:manage_users
 DELETE	/api/admin/service-accounts/{name}	platform:ManageServiceAccounts	platform:manage_users

@@ -46,6 +46,7 @@ func wireMajorUpgrades(cfg config.AppConfig, sqlStore storage.PlatformStore, d m
 		Engines:   majorUpgradeEngines(d, archives),
 		Backups:   func(inst *domain.DatabaseInstance) bool { return backupStoreFor(d.backupSvc, inst) },
 		Observers: d.observers,
+		Older:     removalGateOf(d.provSvc),
 	})
 	svc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, d.store, sqlStore))
 	deps.majorUpgradeHandler = handler.NewMajorUpgradeHandler(svc, sqlStore)
