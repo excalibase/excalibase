@@ -99,10 +99,15 @@ func appDatabasesFor(cfg config.AppConfig, store storage.InstanceStore) *service
 }
 
 // newAppEnvResolver resolves app variables, and a reference may name any database appDatabasesFor gives.
-func newAppEnvResolver(cfg config.AppConfig, vc vaultclient.VaultClient, store storage.InstanceStore) (*service.AppEnvResolver, *service.AppDatabases) {
+// With a cluster to read from, an app also gets the authority of its databases' certificates; the resolver
+// itself leaves out a single host's database, which has none.
+func newAppEnvResolver(cfg config.AppConfig, vc vaultclient.VaultClient, store storage.InstanceStore, kube k8s.KubeClient) (*service.AppEnvResolver, *service.AppDatabases) {
 	resolver := service.NewAppEnvResolver(vc, store)
 	resolver.SetFeatures(cfg.Features())
 	databases := appDatabasesFor(cfg, store)
 	resolver.SetAppDatabases(databases)
+	if kube != nil {
+		resolver.SetDatabaseCAs(kube)
+	}
 	return resolver, databases
 }

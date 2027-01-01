@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/opencontainers/go-digest"
@@ -19,10 +20,12 @@ const maxImageDocument = 4 << 20
 // maxIndexEntries bounds the Linux images one index may make a deploy read.
 const maxIndexEntries = 16
 
-// Declared is what an image says of itself that a deploy uses: its VOLUME paths and the TCP ports it EXPOSEs, sorted.
+// Declared is what an image says of itself that a deploy uses: its VOLUME paths, the TCP ports it EXPOSEs
+// and the names of the variables it sets (never their values), sorted.
 type Declared struct {
 	Volumes []string
 	Ports   []int32
+	Env     []string
 }
 
 // Volumes reads the VOLUME paths and the ports an image declares, and the digest of the image they were
@@ -55,25 +58,26 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 	if err != nil {
 		return Declared{}, "", err
 	}
-	union, ports := map[string]bool{}, map[string]bool{}
+	union, ports, env := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, manifest := range manifests {
 		raw, err := fetch(manifest.Config)
 		if err != nil {
 			return Declared{}, "", err
 		}
-		if err := addDeclared(raw, union, ports); err != nil {
+		if err := addDeclared(raw, union, ports, env); err != nil {
 			return Declared{}, "", fmt.Errorf("%w: %s has a config that cannot be read", ErrUnusable, image)
 		}
 	}
-	return Declared{Volumes: slices.Sorted(maps.Keys(union)), Ports: apphost.ExposedPorts(ports)}, top.Digest.String(), nil
+	return Declared{Volumes: slices.Sorted(maps.Keys(union)), Ports: apphost.ExposedPorts(ports), Env: slices.Sorted(maps.Keys(env))}, top.Digest.String(), nil
 }
 
 // addDeclared adds what one image's config declares.
-func addDeclared(raw []byte, volumes, ports map[string]bool) error {
+func addDeclared(raw []byte, volumes, ports, env map[string]bool) error {
 	var config struct {
 		Config struct {
 			Volumes      map[string]json.RawMessage `json:"Volumes"`
 			ExposedPorts map[string]json.RawMessage `json:"ExposedPorts"`
+			Env          []string                   `json:"Env"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
@@ -84,6 +88,10 @@ func addDeclared(raw []byte, volumes, ports map[string]bool) error {
 	}
 	for port := range config.Config.ExposedPorts {
 		ports[port] = true
+	}
+	for _, variable := range config.Config.Env {
+		name, _, _ := strings.Cut(variable, "=")
+		env[name] = true
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 type fakeVolumeReader struct {
 	volumes []string
 	ports   []int32
+	env     []string
 	digest  string
 	err     error
 	asked   []string
@@ -22,7 +23,7 @@ type fakeVolumeReader struct {
 
 func (f *fakeVolumeReader) Volumes(_ context.Context, image string, _ *apphost.RegistryCredential) (imagedigest.Declared, string, error) {
 	f.asked = append(f.asked, image)
-	return imagedigest.Declared{Volumes: f.volumes, Ports: f.ports}, f.digest, f.err
+	return imagedigest.Declared{Volumes: f.volumes, Ports: f.ports, Env: f.env}, f.digest, f.err
 }
 
 // EXC-732: the image's VOLUME paths are read when it deploys and each becomes a capped emptyDir.

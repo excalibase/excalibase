@@ -534,6 +534,10 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 		return nil, err
 	}
 	render.ImageVolumes = declared.Volumes
+	// A version that served comes back even where the authority cannot be read now.
+	if render.DatabaseCA = databaseCAOptions(declared, readDigest); render.DatabaseCA != nil {
+		render.DatabaseCA.Optional = true
+	}
 	if readDigest != "" && !strings.Contains(cfg.Image, "@") {
 		target.Image = apphost.PinImage(cfg.Image, readDigest)
 	}

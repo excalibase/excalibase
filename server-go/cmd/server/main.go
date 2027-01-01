@@ -715,7 +715,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	metricsSvc := service.NewMetricsService(store, k8sClient, cfg.StoragePath)
 	metricsSvc.SetTierLimits(provSvc.TierConfig)
 	appRuntime := appRuntimeFor(k8sClient, a.singleHostApps)
-	appEnv, appDatabases := newAppEnvResolver(cfg, vc, store)
+	appEnv, appDatabases := newAppEnvResolver(cfg, vc, store, k8sClient)
 	appDeploySvc := service.NewAppDeployService(
 		apphost.NewPostgresAppStore(sqlStore.DB()), apphost.NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore)),
 		appRuntime, store, appEnv, appRenderOptions(cfg))

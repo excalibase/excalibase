@@ -165,9 +165,7 @@ func (w *AppWorkload) IntoSlot(slot AppSlot) (*AppWorkload, error) {
 	if w.EnvSecret != nil {
 		out.EnvSecret = w.EnvSecret.DeepCopy()
 		out.EnvSecret.Name = name + appEnvSecretSuffix
-		for i := range pod.Containers {
-			renameSecretRefs(pod.Containers[i].Env, w.EnvSecret.Name, out.EnvSecret.Name)
-		}
+		renamePodSecret(pod, w.EnvSecret.Name, out.EnvSecret.Name)
 	}
 	if w.PullSecret != nil {
 		out.PullSecret = w.PullSecret.DeepCopy()
@@ -179,14 +177,6 @@ func (w *AppWorkload) IntoSlot(slot AppSlot) (*AppWorkload, error) {
 		}
 	}
 	return &out, nil
-}
-
-func renameSecretRefs(env []corev1.EnvVar, from, to string) {
-	for i := range env {
-		if ref := env[i].ValueFrom; ref != nil && ref.SecretKeyRef != nil && ref.SecretKeyRef.Name == from {
-			ref.SecretKeyRef.Name = to
-		}
-	}
 }
 
 // AdoptBlueSlot brings an app made before slots into the two-slot model: its pods get the slot label

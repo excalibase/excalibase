@@ -96,12 +96,7 @@ func preDeployJob(namespace string, workload *AppWorkload, timeout time.Duration
 	env := copySecret(workload.EnvSecret, name+"-env")
 	pull := copySecret(workload.PullSecret, name+"-pull")
 	if env != nil {
-		for i := range container.Env {
-			if ref := container.Env[i].ValueFrom; ref != nil && ref.SecretKeyRef != nil && ref.SecretKeyRef.Name == workload.EnvSecret.Name {
-				container.Env[i].ValueFrom = &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: env.Name}, Key: ref.SecretKeyRef.Key}}
-			}
-		}
+		renamePodSecret(pod, workload.EnvSecret.Name, env.Name)
 	}
 	if pull != nil {
 		pod.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pull.Name}}

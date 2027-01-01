@@ -490,7 +490,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	render.ImageVolumes, deploy.ImagePorts = declared.Volumes, declared.Ports
+	render.ImageVolumes, deploy.ImagePorts, render.DatabaseCA = declared.Volumes, declared.Ports, databaseCAOptions(declared, readDigest)
 	if readDigest != "" && !strings.Contains(cfg.Image, "@") {
 		target.Image = apphost.PinImage(cfg.Image, readDigest)
 	}
