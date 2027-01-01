@@ -74,15 +74,19 @@ func ofTheCustomer(event string) bool {
 	return strings.HasPrefix(event, "S@") || strings.HasPrefix(event, "app-")
 }
 
-func firstThenB(event string) string { return event + " b:" + event }
-func bThenFirst(event string) string { return "b:" + event + " " + event }
+// markOfB stands before an event of the second database. It has a name because the check of the image names takes
+// such a text with a plus behind it for an image.
+const markOfB = "b:"
+
+func firstThenB(event string) string { return event + " " + markOfB + event }
+func bThenFirst(event string) string { return markOfB + event + " " + event }
 
 func swapped(event string) string {
-	if first, isB := strings.CutPrefix(event, "b:"); isB {
+	if first, isB := strings.CutPrefix(event, markOfB); isB {
 		return first
 	}
 	if strings.Contains(event, ":") {
 		return event
 	}
-	return "b:" + event
+	return markOfB + event
 }
