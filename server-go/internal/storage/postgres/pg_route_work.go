@@ -284,9 +284,10 @@ func (s *Store) ExtendRoute(ctx context.Context, job storage.RouteJob, lease tim
 		WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp()`, job.ProjectID, job.Owner, lease.Seconds())
 }
 
-// Numbers reads the highest number given out and the highest one noted outside.
+// Numbers reads the highest number given out and the highest one noted outside. A sequence nobody has asked yet says 1,
+// as it does after its first number: it has given out none.
 func (s *Store) Numbers(ctx context.Context) (last, noted int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT (SELECT last_value FROM route_number), (SELECT number FROM route_noted)`).Scan(&last, &noted)
+	err = s.db.QueryRowContext(ctx, `SELECT (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM route_number), (SELECT number FROM route_noted)`).Scan(&last, &noted)
 	return last, noted, err
 }
 

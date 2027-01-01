@@ -21,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/duework"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
+	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
@@ -264,6 +265,40 @@ func TestACreateIsNotTakenBackWhileTheDatabaseIsOlder(t *testing.T) {
 	}
 	r.accept(note)
 	r.wait("p", "FAILED")
+}
+
+// The note outside outlives our database. Beside a new, empty one it stops nothing while the queue was never used, and
+// it does after one job: that job may be lost.
+func TestANewDatabaseBesideTheNoteOfAnUnusedQueueIsNotOlder(t *testing.T) {
+	ctx := context.Background()
+	note := fileWitness(filepath.Join(t.TempDir(), "seen"))
+	older := func(store *postgres.Store) bool {
+		t.Helper()
+		gate := &duework.Gate{Store: store, Witness: note}
+		older, err := gate.Older(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return older
+	}
+	first := pgstore.New(t)
+	if older(first) || older(first) {
+		t.Fatal("the first database is older than its own note")
+	}
+	if seen, err := note.Seen(ctx); err != nil || seen != 0 {
+		t.Errorf("noted %d, %v, before any job; want 0", seen, err)
+	}
+	second := newRig(t)
+	if older(second.store) {
+		t.Fatal("a new database is older than the note of a queue nobody used")
+	}
+	second.put("p", "o", "delete", nil, "close")
+	if older(second.store) {
+		t.Fatal("older than its own first job")
+	}
+	if !older(pgstore.New(t)) {
+		t.Error("the one job is lost and nobody noticed")
+	}
 }
 
 type deafWitness struct{}
