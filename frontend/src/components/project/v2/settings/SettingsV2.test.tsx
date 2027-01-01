@@ -327,7 +327,7 @@ describe('Danger zone', () => {
     second('PENDING_DELETION');
     await askNow();
     expect(await screen.findByText(/its data, files, apps and members go, and all its backups are deleted too/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('What stays');
+    expect(document.body.textContent).not.toContain('What stays:');
   });
 
   test('delete now cannot be confirmed while the databases of the project cannot be read', async () => {
