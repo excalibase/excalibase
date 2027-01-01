@@ -23,12 +23,9 @@ func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string, the
 	}
 	// With the plan budget on, the growth the change causes is admitted under the org lock first:
 	// a paused database that resumes takes its CPU and memory back.
+	var sampled string
 	if s.budget.Active(ctx) {
-		orgID, err := projectOrg(tx, inst.ProjectID)
-		if err != nil {
-			return err
-		}
-		if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil {
+		if sampled, err = s.admitUpdate(ctx, tx, inst, expectedStatus); err != nil {
 			return err
 		}
 	}
@@ -43,5 +40,36 @@ func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string, the
 	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
 		return err
 	}
+	if sampled != "" {
+		s.sampleInStep(ctx, tx, sampled)
+	}
 	return tx.Commit()
+}
+
+// admitUpdate admits the growth of an update under the org lock. It names the org when the write changes the status and
+// the org is to be sampled after it.
+func (s *Store) admitUpdate(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance, expectedStatus string) (sampled string, err error) {
+	orgID, err := projectOrg(tx, inst.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	samples := s.samplesSteps(ctx, orgID)
+	if samples {
+		if err := lockOrgProjectSlots(ctx, tx, orgID); err != nil {
+			return "", fmt.Errorf("lock the org before a project update: %w", err)
+		}
+	}
+	if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil || !samples {
+		return "", err
+	}
+	status := expectedStatus
+	if status == "" {
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM database_instances WHERE project_id = $1`, inst.ProjectID).Scan(&status); err != nil {
+			return "", fmt.Errorf("read the status before a project update: %w", err)
+		}
+	}
+	if status == inst.Status {
+		return "", nil
+	}
+	return orgID, nil
 }

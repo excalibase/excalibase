@@ -30,16 +30,18 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 		return false, fmt.Errorf("begin deletion claim: %w", err)
 	}
 	defer tx.Rollback()
-	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
+	ctx := context.Background()
+	samples := s.budget.Observes(ctx)
+	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return false, fmt.Errorf("lock the org before a deletion claim: %w", err)
 	}
-	var status string
+	var status, orgID string
 	var recorded, replica bool
 	var lastMoved time.Time
 	err = tx.QueryRow(`
-		SELECT status, deletion_delete_backups, COALESCE(updated_at, created_at, to_timestamp(0)), kind = 'READ_REPLICA'
+		SELECT status, deletion_delete_backups, COALESCE(updated_at, created_at, to_timestamp(0)), kind = 'READ_REPLICA', COALESCE(org_id, '')
 		FROM database_instances WHERE project_id = $1 FOR UPDATE`,
-		projectID).Scan(&status, &recorded, &lastMoved, &replica)
+		projectID).Scan(&status, &recorded, &lastMoved, &replica, &orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, storage.ErrProjectNotFound
 	}
@@ -71,6 +73,9 @@ func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []s
 	}
 	if err := mirrorContainer(tx, projectID); err != nil {
 		return false, err
+	}
+	if samples && orgID != "" && status != string(domain.StatusDeleting) {
+		s.sampleStepOrLater(ctx, tx, orgID)
 	}
 	return effective, tx.Commit()
 }
