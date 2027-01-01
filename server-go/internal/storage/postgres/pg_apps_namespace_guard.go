@@ -87,12 +87,14 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
 }
 
+const stoppedForDeletionSQL = `SELECT (d.status = ANY($3) OR ` + bareRecordingSQL + `) AND COALESCE(d.pause_reason, '') = $2 FROM database_instances d WHERE d.project_id = $1`
+
 // stoppedForDeletion reports whether the row is already stopped for its deletion: its recorded pause says so. The
 // recording was admitted by the guard; refusing the schedule now would leave it paused with nothing scheduled. The
 // claim at the end of the grace period decides again, and refuses while a sibling stays.
 func stoppedForDeletion(ctx context.Context, tx *sql.Tx, projectID string) (bool, error) {
 	var stopped bool
-	err := tx.QueryRowContext(ctx, `SELECT (d.status = ANY($3) OR `+bareRecordingSQL+`) AND COALESCE(d.pause_reason, '') = $2 FROM database_instances d WHERE d.project_id = $1`,
+	err := tx.QueryRowContext(ctx, stoppedForDeletionSQL, // NOSONAR: a constant statement, the values are bound
 		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&stopped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -227,17 +229,19 @@ func refuseAppsNamespaceWithSiblings(q execQuerier, projectID string, decided, g
 	return &storage.AppsNamespaceHeldError{ProjectID: projectID, HeldBy: sibling}
 }
 
+const appsDatabaseLeavesSQL = `
+		SELECT EXISTS (
+			SELECT 1 FROM database_instances d
+			JOIN projects p ON p.id = d.container_id AND p.namespace = d.namespace
+			WHERE d.container_id = $1
+			  AND (d.status = ANY($2) OR (d.pause_reason = $3 AND (d.status = ANY($4) OR ` + bareRecordingSQL + `))))`
+
 // refuseWhileAppsDatabaseLeaves refuses an add to a container whose own-namespace database is on its way
 // out: scheduled, being deleted, or recorded for a deletion that has not been scheduled yet. The
 // namespace the project's apps run in goes with it. The caller holds the org lock.
 func refuseWhileAppsDatabaseLeaves(ctx context.Context, tx *sql.Tx, containerID string) error {
 	var leaving bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM database_instances d
-			JOIN projects p ON p.id = d.container_id AND p.namespace = d.namespace
-			WHERE d.container_id = $1
-			  AND (d.status = ANY($2) OR (d.pause_reason = $3 AND (d.status = ANY($4) OR `+bareRecordingSQL+`))))`,
+	err := tx.QueryRowContext(ctx, appsDatabaseLeavesSQL, // NOSONAR: a constant statement, the values are bound
 		containerID, pq.Array(leavingStatuses), pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&leaving)
 	if err != nil {
 		return fmt.Errorf("check the project's own database: %w", err)

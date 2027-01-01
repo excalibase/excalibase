@@ -148,7 +148,9 @@ func (s *ProvisioningService) holdBareDeletion(ctx context.Context, projectID st
 	inst, err := foundProject(s.store, projectID)
 	if err != nil || !bareDeletionRecorded(inst) {
 		release()
-		return nil, func() {}, err
+		return nil, func() {
+			// Empty on purpose: the lease was given back just above, so the caller has nothing to release.
+		}, err
 	}
 	return inst, release, nil
 }
