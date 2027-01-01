@@ -34,6 +34,16 @@ func (f *FileNote) Seen(context.Context) (int64, error) {
 	return number, nil
 }
 
+// MayWrite tries a file beside the note, which stays as it is.
+func (f *FileNote) MayWrite(context.Context) error {
+	try, err := os.CreateTemp(filepath.Dir(f.Path), ".queue-note-*")
+	if err != nil {
+		return fmt.Errorf("write beside the queue's note: %w", err)
+	}
+	_, err = try.WriteString("0")
+	return errors.Join(err, try.Close(), os.Remove(try.Name()))
+}
+
 // Raise writes the number unless a higher one stands there: a new file first, then its name, so a full disk or a crash
 // leaves the old one whole.
 func (f *FileNote) Raise(ctx context.Context, number int64) error {

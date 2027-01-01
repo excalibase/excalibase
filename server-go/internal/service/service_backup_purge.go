@@ -51,7 +51,7 @@ func NewServiceBackupPurger(store storage.RetainedServiceBackupStore, remover Se
 // PurgeDue works through one batch of due records and returns how many it purged. Every failure is
 // returned together; one backup failing never stops the others, and is held back for a while.
 func (p *ServiceBackupPurger) PurgeDue(ctx context.Context) (int, error) {
-	if !p.Older.mayRemove(ctx) {
+	if p.Older.mayRemove(ctx) != nil {
 		return 0, nil
 	}
 	due, err := p.store.DueRetainedServiceBackups(ctx, serviceBackupPurgeBatch)

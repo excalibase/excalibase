@@ -910,7 +910,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))
 	provSvc.SetSitePurger(sitesSvc)
 	provSvc.SetSiteRouter(sitesSvc)
-	appRegistry := appRegistryPartsAt(cfg, sqlStore, store, internalRegistry, a.singleHostApps)
+	appRegistry := appRegistryPartsAt(cfg, sqlStore, store, internalRegistry, a.singleHostApps).asking(removalGateOf(provSvc))
 	builds := newSiteBuilds(siteBuildArgs{cfg: cfg, sqlStore: sqlStore, kube: k8sClient, vault: vc, sites: sitesSvc,
 		limits:  service.NewSiteBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 		members: tokenStanding, docker: a.dockerClient,

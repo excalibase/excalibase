@@ -70,3 +70,50 @@ func TestAQueuesNoteThatCannotBeReadIsNeverMissing(t *testing.T) {
 		t.Error("forbidden counts as written")
 	}
 }
+
+// isATry says whether the request asks the cluster to change nothing.
+func isATry(action clienttesting.Action) bool {
+	var dry []string
+	switch a := action.(type) {
+	case clienttesting.CreateActionImpl:
+		dry = a.CreateOptions.DryRun
+	case clienttesting.UpdateActionImpl:
+		dry = a.UpdateOptions.DryRun
+	}
+	return len(dry) == 1 && dry[0] == metav1.DryRunAll
+}
+
+// The try at the start asks for both rights, to make the note and to change it, and does neither.
+func TestTheTryToWriteTheNoteChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		verb    string
+		answer  error
+		refused bool
+	}{
+		"all well":              {verb: "none"},
+		"may not make it":       {"create", apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, QueueNoteName, errors.New("no right")), true},
+		"may not change it":     {"update", apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, QueueNoteName, errors.New("no right")), true},
+		"it is there already":   {"create", apierrors.NewAlreadyExists(schema.GroupResource{Resource: "configmaps"}, QueueNoteName), false},
+		"it is not there":       {"update", apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, QueueNoteName), false},
+		"another just wrote it": {"update", apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, QueueNoteName, errors.New("changed")), false},
+	} {
+		client, tried := fake.NewClientset(), 0
+		client.PrependReactor("*", "configmaps", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			if tried++; !isATry(action) {
+				t.Errorf("%s: %s is no try", name, action.GetVerb())
+			}
+			if action.GetVerb() == c.verb {
+				return true, nil, c.answer
+			}
+			return true, &corev1.ConfigMap{}, nil
+		})
+		err := QueueNote{Client: client, Namespace: "ours", Missing: -1}.MayWrite(ctx)
+		if (err != nil) != c.refused || apierrors.IsForbidden(err) != c.refused {
+			t.Errorf("%s: %v", name, err)
+		}
+		if want := 2; tried != want && c.verb != "create" {
+			t.Errorf("%s: %d tries", name, tried)
+		}
+	}
+}

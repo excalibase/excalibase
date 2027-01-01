@@ -47,6 +47,19 @@ func parseNote(note *corev1.ConfigMap) (int64, error) {
 	return number, nil
 }
 
+// MayWrite asks the cluster whether we could make the note and change it, without doing either.
+func (n QueueNote) MayWrite(ctx context.Context) error {
+	maps, try := n.Client.CoreV1().ConfigMaps(n.Namespace), []string{metav1.DryRunAll}
+	note := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: QueueNoteName, Namespace: n.Namespace}, Data: map[string]string{queueNoteKey: "0"}}
+	if _, err := maps.Create(ctx, note, metav1.CreateOptions{DryRun: try}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("try to make the queue's note: %w", err)
+	}
+	if _, err := maps.Update(ctx, note, metav1.UpdateOptions{DryRun: try}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		return fmt.Errorf("try to change the queue's note: %w", err)
+	}
+	return nil
+}
+
 // Raise writes the number unless a higher one stands there. Kubernetes refuses the write when another server came first
 // (resourceVersion); then it is read and compared again.
 func (n QueueNote) Raise(ctx context.Context, number int64) error {

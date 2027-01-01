@@ -36,7 +36,7 @@ const endIdleTx = `SET LOCAL idle_in_transaction_session_timeout = '10s'`
 // backup), or one that is being undone, is busy; ChangeRouteTx in the same transaction then changes it. replaces names the
 // open routes it takes the row over from; "*" is all, and only that one (a delete) sees their data, each name as "was.name":
 // a last backup of the job before it is never its own. A job that was taken back beside the queue (takenBack) is nobody's any
-// more: every click begins anew over it. started: the click writes the project's state in this same transaction, or it is not its
+// more: every click of a kind on the queue begins anew over it. started: the click writes the project's state in this same transaction, or it is not its
 // word. Not started, it joined: the state is the job's by now, so the click writes none. It would put a project whose database is
 // gone back among those that can be kept, and it could hide a take-back that is just being written.
 func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replaces ...string) (started bool, err error) {
@@ -367,7 +367,7 @@ func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn
 	return err == nil, err
 }
 
-// lockForDelete locks what a delete of the project removes, an open job first, as every click does, then the database row.
+// lockForDelete locks what a delete of the project removes, an open job first, as every click of a kind on the queue does, then the database row.
 // It answers the row's container.
 func lockForDelete(tx *sql.Tx, projectID string) (container sql.NullString, err error) {
 	// The org first, as an add and a deletion's claim take it.

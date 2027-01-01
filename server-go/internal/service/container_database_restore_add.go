@@ -93,7 +93,7 @@ func requireRestoring(projectID, status string) error {
 // with its backups (an empty copy must not be held), and the reason is left on its project. A load alive on another
 // replica holds its lease and is left alone.
 func (s *ProvisioningService) RecoverInterruptedHeldRestores(ctx context.Context) []string {
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return nil
 	}
 	if s.containers == nil {

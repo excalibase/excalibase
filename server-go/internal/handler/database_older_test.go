@@ -18,15 +18,18 @@ import (
 // Our database is older than the work done, or nobody can say: delete, delete taken back, major upgrade and restore are
 // answered "try again later", and the restore files no job that would fail a minute later.
 func TestARefusalWhileOurDatabaseIsOlderSaysTryAgain(t *testing.T) {
-	refused := fmt.Errorf("claim project p1: %w", service.ErrPlatformDatabaseOlder)
-	for name, answer := range map[string]func(http.ResponseWriter){
-		"delete":            func(w http.ResponseWriter) { writeDeprovisionError(w, refused) },
-		"delete taken back": func(w http.ResponseWriter) { writeCancelDeletionError(w, "p1", refused) },
-		"major upgrade":     func(w http.ResponseWriter) { writeMajorUpgradeError(w, "p1", refused) },
-	} {
-		w := httptest.NewRecorder()
-		if answer(w); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "try again later") {
-			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+	for _, reason := range []error{service.ErrPlatformDatabaseOlder, fmt.Errorf("%w: the cluster does not answer", service.ErrOlderNotKnown)} {
+		refused := fmt.Errorf("claim project p1: %w", reason)
+		for name, answer := range map[string]func(http.ResponseWriter){
+			"delete":                  func(w http.ResponseWriter) { writeDeprovisionError(w, refused) },
+			"delete taken back":       func(w http.ResponseWriter) { writeCancelDeletionError(w, "p1", refused) },
+			"major upgrade":           func(w http.ResponseWriter) { writeMajorUpgradeError(w, "p1", refused) },
+			"retry of a failed build": func(w http.ResponseWriter) { writeRetryError(w, "p1", refused) },
+		} {
+			w := httptest.NewRecorder()
+			if answer(w); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "try again later") || strings.Contains(w.Body.String(), "cluster") {
+				t.Errorf("%s, %v: %d %s", name, reason, w.Code, w.Body)
+			}
 		}
 	}
 	for name, older := range map[string]func(context.Context) (bool, error){

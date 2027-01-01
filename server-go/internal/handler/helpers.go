@@ -112,7 +112,7 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 	if writeIfCountFailed(w, err) {
 		return true
 	}
-	if errors.Is(err, service.ErrPlatformDatabaseOlder) {
+	if errors.Is(err, service.ErrPlatformDatabaseOlder) || errors.Is(err, service.ErrOlderNotKnown) {
 		httpError(w, errNotPossibleNow, http.StatusServiceUnavailable)
 		return true
 	}

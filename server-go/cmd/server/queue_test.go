@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -88,27 +89,25 @@ func TestEachServiceOfOursIsAsked(t *testing.T) {
 	ask("storage away", backupStoreAnswers(target(true), open), false)
 }
 
-// Whoever removes by our rows has the gate: a constructor of the service package with a field Older is given it here.
-func TestEverySweepIsGivenTheGate(t *testing.T) {
-	all := ""
-	files, _ := filepath.Glob("*.go")
+// productFiles are the texts of a folder's files, without its tests.
+func productFiles(pattern string) (texts []string) {
+	files, _ := filepath.Glob(pattern)
 	for _, file := range files {
 		if body, err := os.ReadFile(file); err == nil && !strings.HasSuffix(file, "_test.go") {
-			all += string(body)
+			texts = append(texts, string(body))
 		}
 	}
+	return texts
+}
+
+// anOlderField is a line that gives a struct the field Older of the gate's type.
+var anOlderField = regexp.MustCompile(`(?m)^\s*Older\s+RemovalGate\s*$`)
+
+// Whoever removes by our rows has the gate: a constructor of the service package with a field Older is given it here.
+func TestEverySweepIsGivenTheGate(t *testing.T) {
+	all := strings.Join(productFiles("*.go"), "")
 	given := strings.Count(all, "removalGateOf(") - 1 + strings.Count(all, "Older: gate.Older")
-	fields := 0
-	sources, _ := filepath.Glob("../../internal/service/*.go")
-	for _, file := range sources {
-		if body, err := os.ReadFile(file); err == nil && !strings.HasSuffix(file, "_test.go") {
-			for _, line := range strings.Split(string(body), "\n") {
-				if name, typ, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.EqualFold(name, "older") && strings.TrimSpace(typ) == "RemovalGate" && name == "Older" {
-					fields++
-				}
-			}
-		}
-	}
+	fields := len(anOlderField.FindAllString(strings.Join(productFiles("../../internal/service/*.go"), "\n"), -1))
 	// and the backup service and the provisioning service, by their setters
 	if given != fields+1 || strings.Count(all, "SetRemovalGate(") != 2 {
 		t.Errorf("%d fields named Older, given %d times, %d setters called", fields, given, strings.Count(all, "SetRemovalGate("))

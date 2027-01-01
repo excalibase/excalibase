@@ -28,14 +28,17 @@ const OperationDeletionChange ProjectOperation = "deletion change"
 // to take back.
 const OperationDeletionBack ProjectOperation = "deletion taken back"
 
-// replaces are the operations that go by our rows and remove or replace a customer's database, or promise that it stays.
-var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationDeletionBack: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true}
+// replaces are the operations that go by our rows and remove or replace a customer's database, or promise that it stays. The retry of
+// a failed project on a single host removes what the failed try left.
+var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationDeletionBack: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true, OperationRetryFailed: true}
 
 // Claim takes the lease first and looks then, so a job saved in between is seen or waits for this lease. A delete is let
 // through, unless staff hold the job: it takes over any open one, whose row goes with the project's rows.
 func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
-	if replaces[op] && !c.Older.mayRemove(ctx) {
-		return nil, false, ErrPlatformDatabaseOlder
+	if replaces[op] {
+		if err := c.Older.mayRemove(ctx); err != nil {
+			return nil, false, err
+		}
 	}
 	release, claimed, err := c.Inner.Claim(ctx, projectID, op)
 	if err != nil || !claimed || op == OperationDeletionBack {
@@ -45,7 +48,9 @@ func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op Project
 	if op == OperationDeletion {
 		busy = c.Held
 	}
-	open, err := busy(ctx, projectID)
+	askCtx, done := context.WithTimeout(ctx, gateAnswers)
+	defer done()
+	open, err := busy(askCtx, projectID)
 	if err != nil {
 		release()
 		return nil, false, fmt.Errorf("look for an open job of the project: %w", err)
@@ -59,10 +64,12 @@ func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op Project
 
 // RefuseDeletion says no before a delete stops anything, for the reasons Claim has later; nil: go on.
 func (c *OpenJobClaimer) RefuseDeletion(ctx context.Context, projectID string) error {
-	if !c.Older.mayRemove(ctx) {
-		return ErrPlatformDatabaseOlder
+	if err := c.Older.mayRemove(ctx); err != nil {
+		return err
 	}
-	held, err := c.Held(ctx, projectID)
+	askCtx, done := context.WithTimeout(ctx, gateAnswers)
+	defer done()
+	held, err := c.Held(askCtx, projectID)
 	if err != nil {
 		return fmt.Errorf("look whether staff hold the project's job: %w", err)
 	}

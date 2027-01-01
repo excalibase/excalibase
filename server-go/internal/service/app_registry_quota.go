@@ -70,6 +70,9 @@ func (s *RegistrySweeper) Fits(ctx context.Context, projectID string, incoming m
 // It runs after the push, under the publish lock, so a push that fails leaves
 // every older tag; the pushed image is never taken.
 func (s *RegistrySweeper) MakeRoom(ctx context.Context, projectID, pushed string, quota int64) error {
+	if err := s.Older.mayRemove(ctx); err != nil {
+		return err
+	}
 	images, err := s.projectImages(ctx, projectID, pushed)
 	if err != nil {
 		return err

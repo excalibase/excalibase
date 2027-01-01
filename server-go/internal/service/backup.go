@@ -123,8 +123,8 @@ func (s *BackupService) SetRemovalGate(gate RemovalGate) { s.older = gate }
 
 // RefuseReplacing is asked by the click before a restore's job is filed: the job itself would only fail later.
 func (s *BackupService) RefuseReplacing(ctx context.Context) error {
-	if !s.older.mayRemove(ctx) {
-		return ErrPlatformDatabaseOlder
+	if err := s.older.mayRemove(ctx); err != nil {
+		return err
 	}
 	return nil
 }

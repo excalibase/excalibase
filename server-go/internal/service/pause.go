@@ -337,7 +337,11 @@ func (s *PauseService) StartPause(ctx context.Context, projectID, reason string,
 // returned run finishes it and releases the lease; nil means nothing to do.
 func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry, stopApps appsStopper) (begunRun, error) {
 	ctx = watchLease(ctx)
-	release, err := s.hold(ctx, projectID, OperationPause)
+	op := OperationPause
+	if reason == PauseReasonDeletion {
+		op = OperationDeletion // the delete's own first step: beside a job on the queue it is let through as the delete is
+	}
+	release, err := s.hold(ctx, projectID, op)
 	if err != nil {
 		return nil, err
 	}

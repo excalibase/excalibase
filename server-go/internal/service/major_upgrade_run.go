@@ -130,7 +130,7 @@ func describe(outcome UpgradeOutcome) string {
 // alive. A claimed converted run is only finished; any other is handed to
 // its deployment to finish or put back.
 func (s *MajorUpgradeService) RecoverInterrupted(ctx context.Context) {
-	if !s.cfg.Older.mayRemove(ctx) {
+	if s.cfg.Older.mayRemove(ctx) != nil {
 		return
 	}
 	runs, err := s.cfg.Runs.RunningMajorUpgrades(ctx)

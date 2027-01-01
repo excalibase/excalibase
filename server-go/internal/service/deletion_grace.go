@@ -710,7 +710,7 @@ type DeletionSweepReport struct {
 // RunDueDeletions hard-deletes every project whose grace period has ended,
 // and retries a scheduled deletion whose teardown stopped part way.
 func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweepReport {
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return DeletionSweepReport{}
 	}
 	var report DeletionSweepReport

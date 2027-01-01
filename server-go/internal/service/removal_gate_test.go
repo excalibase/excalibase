@@ -87,10 +87,14 @@ func asksFirst(fn *ast.FuncDecl) (asks bool) {
 	if !ok {
 		return false
 	}
-	ast.Inspect(first.Cond, func(n ast.Node) bool {
+	look := func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		asks = asks || ok && sel.Sel.Name == "mayRemove"
 		return true
-	})
+	}
+	ast.Inspect(first.Cond, look)
+	if first.Init != nil {
+		ast.Inspect(first.Init, look)
+	}
 	return asks
 }

@@ -25,13 +25,17 @@ kubectl --context=target create serviceaccount excalibase-provisioning -n excali
 helm template provisioning charts/provisioning -n excalibase-platform \
   --set namespace=excalibase-platform,serviceAccount.name=excalibase-provisioning,studioUrl=https://x,trustedProxyCIDRs=127.0.0.1/32,setupToken.existingSecret=x \
   -s templates/clusterrole.yaml -s templates/tenant-role.yaml -s templates/clusterrolebinding.yaml \
+  -s templates/queue-note-role.yaml \
   | kubectl --context=target apply -f -
 ```
 
 This creates the two ClusterRoles (the platform's and the per-project one), the
-binding of the first to the ServiceAccount, and the admission policies that keep
-the per-project binding inside project namespaces. The values other than the
-ServiceAccount name and namespace are placeholders the three templates do not
+binding of the first to the ServiceAccount, the admission policies that keep
+the per-project binding inside project namespaces, and the right to one
+ConfigMap in `excalibase-platform` (`excalibase-queue-note`). Without that last
+right the server does not start: run this again before you upgrade an older
+install. The values other than the
+ServiceAccount name and namespace are placeholders these templates do not
 use; the chart asks for them when it renders.
 
 ```yaml

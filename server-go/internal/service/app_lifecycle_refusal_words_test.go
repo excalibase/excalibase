@@ -239,6 +239,7 @@ func TestEveryRefusalTheWaitingFormWordsHasASentence(t *testing.T) {
 		"apphost.ErrInvalidImage": asked, "imagedigest.ErrNotPublic": asked, "imagedigest.ErrNoSuchRegistry": asked, "imagedigest.ErrNotFound": asked,
 		"imagedigest.ErrDenied": asked, "imagedigest.ErrRateLimited": asked, "imagedigest.ErrUnavailable": asked,
 		"service.ErrPlatformDatabaseOlder": "asked for a delete, a restore or a take-back of the project, never for an app",
+		"service.ErrOlderNotKnown":         "as service.ErrPlatformDatabaseOlder",
 	}
 	var names []string
 	for file, functions := range waitingWriters {

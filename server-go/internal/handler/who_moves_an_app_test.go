@@ -113,6 +113,7 @@ var movers = map[string]string{
 	"internal/service/policy_change_publisher.go PublishConfirmed Publish":                 "a message, no port",
 	"internal/service/policy_change_publisher.go PublishPolicyChange Publish":              "a message, no port",
 	"internal/service/policy_change_publisher.go PublishSigningKeysChanged Publish":        "a message, no port",
+	"internal/service/work_bell.go RingWork Publish":                                       "a message, no port",
 	"internal/service/suspension_serving.go Restore Publish":                               "the suspension and its release",
 	"internal/service/suspension_serving.go Restore RestartFunctionRuntime":                "the suspension and its release",
 	"internal/service/suspension_serving.go Restore RouteProjectSites":                     "the suspension and its release",

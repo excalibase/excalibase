@@ -115,48 +115,47 @@ func TestOnlyOneServerWatchesTheQueue(t *testing.T) {
 // five minutes, once, also from a watch that has just taken over, and once more when it is over. A short outage tells nobody.
 func TestStaffHearThatTheNoteCannotBeRead(t *testing.T) {
 	for name, silent := range map[string]bool{"refused": false, "hangs": true} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				w, _, staff, notKnown, _ := watched(t)
-				fails := true
-				w.Older = func(ctx context.Context) (bool, error) {
-					if !fails {
-						return false, nil
-					}
-					if silent {
-						<-ctx.Done()
-						return false, ctx.Err()
-					}
-					return false, *notKnown
-				}
-				*notKnown = errors.New("configmaps is forbidden")
-				w.Notifier = onlyInTime{staff}
-				passes := func(n int) {
-					for range n {
-						_ = w.pass(t.Context())
-					}
-				}
-				passes(4)
-				fails = false
-				passes(1)
-				fails = true
-				passes(4)
-				if len(staff.raised) != 0 {
-					t.Errorf("a short outage: told %v", staff.raised)
-				}
-				passes(60)
-				w = &QueueWatch{Table: w.Table, Alerts: w.Alerts, Notifier: w.Notifier, Leader: w.Leader, Older: w.Older}
-				passes(60)
-				if !slices.Equal(staff.raised, []string{"queue.note"}) || len(staff.resolved) != 0 {
-					t.Errorf("told %v, over %v", staff.raised, staff.resolved)
-				}
-				fails = false
-				passes(3)
-				if !slices.Equal(staff.resolved, []string{"queue.note"}) {
-					t.Errorf("over %v", staff.resolved)
-				}
-			})
-		})
+		t.Run(name, func(t *testing.T) { synctest.Test(t, func(t *testing.T) { noteCannotBeRead(t, silent) }) })
+	}
+}
+
+func noteCannotBeRead(t *testing.T, silent bool) {
+	w, _, staff, _, _ := watched(t)
+	fails := true
+	w.Older = func(ctx context.Context) (bool, error) {
+		if fails && silent {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		if fails {
+			return false, errors.New("configmaps is forbidden")
+		}
+		return false, nil
+	}
+	w.Notifier = onlyInTime{staff}
+	passes := func(n int) {
+		for range n {
+			_ = w.pass(t.Context())
+		}
+	}
+	passes(4)
+	fails = false
+	passes(1)
+	fails = true
+	passes(4)
+	if len(staff.raised) != 0 {
+		t.Errorf("a short outage: told %v", staff.raised)
+	}
+	passes(60)
+	w = &QueueWatch{Table: w.Table, Alerts: w.Alerts, Notifier: w.Notifier, Leader: w.Leader, Older: w.Older}
+	passes(60)
+	if !slices.Equal(staff.raised, []string{"queue.note"}) || len(staff.resolved) != 0 {
+		t.Errorf("told %v, over %v", staff.raised, staff.resolved)
+	}
+	fails = false
+	passes(3)
+	if !slices.Equal(staff.resolved, []string{"queue.note"}) {
+		t.Errorf("over %v", staff.resolved)
 	}
 }
 

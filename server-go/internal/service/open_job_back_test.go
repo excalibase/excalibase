@@ -93,7 +93,7 @@ func TestARefusedDeleteChangesNothing(t *testing.T) {
 	} {
 		for why, c := range map[string]refusal{
 			"older":     {older: true, want: ErrPlatformDatabaseOlder},
-			"not known": {silent: errors.New("the cluster does not answer"), want: ErrPlatformDatabaseOlder},
+			"not known": {silent: errors.New("the cluster does not answer"), want: ErrOlderNotKnown},
 			"held":      {held: true, want: ErrProjectOperationRunning},
 		} {
 			for _, bare := range []bool{false, true} {
