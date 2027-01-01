@@ -162,9 +162,12 @@ func NotServableReason(status string) string {
 // The name of the step that failed is persisted on the row so a retry —
 // and an operator — can see exactly how far the teardown got.
 const (
+	// DeletionStepStopWorkloads stops the project's apps and functions and takes its sites offline, before anything
+	// they use is removed (EXC-1542). Only a deletion that removes the backups too has it.
+	DeletionStepStopWorkloads = "STOP_WORKLOADS"
 	// DeletionStepReleaseEndpoint stops the project's public database port
-	// answering and puts it in quarantine. It runs first so a teardown that
-	// stalls leaves nothing the outside world can still dial.
+	// answering and puts it in quarantine. It runs before the database is
+	// touched, so a teardown that stalls leaves no port to dial.
 	DeletionStepReleaseEndpoint = "RELEASE_PUBLIC_ENDPOINT"
 	// DeletionStepDeleteSites removes the project's sites and their Workers (EXC-353).
 	DeletionStepDeleteSites = "DELETE_SITES"

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
 )
@@ -105,5 +106,24 @@ func TestDeleteNowOfAFirstDatabaseBesideAnotherIsRefusedLikeAnyDelete(t *testing
 	}
 	if w.rowStatus() != rowActive || len(w.bucket.remaining()) != 1 {
 		t.Fatalf("row %s, backups %v; a refused delete changes nothing", w.rowStatus(), w.bucket.remaining())
+	}
+}
+
+func TestDeleteNowTheStoreRefusesStopsNothing(t *testing.T) {
+	w := newDeleteNowWorld(t)
+	unprotect(t, w.pg, w.project)
+	building := domain.StatusProvisioning
+	if _, err := w.pg.DB().Exec(`UPDATE database_instances SET status = $2, updated_at = NOW() WHERE project_id = $1`, w.project, building); err != nil {
+		t.Fatal(err)
+	}
+	stopper := &recordingStopper{pauser: &stoppingPauser{}}
+	w.svc.SetProjectWorkloadStopper(stopper)
+
+	err := w.svc.DeleteNow(context.Background(), w.project, DeprovisionOptions{})
+	if !errors.Is(err, storage.ErrProjectBusy) {
+		t.Fatalf("got %v, want ErrProjectBusy: it is still being built", err)
+	}
+	if len(stopper.stops) != 0 || w.rowStatus() != building || len(w.bucket.remaining()) != 1 {
+		t.Fatalf("stops %v, row %s, backups %v; a refused delete changes nothing", stopper.stops, w.rowStatus(), w.bucket.remaining())
 	}
 }
