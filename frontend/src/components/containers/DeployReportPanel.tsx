@@ -160,6 +160,13 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
       </p>
     );
   }
+  if (report.portNotice && isDeployInProgress(deploy.status)) {
+    return (
+      <p role="status" className="mt-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-primary" data-testid="port-notice">
+        {report.portNotice.message}
+      </p>
+    );
+  }
   const run = report.preDeploy;
   if (run?.status === 'running' && deploy.status === 'pending') {
     return (

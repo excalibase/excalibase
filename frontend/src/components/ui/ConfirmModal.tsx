@@ -108,7 +108,7 @@ export function ConfirmModal({
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
-          className="bg-surface-card border border-border-primary rounded-xl shadow-2xl w-full max-w-md pointer-events-auto"
+          className="flex max-h-full flex-col bg-surface-card border border-border-primary rounded-xl shadow-2xl w-full max-w-md pointer-events-auto"
         >
           {/* Header */}
           <div className="flex items-center gap-3 px-6 pt-5 pb-0">
@@ -129,7 +129,7 @@ export function ConfirmModal({
           </div>
 
           {/* Body */}
-          <div className="px-6 py-4">
+          <div className="min-h-0 overflow-y-auto px-6 py-4">
             <p className="text-sm text-text-secondary">{message}</p>
             {children && <div className="mt-3">{children}</div>}
             {confirmText && (

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -226,21 +227,66 @@ func TestOnlyTheLeadingReplicaSweeps(t *testing.T) {
 }
 
 func TestTheSweeperRunsAtOnceAndStopsWhenAsked(t *testing.T) {
-	leader := &fixedLeader{leading: true}
-	stop := newReadService(&readLedger{}).StartSweeper(context.Background(), leader, time.Millisecond)
-	deadline := time.Now().Add(2 * time.Second)
-	for leader.asked.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	stop()
-	if leader.asked.Load() < 3 {
-		t.Fatalf("the sweeper ticks: %d", leader.asked.Load())
-	}
-	settled := leader.asked.Load()
-	time.Sleep(20 * time.Millisecond)
-	if leader.asked.Load() > settled+1 {
-		t.Fatalf("it kept running after stop: %d then %d", settled, leader.asked.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		leader := &fixedLeader{leading: true}
+		stop := newReadService(&readLedger{}).StartSweeper(context.Background(), leader, time.Minute)
+		synctest.Wait()
+		if asked := leader.asked.Load(); asked != 1 {
+			t.Fatalf("it runs at once: %d", asked)
+		}
+		time.Sleep(2*time.Minute + time.Second)
+		if asked := leader.asked.Load(); asked != 3 {
+			t.Fatalf("the sweeper ticks: %d", asked)
+		}
+		stop()
+		time.Sleep(time.Hour)
+		if asked := leader.asked.Load(); asked != 3 {
+			t.Fatalf("it kept running after stop: %d", asked)
+		}
+	})
+}
+
+// busyLeader answers only once it is let go, as a sweep that takes long does.
+type busyLeader struct {
+	fixedLeader
+	letGo chan struct{}
+}
+
+func (l *busyLeader) IsLeader(ctx context.Context) (bool, error) {
+	leading, err := l.fixedLeader.IsLeader(ctx)
+	<-l.letGo
+	return leading, err
+}
+
+// The next tick is due before the stop comes, so both wait for the sweep to end. Go takes either of the two by
+// chance: one try would show a stop passed over only half the time.
+func TestAStoppedSweeperDoesNotRunForATickThatIsDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 50 {
+			leader := &busyLeader{letGo: make(chan struct{})}
+			stop := newReadService(&readLedger{}).StartSweeper(context.Background(), leader, time.Minute)
+			time.Sleep(2 * time.Minute)
+			stop()
+			close(leader.letGo)
+			synctest.Wait()
+			if asked := leader.asked.Load(); asked != 1 {
+				t.Fatalf("it began %d sweeps after the stop", asked-1)
+			}
+		}
+	})
+}
+
+func TestASweeperStoppedBeforeItBeginsDoesNotSweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		leader := &fixedLeader{leading: true}
+		defer newReadService(&readLedger{}).StartSweeper(ctx, leader, time.Minute)()
+		synctest.Wait()
+		if asked := leader.asked.Load(); asked != 0 {
+			t.Fatalf("it swept %d times", asked)
+		}
+	})
 }
 
 func TestTheOverviewCarriesTheBurnAndWhenTheCreditRunsOut(t *testing.T) {

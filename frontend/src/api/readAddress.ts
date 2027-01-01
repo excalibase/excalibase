@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import { useProjectRead } from '../hooks/useProjectGate';
 
 // A database's read-only address to its replicas, as GET
 // /api/projects/{projectId}/db-read-address serves it (EXC-666). The control
@@ -44,11 +43,10 @@ export const getReadAddress = async (projectId: string): Promise<ReadAddress> =>
   (await api.get<ReadAddress>(`/projects/${projectId}/db-read-address`)).data;
 
 export const useReadAddress = (projectId: string, enabled: boolean) => {
-  const { ask } = useProjectRead(projectId, 'developer');
   return useQuery({
     queryKey: key(projectId),
     queryFn: () => getReadAddress(projectId),
-    enabled: enabled && !!projectId && ask,
+    enabled: enabled && !!projectId,
     retry: false,
     staleTime: 30_000,
   });

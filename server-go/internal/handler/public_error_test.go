@@ -34,7 +34,7 @@ func answerOf(t *testing.T, err error, status int) (*httptest.ResponseRecorder, 
 }
 
 func TestAnErrorNobodyVettedAnswersOneGenericSentenceAndAReference(t *testing.T) {
-	for _, status := range []int{http.StatusInternalServerError, http.StatusBadGateway} {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable} {
 		rec, text := answerOf(t, errors.New(leakyCause), status)
 		if text != domain.MsgTryAgain {
 			t.Fatalf("status %d answered %q, want the generic sentence", status, text)
@@ -93,7 +93,7 @@ func TestTheGenericSentenceFollowsTheStatus(t *testing.T) {
 		http.StatusNotFound:            "Not found.",
 		http.StatusForbidden:           "You do not have access to this.",
 		http.StatusInternalServerError: domain.MsgTryAgain,
-		http.StatusBadGateway:          domain.MsgTryAgain,
+		http.StatusServiceUnavailable:  domain.MsgTryAgain,
 	}
 	for status, want := range cases {
 		if got := genericText(status); got != want {
@@ -115,7 +115,7 @@ func TestADetailAnErrorHoldsBackGoesToTheLogOnly(t *testing.T) {
 
 func TestSQLFailureOfTheCustomersOwnStatementAnswersItsWordsScrubbed(t *testing.T) {
 	rec := httptest.NewRecorder()
-	httpSQLFailure(rec, "schema migration failed", errors.New(`pq: relation "notes" does not exist`), http.StatusBadGateway)
+	httpSQLFailure(rec, "schema migration failed", errors.New(`pq: relation "notes" does not exist`), http.StatusUnprocessableEntity)
 	if !strings.Contains(rec.Body.String(), `schema migration failed: relation \"notes\" does not exist`) {
 		t.Fatalf("body %q", rec.Body.String())
 	}

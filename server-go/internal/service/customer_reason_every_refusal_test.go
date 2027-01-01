@@ -120,14 +120,14 @@ var silentRefusals = map[string][]string{
 	internalUse: {"apphost.ErrNothingToStart", "apphost.ErrProjectNotServable", "apphost.ErrProjectNotYet", "apphost.ErrStoppedByAnother", "apphost.ErrStartFailed", "apphost.ErrStartRefused", "dockerapps.ErrEgressLimiterUnavailable", "dockerapps.ErrFunctionPortsUnguarded", "dockerapps.ErrNoFunctionSandbox",
 		"dockerapps.ErrUsernsPoolFull", "k8s.ErrAppDiskInUse", "k8s.ErrAppDiskJob", "k8s.ErrAppDiskNotCreated", "k8s.ErrAppImagePull",
 		"k8s.ErrAppRollout", "k8s.ErrClusterIssuerNotReady", "k8s.ErrNoCertificate", "k8s.ErrPrepareSwitch", "k8s.ErrRenderApp",
-		"k8s.ErrTrafficMovedRouteNotWritten", "planbudget.ErrUnknownKind", "planbudget.ErrUnrecordedSize", "k8s.PodRefusedError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
+		"k8s.ErrTrafficMovedRouteNotWritten", "planbudget.ErrUnknownKind", "planbudget.ErrUnrecordedSize", "k8s.PodRefusedError", "k8s.PortSilentError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
 		"service.errAppGoneMidBuild", "service.errArchiveRefused", "service.errClaimLost", "service.errNoCanaryRuntime",
 		"service.errNoCodeLoad", "service.errNothingToStop", "service.errNoImageResolver", "service.errNoPreviewVariables", "service.errNoVault",
 		"service.errPromoteMoved", "service.errWatchOutdated", "service.shownError", "trust.ErrContainerGateOff"},
 	viaValidate: {"apphost.ErrCanaryPercentUnreachable", "apphost.ErrEnvValueControlCharacter", "apphost.ErrInvalidImage"},
 	viaOther: {"abuse.ErrBlockedRegistry", "abuse.ErrEnvLoadsCode", "abuse.ErrProxyApp",
 		"apphost.ErrSharedVariableUnknown", "apphost.ErrPreviewVariableNotShareable", "imagedigest.ErrDenied",
-		"imagedigest.ErrNotFound", "imagedigest.ErrNotPublic", "imagedigest.ErrRateLimited", "imagedigest.ErrUnavailable",
+		"imagedigest.ErrNoSuchRegistry", "imagedigest.ErrNotFound", "imagedigest.ErrNotPublic", "imagedigest.ErrRateLimited", "imagedigest.ErrUnavailable",
 		"imagedigest.ErrUnusable", "storagebudget.countError", "trust.ErrVerificationRequired", "service.imageUnreadError"},
 }
 

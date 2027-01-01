@@ -97,7 +97,7 @@ func (h *AdminTenantContainersHandler) recreate(w http.ResponseWriter, r *http.R
 	if err := h.caps.RecreateWithoutNetRaw(ctx, body.Name); err != nil {
 		log.Printf("recreate %s without NET_RAW: %v", body.Name, err)
 		// The error says whether the old container is back; it names containers and the engine's words, for an admin.
-		httpError(w, safeError(err), http.StatusBadGateway)
+		httpError(w, safeError(err), outsideFailed(w))
 		return
 	}
 	log.Printf("admin %s recreated %s without NET_RAW", actor, body.Name)

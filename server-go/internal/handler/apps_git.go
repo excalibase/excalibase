@@ -222,7 +222,7 @@ func writeAppGitError(w http.ResponseWriter, err error) {
 	case errors.Is(err, sitebuilds.ErrAppPreviewsOff), errors.Is(err, apppreviews.ErrNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, sitebuilds.ErrPreviewDatabaseLoginsRemain):
-		httpError(w, sitebuilds.ErrPreviewDatabaseLoginsRemain.Error(), http.StatusBadGateway)
+		httpError(w, sitebuilds.ErrPreviewDatabaseLoginsRemain.Error(), outsideFailed(w))
 	case errors.Is(err, apppreviews.ErrRemoving):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, apphost.ErrAppBusy):

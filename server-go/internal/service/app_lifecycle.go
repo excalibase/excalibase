@@ -311,7 +311,7 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 			return nil, err
 		}
 		s.clearSuspension(projectID, appID)
-		return s.apps.Transition(projectID, appID, []string{apphost.StatusResuming}, apphost.StatusRunning)
+		return s.apps.Resumed(projectID, appID, servingID(serving))
 	case errors.Is(err, k8s.ErrAppRollout):
 		if _, failErr := s.apps.Transition(projectID, appID, []string{apphost.StatusResuming}, apphost.StatusFailed); failErr != nil {
 			return nil, errors.Join(err, failErr)

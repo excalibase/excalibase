@@ -33,6 +33,7 @@ import { LifecycleCard } from './LifecycleCard';
 import { FailedBanner } from './FailedBanner';
 import { BackupConfigCard, ProjectFactsCard } from './ProjectFacts';
 import { RoleHidden } from '../../../shared/RoleHidden';
+import { useRefusedParts } from '../../../../hooks/useRefusedParts';
 
 // The project's own settings: connection, networking, backups, upgrades, pause and delete. What belongs to one
 // database alone (upgrades, copies) is also in that database's panel; this page keeps every control the v1 page had.
@@ -74,6 +75,8 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
   const leaving = project.status === 'PENDING_DELETION';
   const endpoint = useProjectEndpoint(noDatabase || leaving ? undefined : project.projectId);
   const id = project.projectId;
+  const database = !noDatabase && !leaving;
+  const refused = useRefusedParts(id, { database, readAddress: database && !interrupted, origins: !leaving });
   return (
     <ProjectPage testId="settings-page" title="Settings" description="Connection, backups, upgrades and deleting this project.">
       <HeadingShiftProvider by={2}>
@@ -86,8 +89,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
           </p>
         )}
         {isAddingDatabase(project) && <DatabaseBeingAdded />}
-        {!leaving && <RoleHidden projectId={id} admin={noDatabase ? undefined : 'Connection details'}
-          developer={noDatabase ? 'Allowed origins' : 'The public port, the read-only address and allowed origins'} />}
+        {!leaving && <RoleHidden projectId={id} admin={noDatabase ? undefined : 'Connection details'} refused={refused} />}
         {postgres && !leaving && (
           <PageSection id="settings-connect" title="Connect to your project" testId="connect-section"><ConnectSnippets projectId={id} /></PageSection>
         )}

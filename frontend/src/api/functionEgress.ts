@@ -8,6 +8,8 @@ export interface FunctionEgress {
   allowedHosts: string[];
   defaultHosts: string[];
   effectiveHosts: string[];
+  // What code may import without its host being allowed; absent where a deploy does not check imports.
+  builtInImports?: string[];
 }
 
 const egressKey = (projectId: string) => ['function-egress', projectId];
@@ -18,6 +20,8 @@ export const useFunctionEgress = (projectId: string) =>
     queryFn: async () => (await api.get<FunctionEgress>(`/projects/${projectId}/functions/egress`)).data,
     enabled: !!projectId,
     retry: false,
+    // The list is changed in another tab while a function is being written.
+    refetchOnWindowFocus: 'always',
   });
 
 // Saving replaces the list and redeploys the project's functions with it.

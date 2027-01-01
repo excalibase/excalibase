@@ -129,6 +129,25 @@ test.describe('database panel: Data tab', () => {
     expect(world.problems).toEqual([]);
   });
 
+  for (const [name, size] of [['a small window', { width: 1400, height: 620 }], ['a phone', { width: 390, height: 700 }]] as const) {
+    test(`the buttons of a new row are in the window, and no field hides under them, on ${name}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await mockWorld(page);
+      await page.goto('/project/p1?service=database&tab=data&table=orders');
+      await panelOf(page).getByRole('button', { name: 'Insert row' }).click();
+      const editor = panelOf(page).getByRole('complementary', { name: 'Insert row' });
+      const insert = editor.getByRole('button', { name: 'Insert', exact: true });
+      await editor.getByRole('textbox').first().focus();
+      await expect(insert).toBeInViewport({ ratio: 1 });
+      const fields = await editor.getByRole('textbox').count();
+      for (let i = 1; i < fields; i += 1) await page.keyboard.press('Tab');
+      await expect(editor.getByRole('textbox').last()).toBeFocused();
+      const [field, bar] = [await editor.getByRole('textbox').last().boundingBox(), await insert.boundingBox()];
+      expect(field!.y + field!.height).toBeLessThanOrEqual(bar!.y);
+      await expect(insert).toBeInViewport({ ratio: 1 });
+    });
+  }
+
   test('ticking rows swaps Sort for Export and Delete', async ({ page }) => {
     const world = await mockWorld(page);
     await page.goto('/project/p1?service=database&tab=data&table=orders');

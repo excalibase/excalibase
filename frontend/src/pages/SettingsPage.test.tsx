@@ -190,6 +190,7 @@ describe('SettingsPage — lifecycle', () => {
   test('an active project can be paused', async () => {
     renderSettings(false);
     await userEvent.click(await screen.findByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/provision/p-1/pause', { reason: 'manual' }, RESPOND_ASYNC),
     );
@@ -238,6 +239,7 @@ describe('SettingsPage — operations followed on the project', () => {
     renderSettings(false);
     vi.mocked(api.post).mockReturnValue(new Promise(() => undefined) as never);
     await userEvent.click(await screen.findByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     expect(await screen.findByTestId('lifecycle-pending')).toHaveTextContent(/backup/i);
   });
 
@@ -246,6 +248,7 @@ describe('SettingsPage — operations followed on the project', () => {
     renderSettings(false, { failureReason: reason });
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p-1', status: 'PAUSING' } } as never);
     await userEvent.click(await screen.findByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     expect(await screen.findByTestId('lifecycle-error')).toHaveTextContent(/pre-pause backup did not complete/);
   });
 

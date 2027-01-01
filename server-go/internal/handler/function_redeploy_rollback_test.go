@@ -75,8 +75,8 @@ func TestCreateFunction_FailedRedeployKeepsThePreviousVersion(t *testing.T) {
 		t.Fatalf("first deploy: %d %s", w.Code, w.Body.String())
 	}
 	failDeploys.Store(true)
-	if w := deployFunction(router, "export default () => new Response('v2')"); w.Code != http.StatusBadGateway {
-		t.Fatalf("redeploy: %d %s, want 502", w.Code, w.Body.String())
+	if w := deployFunction(router, "export default () => new Response('v2')"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("redeploy: %d %s, want 503", w.Code, w.Body.String())
 	}
 
 	fn, err := store.Get("proj_p1", "hello")
@@ -94,8 +94,8 @@ func TestCreateFunction_FailedFirstDeployLeavesNoRecord(t *testing.T) {
 	failDeploys.Store(true)
 	router, store := functionRouterWithRuntime(t, &failDeploys)
 
-	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusBadGateway {
-		t.Fatalf("deploy: %d %s, want 502", w.Code, w.Body.String())
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("deploy: %d %s, want 503", w.Code, w.Body.String())
 	}
 	if fn, _ := store.Get("proj_p1", "hello"); fn != nil {
 		t.Errorf("a failed first deploy kept the function")
@@ -103,7 +103,7 @@ func TestCreateFunction_FailedFirstDeployLeavesNoRecord(t *testing.T) {
 }
 
 // EXC-640: a deploy the runtime refuses for the function's own code answers
-// 400 with the runtime's reason, not 502.
+// 400 with the runtime's reason, not 503.
 func TestCreateFunction_RefusedCodeAnswers400WithTheReason(t *testing.T) {
 	reason := "index.ts must use export default (req: Request) => Response; found only named exports: invite"
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

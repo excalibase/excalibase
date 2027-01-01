@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pausedSentence } from './pausedSentence';
 
-const plain = 'This project is paused. Click Resume to bring it back online.';
+const plain = 'This database is paused. Click Resume to bring it back online.';
 
 describe('pausedSentence', () => {
   it.each([
@@ -11,7 +11,7 @@ describe('pausedSentence', () => {
     ['tier_limit', 'plan limit'],
     ['credits', 'credit used up'],
   ] as const)('says %s in plain words', (pauseReason, words) => {
-    expect(pausedSentence({ pauseReason })).toBe(`This project is paused (${words}). Click Resume to bring it back online.`);
+    expect(pausedSentence({ pauseReason })).toBe(`This database is paused (${words}). Click Resume to bring it back online.`);
   });
 
   it.each(['left_to_customer', 'deletion', 'something_new', '', undefined])('leaves out the reason %s', (pauseReason) => {

@@ -132,10 +132,11 @@ func TestDeploy_RegistryAnswersMapToStatuses(t *testing.T) {
 		apphost.ErrInvalidImage:                            http.StatusBadRequest,
 		imagedigest.ErrNotFound:                            http.StatusUnprocessableEntity,
 		imagedigest.ErrDenied:                              http.StatusUnprocessableEntity,
+		imagedigest.ErrNoSuchRegistry:                      http.StatusUnprocessableEntity,
 		imagedigest.ErrNotPublic:                           http.StatusUnprocessableEntity,
 		apphost.ErrLocalRegistryNeedsDigest:                http.StatusUnprocessableEntity,
 		imagedigest.ErrRateLimited:                         http.StatusServiceUnavailable,
-		imagedigest.ErrUnavailable:                         http.StatusBadGateway,
+		imagedigest.ErrUnavailable:                         http.StatusServiceUnavailable,
 		apphost.ErrAppVersionConflict:                      http.StatusConflict,
 		fmt.Errorf("wrapped: %w", imagedigest.ErrNotFound): http.StatusUnprocessableEntity,
 	} {
@@ -148,7 +149,7 @@ func TestDeploy_RegistryAnswersMapToStatuses(t *testing.T) {
 			t.Errorf("%v: status %d, want %d", err, rec.Code, want)
 		}
 		if want == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
-			t.Errorf("%v: a rate limit tells the caller when to retry", err)
+			t.Errorf("%v: a failure that may pass tells the caller when to retry", err)
 		}
 	}
 }

@@ -125,6 +125,23 @@ func TestMakeRoom_SparesTheImagesOfDeploysInFlight(t *testing.T) {
 	}
 }
 
+// A start may bring back the copies of the newest deploy that a pause ended; of an older one it cannot.
+func TestMakeRoom_SparesTheImageOfTheNewestDeployAPauseEnded(t *testing.T) {
+	sweeper, registry, deploys := quotaFixture(t)
+	app := sampleDeployApp()
+	for i := range 2 {
+		deploys.deploys = append(deploys.deploys, &apphost.Deploy{ID: fmt.Sprintf("p%d", i), Revision: 10 + i, ProjectID: app.ProjectID, AppID: app.ID,
+			Image:  appregistrytestHost + "/" + quotaRepo() + "@" + sweepDigest(2+i),
+			Status: apphost.DeployStatusAborted, Spec: apphost.DeploySpec{EndedBy: apphost.EndedByPause}})
+	}
+	if err := sweeper.MakeRoom(context.Background(), app.ProjectID, sweepDigest(5), 10); !errors.Is(err, ErrRegistryFull) {
+		t.Fatalf("%v", err)
+	}
+	if got := untaggedImages(registry); !slices.Equal(got, []int{1, 2, 4}) {
+		t.Fatalf("untagged %v, want only the newest paused deploy's image kept", got)
+	}
+}
+
 func TestMakeRoom_FailsWhenTheRegistryCannotAnswer(t *testing.T) {
 	project := sampleDeployApp().ProjectID
 	incoming := map[string]int64{sweepDigest(9): 10_000}

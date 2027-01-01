@@ -27,6 +27,7 @@ func TestResume_ADeployThatCannotBeReadOrWasReplacedFailsTheTimedOutPreview(t *t
 		"deploy gone": {err: apphost.ErrDeployNotFound},
 		"app gone":    {err: apphost.ErrAppNotFound},
 		"replaced":    {statuses: []string{apphost.DeployStatusSuperseded}},
+		"paused":      {statuses: []string{apphost.DeployStatusAborted}},
 	}
 	for name, deploys := range cases {
 		t.Run(name+" before the deadline", func(t *testing.T) {

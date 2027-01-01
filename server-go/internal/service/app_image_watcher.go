@@ -211,7 +211,7 @@ func (w *ImageWatcher) failed(app *apphost.App, err error) {
 
 func watchFailure(err error) string {
 	for _, known := range []error{imagedigest.ErrNotFound, imagedigest.ErrDenied, imagedigest.ErrRateLimited,
-		imagedigest.ErrUnavailable, imagedigest.ErrNotPublic, apphost.ErrAppBusy, apphost.ErrAppVersionConflict} {
+		imagedigest.ErrUnavailable, imagedigest.ErrNoSuchRegistry, imagedigest.ErrNotPublic, apphost.ErrAppBusy, apphost.ErrAppVersionConflict} {
 		if errors.Is(err, known) {
 			return err.Error()
 		}

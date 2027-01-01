@@ -16,13 +16,14 @@ import (
 func TestAFailedImageReadSaysWhyWithoutInnerNames(t *testing.T) {
 	const inner = "registry.excalibase.internal"
 	for cause, want := range map[error]string{
-		imagedigest.ErrUnavailable:  "the image registry did not answer",
-		imagedigest.ErrDenied:       "refused access",
-		imagedigest.ErrNotFound:     "no longer in its registry",
-		imagedigest.ErrRateLimited:  "limiting requests",
-		imagedigest.ErrNotPublic:    "not a public address",
-		imagedigest.ErrUnusable:     "cannot be used",
-		errors.New("10.0.0.10 eof"): "could not be read",
+		imagedigest.ErrUnavailable:    "the image registry did not answer",
+		imagedigest.ErrNoSuchRegistry: "registry does not exist",
+		imagedigest.ErrDenied:         "refused access",
+		imagedigest.ErrNotFound:       "no longer in its registry",
+		imagedigest.ErrRateLimited:    "limiting requests",
+		imagedigest.ErrNotPublic:      "not a public address",
+		imagedigest.ErrUnusable:       "cannot be used",
+		errors.New("10.0.0.10 eof"):   "could not be read",
 	} {
 		app := sampleDeployApp()
 		svc, deploys, _ := newDeployTestService(t, app)
@@ -90,10 +91,10 @@ type readOnce struct {
 	then error
 }
 
-func (r *readOnce) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) ([]string, string, error) {
-	volumes, digest, err := r.fakeVolumeReader.Volumes(ctx, image, cred)
+func (r *readOnce) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) (imagedigest.Declared, string, error) {
+	declared, digest, err := r.fakeVolumeReader.Volumes(ctx, image, cred)
 	r.fakeVolumeReader.err = r.then
-	return volumes, digest, err
+	return declared, digest, err
 }
 
 // EXC-1386: an automatic restore whose image read fails gives the same plain reason.

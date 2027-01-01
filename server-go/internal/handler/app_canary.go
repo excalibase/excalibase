@@ -84,7 +84,7 @@ func answerPromoted(w http.ResponseWriter, deploy *apphost.Deploy, err error) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return
 	case errors.Is(err, errDeployWaitEnded):
-		writeJSONStatus(w, http.StatusGatewayTimeout, waitedDeployView{view, "the canary is still being promoted; it carries on: poll the deploy"})
+		writeJSONStatus(w, http.StatusAccepted, waitedDeployView{view, "the canary is still being promoted; it carries on: poll the deploy"})
 	case err != nil:
 		writeCanaryError(w, "promote", err)
 	case deploy.Status == apphost.DeployStatusSucceeded:
@@ -148,7 +148,7 @@ func writeCanaryError(w http.ResponseWriter, action string, err error) {
 	case errors.Is(err, service.ErrAppCapacity):
 		httpError(w, service.ErrAppCapacity.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, k8s.ErrAppRollout):
-		writePublicError(w, err, http.StatusBadGateway)
+		writePublicError(w, err, outsideFailed(w))
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
 	default:

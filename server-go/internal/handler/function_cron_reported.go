@@ -46,8 +46,7 @@ func (h *FunctionHandler) adoptReportedCrons(w http.ResponseWriter, r *http.Requ
 	tx, commit, err := h.beginCronSync(r.Context(), projectID, fn.ID, fn.CronJobs)
 	if err != nil {
 		log.Printf("function %s/%s: cron sync: %v", safeLog(projectID), safeLog(fn.ID), err)
-		msg, status := cronSyncFailure(err)
-		httpError(w, msg, status)
+		writeCronSyncFailure(w, err)
 		return false
 	}
 	sync.tx, sync.commit = tx, commit

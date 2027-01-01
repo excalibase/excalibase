@@ -30,6 +30,8 @@ type AppEnvResolver struct {
 	flags     features.Flags
 	// databases finds the other databases of the project's container; nil gives an app its project's own only.
 	databases *AppDatabases
+	// secrets reads the authorities of databases on Kubernetes; nil without a cluster to read from.
+	secrets secretReader
 }
 
 // SetFeatures gives the resolver the dark-feature switches it consults.
@@ -85,21 +87,31 @@ func (r *AppEnvResolver) ResolveReference(projectID string, ref apphost.Resolved
 	}
 }
 
-func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (databaseLogin, error) {
+// appDatabase is the database an app of the project names; an empty name is the project's own.
+func (r *AppEnvResolver) appDatabase(projectID, databaseName string) (*domain.DatabaseInstance, error) {
 	inst, err := r.instances.FindByProjectID(projectID)
 	if err != nil {
 		log.Printf("app env: look up project %s: %v", projectID, err)
-		return databaseLogin{}, domain.Say("could not look up the project's database")
+		return nil, domain.Say("could not look up the project's database")
 	}
 	if inst == nil || inst.NoDatabase || inst.DatabaseName == "" {
-		return databaseLogin{}, domain.Say("the project has no database")
+		return nil, domain.Say("the project has no database")
 	}
 	// With the container's databases wired, every name goes through them, so a name the first database
 	// shares with another is refused at deploy too.
-	if r.databases != nil || inst.DatabaseName != databaseName {
-		if inst, err = r.containerDatabase(projectID, databaseName); err != nil {
-			return databaseLogin{}, err
-		}
+	if databaseName != "" && (r.databases != nil || inst.DatabaseName != databaseName) {
+		return r.containerDatabase(projectID, databaseName)
+	}
+	return inst, nil
+}
+
+func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (databaseLogin, error) {
+	if databaseName == "" {
+		return databaseLogin{}, domain.Say(`the project has no database named ""`)
+	}
+	inst, err := r.appDatabase(projectID, databaseName)
+	if err != nil {
+		return databaseLogin{}, err
 	}
 	if domain.IsNotServable(inst.Status) || domain.IsBuildingStatus(inst.Status) {
 		return databaseLogin{}, domain.Say(fmt.Sprintf("the project's database is not available (%s)", inst.Status))

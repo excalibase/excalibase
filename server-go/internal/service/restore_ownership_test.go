@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -296,5 +298,42 @@ func TestSweeperTickerStopsWhenCancelled(t *testing.T) {
 
 	if got := jobs.status("orphan"); got != domain.RestoreStatusFailed {
 		t.Errorf("the periodic sweeper must fail an orphan, got %s", got)
+	}
+}
+
+// busyLeader answers only once it is let go, as a sweep that takes long does.
+type busyLeader struct {
+	asked atomic.Int32
+	letGo chan struct{}
+}
+
+func (l *busyLeader) IsLeader(context.Context) (bool, error) {
+	l.asked.Add(1)
+	<-l.letGo
+	return false, nil
+}
+
+// The next tick is due before the stop comes, so both wait for the sweep to end. Go takes either of the two by
+// chance: one try would show a stop passed over only half the time.
+func TestAStoppedSweeperDoesNotRunForATickThatIsDue(t *testing.T) {
+	for name, start := range map[string]func(context.Context, LeaderChecker, time.Duration) func(){
+		"app domains": (&AppDomainService{}).StartSweeper,
+		"restores":    (&RestoreOrchestrator{}).StartSweeper,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				for range 50 {
+					leader := &busyLeader{letGo: make(chan struct{})}
+					stop := start(context.Background(), leader, time.Minute)
+					time.Sleep(3 * time.Minute)
+					stop()
+					close(leader.letGo)
+					synctest.Wait()
+					if asked := leader.asked.Load(); asked != 1 {
+						t.Fatalf("%d sweeps began, want only the one before the stop", asked)
+					}
+				}
+			})
+		})
 	}
 }

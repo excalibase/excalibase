@@ -73,7 +73,7 @@ func (s *AppDeployService) abortedImage(app *apphost.App, digest string) (bool, 
 	}
 	for _, deploy := range deploys {
 		if deploy.Digest == digest {
-			return deploy.Status == apphost.DeployStatusAborted, nil
+			return deploy.AbortedCanary(), nil
 		}
 	}
 	return false, nil

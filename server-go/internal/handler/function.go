@@ -636,8 +636,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	cronTx, cronCommit, cronErr := h.beginCronSync(r.Context(), projectID, fn.ID, fn.CronJobs)
 	if cronErr != nil {
 		log.Printf("function %s/%s: cron sync: %v", projectID, fn.ID, cronErr)
-		msg, code := cronSyncFailure(cronErr)
-		httpError(w, msg, code)
+		writeCronSyncFailure(w, cronErr)
 		return
 	}
 	sync := &cronSync{tx: cronTx, commit: cronCommit}
@@ -699,11 +698,11 @@ func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Re
 			httpError(w, "declared schemas are not available for MySQL projects yet", http.StatusConflict)
 			return false
 		}
-		writePublicError(w, dbErr, http.StatusBadGateway)
+		writePublicError(w, dbErr, outsideFailed(w))
 		return false
 	}
 	if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-		httpSQLFailure(w, "schema migration failed", err, http.StatusBadGateway)
+		httpSQLFailure(w, "schema migration failed", err, http.StatusUnprocessableEntity)
 		return false
 	}
 	return true
@@ -730,7 +729,7 @@ func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Re
 	}
 	db, err := h.projectDBFn(r.Context(), projectID)
 	if err != nil {
-		writePublicError(w, err, http.StatusBadGateway)
+		writePublicError(w, err, outsideFailed(w))
 		return
 	}
 	applied := 0
@@ -744,7 +743,7 @@ func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-			httpSQLFailure(w, "apply schema for "+fn.ID, err, http.StatusBadGateway)
+			httpSQLFailure(w, "apply schema for "+fn.ID, err, http.StatusUnprocessableEntity)
 			return
 		}
 		applied++
@@ -826,7 +825,7 @@ func (h *FunctionHandler) Logs(w http.ResponseWriter, r *http.Request) {
 		}
 		// The runtime's error names its internal address; the caller learns only that logs are unavailable.
 		log.Printf("function logs %s/%s: %v", projectID, fnID, err)
-		httpError(w, "the function's logs are not available right now", http.StatusBadGateway)
+		httpError(w, "the function's logs are not available right now", outsideFailed(w))
 		return
 	}
 	if logs == nil {

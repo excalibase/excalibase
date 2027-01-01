@@ -242,7 +242,7 @@ func TestAppResizeDisk(t *testing.T) {
 		fmt.Errorf("%w: 5Gi", service.ErrAppDiskSameSize):              http.StatusBadRequest,
 		fmt.Errorf("%w: it holds 600Mi", service.ErrAppDiskBelowUsage): http.StatusConflict,
 		service.ErrAppDiskLowerNeedsStop:                               http.StatusConflict,
-		fmt.Errorf("%w: cp: No space left", k8s.ErrAppDiskJob):         http.StatusBadGateway,
+		fmt.Errorf("%w: cp: No space left", k8s.ErrAppDiskJob):         http.StatusServiceUnavailable,
 		fmt.Errorf("%w: up to 20Gi", apphost.ErrDiskAbovePlan):         http.StatusConflict,
 		service.ErrAppHasNoDisk:                                        http.StatusConflict,
 		fmt.Errorf("%w: local-path", k8s.ErrAppDiskNotExpandable):      http.StatusConflict,
@@ -276,7 +276,7 @@ func TestAppDiskStatus(t *testing.T) {
 		service.ErrAppHasNoDisk:                              http.StatusConflict,
 		service.ErrProjectOperationRunning:                   http.StatusConflict,
 		apphost.ErrAppNotFound:                               http.StatusNotFound,
-		fmt.Errorf("%w: probe timed out", k8s.ErrAppDiskJob): http.StatusBadGateway,
+		fmt.Errorf("%w: probe timed out", k8s.ErrAppDiskJob): http.StatusServiceUnavailable,
 		errors.New("pq: connection refused 10.0.0.1"):        http.StatusInternalServerError,
 	} {
 		deployer.statusErr = err

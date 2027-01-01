@@ -154,10 +154,11 @@ func (s *AppDeployService) sampleGap(meter *gapMeter, namespace, name string) {
 // waitMeasured waits for the rollout and, for a disk app that served before, reports how long it stood still.
 func (s *AppDeployService) waitMeasured(ctx context.Context, deploy *apphost.Deploy, namespace, name string, timeout time.Duration) error {
 	meter := s.takeGapMeter(deploy.ID)
-	err := s.runtime.WaitForAppRollout(ctx, namespace, name, deploy.ID, timeout)
+	err := s.runtime.WaitForAppRollout(s.notingSilentPort(ctx, deploy), namespace, name, deploy.ID, timeout)
 	meter.end()
 	if ctx.Err() == nil {
 		s.noteImageRetry(deploy, false)
+		s.noteSilentPort(deploy, 0)
 	}
 	if err != nil || meter == nil {
 		return err

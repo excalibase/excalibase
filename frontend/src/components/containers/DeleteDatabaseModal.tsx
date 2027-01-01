@@ -23,20 +23,26 @@ interface DeleteDatabaseModalProps {
 const names = (databases: readonly { name: string }[]): string =>
   databases.map((database) => database.name).join(', ');
 
+type Timing = 'wait' | 'stopped restore' | 'now';
+
 // One database of several goes: which one, what goes with it, and what stays (EXC-946). Traced against the
 // deletion steps: the database's files, functions, access rules and end users go with it; its backups are kept
-// for 13 days; the project, its other databases, its apps and its members stay.
-function severalMessage(siblings: DatabaseSiblings, projectId: string, atOnce: boolean): string {
+// for 13 days, or all go with it when the wait is ended; the project, its other databases, its apps and its members stay.
+function severalMessage(siblings: DatabaseSiblings, projectId: string, timing: Timing): string {
   const { self, others, container, readers } = siblings;
   const reading =
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
+  const which = `the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now`;
+  const lead: Record<Timing, string> = {
+    wait: `This stops ${which} and permanently deletes it after 7 days; an org owner can cancel until then.`,
+    'stopped restore': `This permanently deletes ${which}. ${STOPPED_RESTORE_DELETE}`,
+    now: `This permanently deletes ${which}, without waiting for the rest of the 7 days.`,
+  };
   return (
-    (atOnce
-      ? `This permanently deletes the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now. ${STOPPED_RESTORE_DELETE} `
-      : `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. `) +
-    `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. Its backups are kept for 13 days. ` +
+    `${lead[timing]} ` +
+    `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. ${timing === 'now' ? 'All its backups are deleted too.' : 'Its backups are kept for 13 days.'} ` +
     `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
-    `A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.`
+    (timing === 'now' ? "This can't be undone." : 'A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.')
   );
 }
 
@@ -125,7 +131,7 @@ function TimingChoice({ now, onChange }: Readonly<TimingChoiceProps>) {
 }
 
 const nowMessage = (projectId: string): string =>
-  `This permanently deletes "${projectId}" now, with no 7-day wait: its data, files, apps and members go, and its backups are deleted too. This can't be undone.`;
+  `This permanently deletes "${projectId}" now, with no 7-day wait: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`;
 
 // The last database of a project: the project goes with it.
 const lastMessage = (legacy: string): string =>
@@ -178,7 +184,7 @@ export function DeleteDatabaseModal({
         onClose={onClose}
         onConfirm={() => onConfirm({ lastDatabase: false, confirmDeleteBackups: deleteBackups, ...chosen })}
         title={`Delete database ${siblings.self.name}`}
-        message={severalMessage(siblings, project.projectId, atOnce)}
+        message={severalMessage(siblings, project.projectId, atOnce ? 'stopped restore' : 'wait')}
         confirmText={siblings.self.name}
         confirmLabel="Delete database"
         destructive
@@ -216,6 +222,40 @@ export function DeleteDatabaseModal({
         {lastBackup}
       </div>
     </ConfirmModal>
+  );
+}
+
+interface DeleteScheduledNowModalProps {
+  readonly open: boolean;
+  readonly project: DatabaseInstance;
+  readonly onClose: () => void;
+  // lastDatabase is what this window told the person, so the server refuses when it is no longer so.
+  readonly onConfirm: (told: { readonly lastDatabase?: boolean }) => void;
+  readonly loading: boolean;
+}
+
+// Ends the 7-day wait of a database that is scheduled for deletion. As above, what goes depends on whether other
+// databases of the project stay, so nothing can be confirmed until they are known.
+export function DeleteScheduledNowModal({ open, project, onClose, onConfirm, loading }: DeleteScheduledNowModalProps) {
+  const found = useDatabaseSiblings(project.projectId, open);
+  if (found.state === 'loading' || found.state === 'error') {
+    return <Unknown open={open} onClose={onClose} failed={found.state === 'error'} retry={found.state === 'error' ? found.retry : undefined} />;
+  }
+  const several = found.state === 'ready' && found.siblings.others.length > 0 ? found.siblings : undefined;
+  return (
+    <ConfirmModal
+      open={open}
+      onClose={onClose}
+      onConfirm={() => onConfirm(found.state === 'ready' ? { lastDatabase: !several } : {})}
+      title={several ? `Delete database ${several.self.name} now` : "Delete now"}
+      message={several
+        ? severalMessage(several, project.projectId, 'now')
+        : `This permanently deletes "${project.projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`}
+      confirmText={project.projectId}
+      confirmLabel="Delete now"
+      destructive
+      loading={loading}
+    />
   );
 }
 

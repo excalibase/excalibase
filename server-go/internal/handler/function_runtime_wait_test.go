@@ -27,7 +27,7 @@ func TestWriteRuntimeFailure(t *testing.T) {
 		{"restoring", fmt.Errorf("%w: proj_x", ErrProjectRestoring), true, http.StatusConflict, "being restored"},
 		{"unreachable", fmt.Errorf("deploy: %w: %s", edgefn.ErrRuntimeUnreachable, internal), true, http.StatusServiceUnavailable, "restarting"},
 		{"not rolled out", fmt.Errorf("%w: ns", errRuntimeNotRolledOut), true, http.StatusServiceUnavailable, "restarting"},
-		{"broken connection", fmt.Errorf("invoke: %w: %s", edgefn.ErrRuntimeTransport, internal), true, http.StatusBadGateway, "did not answer"},
+		{"broken connection", fmt.Errorf("invoke: %w: %s", edgefn.ErrRuntimeTransport, internal), true, http.StatusServiceUnavailable, "did not answer"},
 		{"anything else", errors.New("status 400: syntax error"), false, 0, ""},
 	}
 	for _, tc := range cases {
@@ -39,13 +39,21 @@ func TestWriteRuntimeFailure(t *testing.T) {
 			if !tc.handled {
 				return
 			}
-			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.body) {
-				t.Fatalf("got %d %s", w.Code, w.Body.String())
-			}
-			if strings.Contains(w.Body.String(), "10.43.0.7") {
-				t.Fatalf("leaked the address: %s", w.Body.String())
+			assertRuntimeFailure(t, w, tc.code, tc.body)
+			if tc.name == "broken connection" && w.Header().Get(headerRetryAfter) != "" {
+				t.Fatal("the call may have run: nobody is told to send it again")
 			}
 		})
+	}
+}
+
+func assertRuntimeFailure(t *testing.T, w *httptest.ResponseRecorder, code int, body string) {
+	t.Helper()
+	if w.Code != code || !strings.Contains(w.Body.String(), body) {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "10.43.0.7") {
+		t.Fatalf("leaked the address: %s", w.Body.String())
 	}
 }
 

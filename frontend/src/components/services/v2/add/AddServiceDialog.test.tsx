@@ -76,6 +76,36 @@ describe('AddServiceDialog', () => {
     expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
   });
 
+  const FREE_FIT = { plan: 'FREE', appCpu: '250m', appMemory: '256Mi', appsAllowed: 2 };
+  const holding = (...names: string[]) => services({ apps: names.map((id) => ({ id, name: id })) as never });
+
+  test('a project that holds all the apps of its plan is told before the form, and cannot go on to it', async () => {
+    const { user, changes } = setup({ kind: 'app', fit: FREE_FIT, services: holding('web', 'umami') });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Free plan: this project uses 2 of its 2 apps. Delete one to add another.');
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: /Storage bucket/ }));
+    expect(screen.queryByTestId('apps-used')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create bucket' })).toBeEnabled();
+    expect(changes).toEqual([['storage', 1]]);
+  });
+
+  test('a project with room is told how many apps it uses, and goes on', async () => {
+    const { user } = setup({ kind: 'app', fit: FREE_FIT, services: holding('web') });
+    expect(await screen.findByTestId('apps-used')).toHaveTextContent('Free plan: this project uses 1 of its 2 apps.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.type(screen.getByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Step 2 of 2')).toBeInTheDocument();
+  });
+
+  test('while the plan is not known nothing is said and the server decides', async () => {
+    setup({ kind: 'app', services: holding('web', 'umami') });
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('app-templates'))).toBe(true));
+    expect(screen.queryByTestId('apps-used')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+  });
+
   test('a Free org with serverless on sees its sizes and the idle line', async () => {
     setup({ kind: 'database', fit: { plan: 'FREE' }, tiers: [FREE_TIER, STANDARD_TIER], serverless: true });
     expect(await screen.findByText(/Each database on the Free plan: 0\.5 vCPU · 512 MiB · 5 GiB disk\./)).toBeInTheDocument();

@@ -2,7 +2,7 @@ import { DELETION_CONTINUES, deletionUnfinished } from '../../../../utils/paused
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { useCancelDeletion, useDeprovisionDatabase, useSetDeletionProtection } from '../../../../hooks/useProvisioning';
-import { ConfirmModal } from '../../../ui/ConfirmModal';
+import { DeleteScheduledNowModal } from '../../../containers/DeleteDatabaseModal';
 import { useKnownSiblings } from '../../../../api/projectDatabases';
 import { useOrgAccess } from '../../../../hooks/useOrgAccess';
 import { useAuthStore } from '../../../../stores/auth-store';
@@ -33,7 +33,7 @@ function graceNote(several: ReturnType<typeof useKnownSiblings>, project: Databa
   // A project whose restore stopped is not kept: the server deletes it at once (EXC-1278).
   if (isRestoreInterrupted(project)) return STOPPED_RESTORE_DELETE;
   if (several) {
-    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote}`;
+    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote} To delete the whole project, delete each of its databases. The one its apps run beside goes last, and the last one takes the project, its apps and its members with it.`;
   }
   if (project.noDatabase === true) {
     return 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.';
@@ -97,15 +97,11 @@ function DeleteNowInstead({ project }: { readonly project: DatabaseInstance }) {
         </p>
       )}
       <button type="button" className="dng" data-testid="delete-now-btn" disabled={deprovision.isPending} onClick={() => setAsking(true)}>Delete now instead of waiting</button>
-      <ConfirmModal
+      <DeleteScheduledNowModal
         open={asking}
+        project={project}
         onClose={() => setAsking(false)}
-        onConfirm={() => deprovision.mutate({ projectId: project.projectId, deleteNow: true }, { onSuccess: () => navigate('/instances'), onSettled: () => setAsking(false) })}
-        title="Delete now"
-        message={`This permanently deletes "${project.projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and its backups are deleted too. This can't be undone.`}
-        confirmText={project.projectId}
-        confirmLabel="Delete now"
-        destructive
+        onConfirm={(told) => deprovision.mutate({ projectId: project.projectId, deleteNow: true, ...told }, { onSuccess: () => navigate('/instances'), onSettled: () => setAsking(false) })}
         loading={deprovision.isPending}
       />
     </>

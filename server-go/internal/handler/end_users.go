@@ -282,7 +282,7 @@ func writeEndUserError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &refused) && refused.Status == http.StatusUnauthorized:
 		log.Printf("ERROR: auth refused the user-admin token: %v", err)
-		writeCodedError(w, http.StatusBadGateway, codeAuthRejectedCredential, "the auth service refused the control plane's credential")
+		writeCodedError(w, outsideFailed(w), codeAuthRejectedCredential, "the auth service refused the control plane's credential")
 	case errors.As(err, &refused):
 		body := map[string]any{"error": refused.Message, "status": refused.Status}
 		if refused.Code != "" {
@@ -291,8 +291,7 @@ func writeEndUserError(w http.ResponseWriter, err error) {
 		writeJSONStatus(w, refused.Status, body)
 	case errors.Is(err, endusers.ErrAuthUnavailable):
 		log.Printf("ERROR: end users: %v", err)
-		// 503, not 502: a proxy in front replaces the body of a 502 with its own page.
-		writeCodedError(w, http.StatusServiceUnavailable, codeAuthUnavailable, "the auth service is unavailable; try again")
+		writeCodedError(w, outsideFailed(w), codeAuthUnavailable, "the auth service is unavailable; try again")
 	default:
 		log.Printf("ERROR: end users: %v", err)
 		writeCodedError(w, http.StatusInternalServerError, codeInternalError, "failed to manage end users")

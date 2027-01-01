@@ -236,7 +236,7 @@ func TestEveryRefusalTheWaitingFormWordsHasASentence(t *testing.T) {
 	exempt := map[string]string{
 		"apphost.ErrAppNotFound": notFound, "apphost.ErrDeployNotFound": notFound,
 		"k8s.ErrAppRollout": "lifecycleFailureReason words it", "k8s.ErrAppDiskJob": "lifecycleFailureReason words it",
-		"apphost.ErrInvalidImage": asked, "imagedigest.ErrNotPublic": asked, "imagedigest.ErrNotFound": asked,
+		"apphost.ErrInvalidImage": asked, "imagedigest.ErrNotPublic": asked, "imagedigest.ErrNoSuchRegistry": asked, "imagedigest.ErrNotFound": asked,
 		"imagedigest.ErrDenied": asked, "imagedigest.ErrRateLimited": asked, "imagedigest.ErrUnavailable": asked,
 	}
 	var names []string

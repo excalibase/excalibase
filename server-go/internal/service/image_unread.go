@@ -23,6 +23,7 @@ var imageUnreadCauses = []struct {
 	why   string
 }{
 	{imagedigest.ErrUnavailable, "the image registry did not answer. Try the deploy again in a few minutes."},
+	{imagedigest.ErrNoSuchRegistry, "its image's registry does not exist. Check the name of the image and deploy again."},
 	{imagedigest.ErrDenied, "the registry refused access to its image. If the registry is private, save its credential again."},
 	{imagedigest.ErrNotFound, "its image is no longer in its registry. Build or push it again."},
 	{imagedigest.ErrRateLimited, "the image registry is limiting requests. Try the deploy again later."},

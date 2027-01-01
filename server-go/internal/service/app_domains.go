@@ -507,13 +507,13 @@ func (s *AppDomainService) StartSweeper(ctx context.Context, leader LeaderChecke
 	go func() {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
-		for {
+		// A stop and a tick may both be there, and select takes either: only this look keeps a stop from being passed over.
+		for ctx.Err() == nil {
 			if leading, err := leader.IsLeader(ctx); err == nil && leading {
 				s.Sweep(ctx)
 			}
 			select {
 			case <-ctx.Done():
-				return
 			case <-ticker.C:
 			}
 		}

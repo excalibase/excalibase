@@ -1,8 +1,10 @@
 package edgefn
 
 import (
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -23,6 +25,9 @@ var carriedImports = map[string]bool{
 	"npm:zod@^3.22.0":                true,
 	"npm:zod-to-json-schema@^3.22.0": true,
 }
+
+// CarriedImports lists them, for Studio to say before a deploy what the deploy would refuse.
+func CarriedImports() []string { return slices.Sorted(maps.Keys(carriedImports)) }
 
 // remoteImportPattern finds the module specifiers of an ESM bundle's static
 // imports, re-exports and dynamic imports that the runtime fetches.

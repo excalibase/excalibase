@@ -30,8 +30,8 @@ func TestCronSyncFailureAnswer(t *testing.T) {
 	}
 
 	msg, code = cronSyncFailure(errors.New("ensure cron tables: pq: connection refused"))
-	if code != http.StatusBadGateway {
-		t.Errorf("other failure: status %d, want 502", code)
+	if code != http.StatusServiceUnavailable {
+		t.Errorf("other failure: status %d, want 503", code)
 	}
 	for _, leak := range []string{"pq", "ensure cron tables", "connection refused"} {
 		if strings.Contains(msg, leak) {
@@ -60,8 +60,8 @@ func TestCreateFunction_CronSyncFailureIsPlainAndRollsBack(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/proj_p1/functions", strings.NewReader(body)))
 
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, want 502: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", w.Code, w.Body.String())
 	}
 	for _, leak := range []string{"open project db", "10.0.0.7", "connection refused"} {
 		if strings.Contains(w.Body.String(), leak) {

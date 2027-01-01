@@ -120,8 +120,8 @@ func TestSetSecret_FailedRedeployIsReported(t *testing.T) {
 
 	w := postSecret(router)
 
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, want 502: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", w.Code, w.Body.String())
 	}
 	assertCustomerSafe(t, w)
 	if !strings.Contains(w.Body.String(), "saved") {
@@ -143,8 +143,8 @@ func TestDeleteSecret_FailedRedeployIsReported(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("DELETE", secretsPath+"/API_KEY", nil))
 
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status %d, want 502: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", w.Code, w.Body.String())
 	}
 }
 

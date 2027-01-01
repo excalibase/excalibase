@@ -3,6 +3,7 @@ import { APPS_STAGE } from '../utils/stage';
 import { useApps, useDeploys, type App } from '../api/apps';
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { appDisplayStatus, formatWhen, restartSummary } from '../components/containers/appCopy';
+import { currentDeploy } from '../components/containers/currentDeploy';
 import { RegistryCredentials } from '../components/containers/RegistryCredentials';
 import {
   ContainersHeader,
@@ -18,10 +19,12 @@ import { RoleReason } from '../components/shared/RoleGate';
 import { useProjectGate } from '../hooks/useProjectGate';
 
 const LIST_POLL_MS = 5000;
+// Enough to find the deploy that runs behind some that were refused.
+const DEPLOYS_READ = 5;
 
 function ContainerRow({ projectId, app }: { readonly projectId: string; readonly app: App }) {
-  const { data: deploys, isLoading } = useDeploys(projectId, app.id, LIST_POLL_MS, 1);
-  const last = deploys?.[0];
+  const { data: deploys, isLoading } = useDeploys(projectId, app.id, LIST_POLL_MS, DEPLOYS_READ);
+  const last = currentDeploy(deploys ?? []);
   const status = appDisplayStatus(app, last);
   const restarts = restartSummary(app);
 

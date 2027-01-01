@@ -21,7 +21,7 @@ vi.mock('./components/ClusterSettingsCard', () => ({ ClusterSettingsCard: () => 
 const project = { projectId: 'p1', orgId: 'o1', projectName: 'shop', status: 'ACTIVE', tier: 'FREE', databaseType: 'POSTGRESQL', postgresVersion: '17' } as unknown as DatabaseInstance;
 
 // What the control plane refuses below each rung (server-go/cmd/server/wire_router.go and wire_routes_project.go).
-const DEVELOPER_READS = [/\/db-endpoint/, /\/db-read-address/, /\/cors/, /\/migrations/];
+const SERVER_DECIDES = [/\/db-endpoint/, /\/db-read-address/, /\/cors/];
 const ADMIN_READS = [/\/credentials/, /\/backup\/list/];
 
 function answer(url: string): unknown {
@@ -40,8 +40,16 @@ function answer(url: string): unknown {
 const asked = () => vi.mocked(api.get).mock.calls.map(([url]) => String(url));
 const askedAny = (patterns: readonly RegExp[]) => asked().filter((url) => patterns.some((pattern) => pattern.test(url)));
 
-function show(role: string, node: ReactElement) {
-  vi.mocked(api.get).mockImplementation(roleAnswers(role, answer) as never);
+const REFUSED = Object.assign(new Error('x'), { response: { status: 403, data: { error: 'insufficient project role' } } });
+
+// `refuses`: the reads the server answers with its refusal of a role that is too low.
+function show(role: string, node: ReactElement, refuses: readonly RegExp[] = [], answers = answer, roleArrives = Promise.resolve()) {
+  const served = roleAnswers(role, answers) as (url: string) => unknown;
+  vi.mocked(api.get).mockImplementation((async (url: string) => {
+    if (refuses.some((pattern) => pattern.test(url))) throw REFUSED;
+    if (url === '/orgs') await roleArrives;
+    return served(url);
+  }) as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -61,18 +69,63 @@ describe.each([
   ['project settings', <SettingsV2 key="settings" />],
   ['the database Connect tab', <DbConnectTab key="connect" project={project} />],
 ])('%s', (_name, node) => {
-  test('a Viewer asks for nothing their role cannot read, and is told the roles once', async () => {
-    show('viewer', node);
+  test('a Viewer the server refuses is told the roles once, and no card shows an error', async () => {
+    show('viewer', node, SERVER_DECIDES);
+    await waitFor(() => expect(screen.getByTestId('role-hidden')).toHaveTextContent(/the read-only address.* need the Developer role or above\./));
     const notice = await screen.findByTestId('role-hidden');
     expect(notice).toHaveTextContent('You are a Viewer on this project.');
     expect(notice).toHaveTextContent('Connection details need the Admin role or above.');
     expect(notice).toHaveTextContent('The public port');
     expect(screen.getAllByTestId('role-hidden')).toHaveLength(1);
-    expect(askedAny([...DEVELOPER_READS, ...ADMIN_READS])).toEqual([]);
+    expect(askedAny([...ADMIN_READS, /\/migrations/, /allowed-sources/])).toEqual([]);
     expect(screen.queryByTestId('public-port-card')).not.toBeInTheDocument();
     expect(screen.queryByTestId('read-address-card')).not.toBeInTheDocument();
     expect(screen.queryByTestId('cors-origins-card')).not.toBeInTheDocument();
     expect(screen.queryByText(/could not be (read|loaded)/i)).not.toBeInTheDocument();
+  });
+
+  // Studio reads the organization's role: "custom" for somebody with a policy only, "viewer" for a Viewer with one more.
+  test.each(['custom', 'viewer'])('somebody Studio knows as %s, who is Developer of this one project, sees the cards and is not told they are left out', async (role) => {
+    show(role, node);
+    await screen.findByTestId('public-port-state');
+    expect(await screen.findByTestId('read-address-none')).toBeInTheDocument();
+    if (screen.queryByTestId('db-connect')) expect(await screen.findByText('shopdb')).toBeInTheDocument();
+    else {
+      expect(await screen.findByText('https://app.example.test')).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Origin' })).toBeEnabled();
+      expect(screen.getByTestId('cors-origins-card')).not.toHaveTextContent('You are a');
+    }
+    for (const notice of screen.queryAllByTestId('role-hidden')) expect(notice).toHaveTextContent(/^Connection details need the Admin role or above\.$/);
+  });
+
+  test('only the card the server refused is named', async () => {
+    show('viewer', node, [/\/db-read-address/]);
+    await screen.findByTestId('public-port-state');
+    await waitFor(() => expect(screen.getByTestId('role-hidden')).toHaveTextContent('The read-only address needs the Developer role or above.'));
+    expect(screen.getByTestId('role-hidden')).not.toHaveTextContent('public port');
+    expect(screen.queryByTestId('read-address-card')).not.toBeInTheDocument();
+  });
+
+  test('a break is told to a Viewer as a break', async () => {
+    show('viewer', node, [], (url) => {
+      if (/\/db-read-address/.test(url)) throw Object.assign(new Error('x'), { response: { status: 500, data: { error: 'try again' } } });
+      return answer(url);
+    });
+    expect(await screen.findByTestId('read-address-error')).toBeInTheDocument();
+    for (const notice of screen.queryAllByTestId('role-hidden')) expect(notice).not.toHaveTextContent('read-only address');
+  });
+
+  test('a refusal that is faster than the role shows no error in between', async () => {
+    let roleArrives = () => {};
+    const arrived = new Promise<void>((resolve) => { roleArrives = resolve; });
+    show('viewer', node, SERVER_DECIDES, answer, arrived);
+    await waitFor(() => expect(askedAny(SERVER_DECIDES).length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByTestId('public-port-unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('read-address-error')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cors-origins-error')).not.toBeInTheDocument();
+    roleArrives();
+    expect(await screen.findByTestId('role-hidden')).toBeInTheDocument();
   });
 
   test('a Developer gets the port and origins, and is told connection details need Admin', async () => {

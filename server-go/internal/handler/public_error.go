@@ -125,6 +125,21 @@ func writePublicError(w http.ResponseWriter, err error, status int) {
 	httpError(w, genericText(status), status)
 }
 
+// outsideRetryAfter is when a caller may ask again after something outside of this server failed.
+const outsideRetryAfter = "10"
+
+// outsideFailed is the status of an answer about something outside of this server that failed and may pass, and
+// sets when to ask again. Never 502 or 504: the proxy in front of us replaces the body of those with a page of its
+// own, so the caller would not read why (EXC-1553). What the caller can correct is a 422.
+func outsideFailed(w http.ResponseWriter) int {
+	w.Header().Set(headerRetryAfter, outsideRetryAfter)
+	return http.StatusServiceUnavailable
+}
+
+// statusMayBeDone answers for work that may have been done. It names no time to ask again: a request
+// that is simply sent again would do the work twice.
+const statusMayBeDone = http.StatusServiceUnavailable
+
 // writeIfDatabaseUnable answers for a project's database when the trouble is not the caller's
 // statement (EXC-1070); code is the status the caller would answer with. The caller logs the error.
 func writeIfDatabaseUnable(w http.ResponseWriter, err error, code int) bool {

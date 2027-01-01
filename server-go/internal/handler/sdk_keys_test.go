@@ -184,7 +184,7 @@ func TestSDKKeysMapsAuthFailures(t *testing.T) {
 	cases := map[error]int{
 		sdkkeys.ErrAuthUnavailable: http.StatusServiceUnavailable,
 		&sdkkeys.RefusedError{Status: http.StatusBadRequest, Message: "bad"}: http.StatusBadRequest,
-		&sdkkeys.RefusedError{Status: http.StatusForbidden, Message: "no"}:   http.StatusBadGateway,
+		&sdkkeys.RefusedError{Status: http.StatusForbidden, Message: "no"}:   http.StatusServiceUnavailable,
 		errors.New("boom"): http.StatusInternalServerError,
 	}
 	for cause, want := range cases {
@@ -212,8 +212,8 @@ func TestSDKKeysFailedChangesAreNotAudited(t *testing.T) {
 	if w := doRequest(r, "POST", "/api/projects/proj-a/sdk-keys/", `{"name":"web","keyType":"publishable"}`); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("create: got %d, want 503", w.Code)
 	}
-	if w := doRequest(r, "DELETE", "/api/projects/proj-a/sdk-keys/7", ""); w.Code != http.StatusBadGateway {
-		t.Errorf("revoke: got %d, want 502", w.Code)
+	if w := doRequest(r, "DELETE", "/api/projects/proj-a/sdk-keys/7", ""); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("revoke: got %d, want 503", w.Code)
 	}
 	if len(audit.entries) != 0 {
 		t.Fatalf("a failed change was audited: %+v", audit.entries)

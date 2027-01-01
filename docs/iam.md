@@ -519,10 +519,16 @@ The first part of `app` is the database id, because the route is per database; t
 is refused. The same call with `curl`, for any other CI:
 
 ```sh
-curl --fail-with-body -sS -X POST "https://app.excalibase.io/api/projects/$DATABASE_ID/apps/$APP_ID/deploy?wait=true" \
+DEPLOY="$(curl -sS -w ' %{http_code}' -X POST "https://app.excalibase.io/api/projects/$DATABASE_ID/apps/$APP_ID/deploy?wait=true" \
   -H "Authorization: Bearer $EXCALIBASE_KEY" -H "Content-Type: application/json" \
-  -d "{\"image\":\"$IMAGE\",\"commitSha\":\"$COMMIT_SHA\"}"
+  -d "{\"image\":\"$IMAGE\",\"commitSha\":\"$COMMIT_SHA\"}")"
+echo "$DEPLOY"
+[ "${DEPLOY##* }" = 200 ] || echo "$DEPLOY" | grep -q '"status":"canary"'
 ```
+
+Only a deploy that is live answers 200. A canary answers 202 and passes the step, since it waits for your promote.
+When the wait ends before the deploy does the answer is 202 too, and the last line fails the step: see "Waiting for a
+deploy" in [deploy-checks.md](deploy-checks.md).
 
 The deploy action's own README still says its `token` is a personal access token. A key expires, so
 plan its rotation: make the second key before `expiresAt`, update the secret, then revoke the first.

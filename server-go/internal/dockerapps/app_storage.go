@@ -82,6 +82,15 @@ func (r *Runtime) imageVolumes(ctx context.Context, ref string) ([]string, error
 	return paths, nil
 }
 
+// imagePorts are the ports the image names.
+func (r *Runtime) imagePorts(ctx context.Context, ref string) ([]int32, error) {
+	inspect, err := r.engine.ImageInspect(ctx, ref)
+	if err != nil || inspect.Config == nil {
+		return nil, err
+	}
+	return apphost.ExposedPorts(inspect.Config.ExposedPorts), nil
+}
+
 // logConfig rotates each app container's log, so what an app prints cannot fill the host's disk.
 func (r *Runtime) logConfig() container.LogConfig {
 	return container.LogConfig{Type: "json-file", Config: map[string]string{

@@ -32,5 +32,13 @@ func cronSyncFailure(err error) (string, int) {
 	if errors.As(err, &pqErr) && pqErr.Code == "55P03" {
 		return "another deploy of this project's functions is in progress; try again in a moment", http.StatusConflict
 	}
-	return "the function's schedule could not be saved; try again in a moment", http.StatusBadGateway
+	return "the function's schedule could not be saved; try again in a moment", http.StatusServiceUnavailable
+}
+
+func writeCronSyncFailure(w http.ResponseWriter, err error) {
+	msg, code := cronSyncFailure(err)
+	if code == http.StatusServiceUnavailable {
+		code = outsideFailed(w)
+	}
+	httpError(w, msg, code)
 }

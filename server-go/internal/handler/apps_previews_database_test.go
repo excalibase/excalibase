@@ -106,7 +106,7 @@ func TestAppPreviews_DatabaseOffThatCouldNotTakeTheLoginsBackIsAuditedAndNotSucc
 	control.withdrawErr = errors.New("database down: secret detail")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, appPreviewRequest("PUT", databasePath, "admin", `{"enabled":false}`))
-	if recorder.Code != http.StatusBadGateway || strings.Contains(recorder.Body.String(), "secret detail") {
+	if recorder.Code != http.StatusServiceUnavailable || strings.Contains(recorder.Body.String(), "secret detail") {
 		t.Fatalf("status %d, body %s", recorder.Code, recorder.Body.String())
 	}
 	if store.connection.Previews.DatabaseRead || len(audit.entries) != 2 || !strings.Contains(audit.entries[1].Details, "withdrawal_failed") {

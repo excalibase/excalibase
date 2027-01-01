@@ -83,7 +83,7 @@ func TestOurOwnRegistryIsReadWithOurToken(t *testing.T) {
 	registry := newOurRegistry()
 	cred := &apphost.RegistryCredential{Username: "proj-a", Password: "derived"}
 	volumes, digest, err := ourResolver(t, registry).Volumes(context.Background(), "ours.test/proj-a/web@"+registry.top, cred)
-	if err != nil || digest != registry.top || !slices.Equal(volumes, []string{"/data"}) {
+	if err != nil || digest != registry.top || !slices.Equal(volumes.Volumes, []string{"/data"}) {
 		t.Fatalf("volumes %v digest %q (%v), want /data of %s", volumes, digest, err, registry.top)
 	}
 	if registry.passwords.Load() != 0 {

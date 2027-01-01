@@ -462,11 +462,15 @@ func (h *AdminHandler) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		httpError(w, "loki query: "+safeError(err), http.StatusBadGateway)
+		httpError(w, "loki query: "+safeError(err), outsideFailed(w))
 		return
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= http.StatusInternalServerError {
+		httpError(w, fmt.Sprintf("loki answered %d", resp.StatusCode), outsideFailed(w))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, resp.Body)

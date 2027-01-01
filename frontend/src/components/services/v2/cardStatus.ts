@@ -2,6 +2,7 @@ import type { App, Deploy } from '../../../api/apps';
 import type { Site, SiteDeploy } from '../../../api/sites';
 import type { DatabaseInstance } from '../../../types';
 import type { RuntimeStatus } from '../../../types/edgefn';
+import { currentDeploy } from '../../containers/currentDeploy';
 import { appDisplayStatus, type Tone } from '../../containers/appCopy';
 
 export interface CardStatus {
@@ -14,10 +15,10 @@ const FAILED_LIVE_ON_PREVIOUS: CardStatus = { label: 'Last deploy failed · live
 // Deploys come newest first. A failed newest deploy does not take the service
 // down while an earlier one still serves, so the card says both.
 export function appCardStatus(app: App, deploys: readonly Deploy[] | undefined): CardStatus {
-  const [newest, ...earlier] = deploys ?? [];
+  const newest = currentDeploy(deploys ?? []);
   const status = appDisplayStatus(app, newest);
   const serving = app.status === 'ACTIVE' && app.replicas !== 0;
-  if (serving && newest?.status === 'failed' && earlier.some((d) => d.status === 'succeeded')) return FAILED_LIVE_ON_PREVIOUS;
+  if (serving && newest?.status === 'failed' && deploys?.some((d) => d.status === 'succeeded')) return FAILED_LIVE_ON_PREVIOUS;
   return status;
 }
 

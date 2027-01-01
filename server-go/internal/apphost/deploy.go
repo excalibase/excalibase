@@ -61,6 +61,8 @@ type DeploySpec struct {
 	// Report is how the deploy went: its pre-deploy command, why it did not become
 	// healthy, and what became of the previous deploy (EXC-907). Only UpdateReport writes it.
 	Report *DeployReport `json:"report,omitempty"`
+	// EndedBy is why a deploy that was under way is aborted without having been a canary: EndedByPause, or empty.
+	EndedBy string `json:"endedBy,omitempty"`
 }
 
 // DeployConfig is the full app config a deploy froze and rolled out: literal
@@ -236,6 +238,8 @@ type Deploy struct {
 	// Claimed says some replica has claimed this deploy's watch (set by ListUnfinished only):
 	// a deploy never claimed was left by a replica from before claims, which keeps the old time-based grace.
 	Claimed bool `json:"-"`
+	// ImagePorts are the ports the deploy's image names, known only to the process that read the image for this deploy.
+	ImagePorts []int32 `json:"-"`
 	// Fenced, set on the copy a watch works on, says that watch lost its claim: it must write nothing more.
 	Fenced func() bool `json:"-"`
 }

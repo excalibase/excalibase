@@ -210,6 +210,14 @@ func (r *SecretReaper) keptPaths(projectID, appID string) (map[string]bool, erro
 			return nil, err
 		}
 	}
+	newest, err := r.deploys.GetLatest(projectID, appID)
+	if err != nil {
+		return nil, fmt.Errorf("read the newest deploy: %w", err)
+	}
+	// Its copies may be the ones a start brings back.
+	if newest != nil && newest.EndedByAppPause() {
+		mark(newest.Config.Env)
+	}
 	inFlight, err := r.inFlight(projectID, appID)
 	if err != nil {
 		return nil, err

@@ -150,7 +150,7 @@ func TestAllowListPutRefusals(t *testing.T) {
 		"empty":                {body: `{"sources":[]}`, status: http.StatusBadRequest},
 		"single host":          {body: `{"sources":["198.51.100.7"]}`, setErr: service.ErrDBEndpointUnsupported, status: http.StatusConflict},
 		"lease held":           {body: `{"allowAny":true}`, setErr: service.ErrProjectOperationRunning, status: http.StatusConflict},
-		"not observed":         {body: `{"allowAny":true}`, setErr: service.ErrDBAllowListNotObserved, status: http.StatusBadGateway},
+		"not observed":         {body: `{"allowAny":true}`, setErr: service.ErrDBAllowListNotObserved, status: http.StatusServiceUnavailable},
 		"flag off":             {body: `{"allowAny":true}`, setErr: service.ErrDBAllowListOff, status: http.StatusNotFound},
 		"something else broke": {body: `{"allowAny":true}`, setErr: errors.New("boom"), status: http.StatusInternalServerError},
 	}
@@ -174,7 +174,7 @@ func TestAllowListPutRefusals(t *testing.T) {
 func TestDBEndpointPutReportsAnUnconfirmedListAsABadGateway(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeDBEndpointError(rec, service.ErrDBAllowListNotObserved)
-	if rec.Code != http.StatusBadGateway {
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d", rec.Code)
 	}
 }

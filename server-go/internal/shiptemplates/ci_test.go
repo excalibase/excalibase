@@ -133,7 +133,8 @@ func checkGolden(t *testing.T, path, content string) {
 	}
 }
 
-// EXC-571: every CI but GitHub deploys with one curl that waits until the deploy is live.
+// EXC-571: every CI but GitHub deploys with one curl that waits until the deploy is live, and
+// fails the step on every other end: a 202 is no error to curl.
 func TestCIDeploysThePushedDigestAndWaits(t *testing.T) {
 	for _, provider := range []string{"gitlab-ci", "jenkins", "curl"} {
 		snippet, err := CI(provider, goldenTarget("ghcr.io/acme/web"))
@@ -141,8 +142,8 @@ func TestCIDeploysThePushedDigestAndWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			`curl --fail-with-body -sS -X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true"`,
-			`$EXCALIBASE_TOKEN`, `commitSha`,
+			`-X POST "https://app.example.test/api/projects/proj-a/apps/web/deploy?wait=true"`,
+			`$EXCALIBASE_TOKEN`, `commitSha`, `= 200 ]`,
 		} {
 			if !strings.Contains(snippet.Content, want) {
 				t.Errorf("%s: missing %q", provider, want)

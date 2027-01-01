@@ -55,6 +55,10 @@ func (m memoryApps) Stop(projectID, id string, from []string, _ apphost.StoppedB
 	return m.Transition(projectID, id, from, apphost.StatusPausing)
 }
 
+func (m memoryApps) Resumed(projectID, id, _ string) (*apphost.App, error) {
+	return m.Transition(projectID, id, []string{apphost.StatusResuming}, apphost.StatusRunning)
+}
+
 func (memoryApps) RecordLifecycleFailure(string, string, *apphost.LifecycleFailure) error { return nil }
 
 type memoryDeploys struct {

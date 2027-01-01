@@ -31,6 +31,16 @@ function memoryOf(quantity: string): string {
   return match ? `${match[1]} ${match[2]}B` : `${quantity} memory`;
 }
 
+// How many of the plan's apps this project has, said before the form; `full` when the server would refuse one more
+// (EXC-524). Previews are not in the list and do not count. Nothing until the plan is known: the server decides then.
+export function appRoom(fit: TemplateFit | undefined, held: number): { readonly note: string; readonly full: boolean } | undefined {
+  if (fit?.appsAllowed === undefined) return undefined;
+  const plan = fit.plan.charAt(0) + fit.plan.slice(1).toLowerCase();
+  const full = held >= fit.appsAllowed;
+  const used = `${plan} plan: this project uses ${held} of its ${fit.appsAllowed} apps.`;
+  return { full, note: full && held > 0 ? `${used} Delete one to add another.` : used };
+}
+
 // The plan fit of this project, read from its app templates; undefined until they load.
 export const usePlanFit = (projectId: string): TemplateFit | undefined => useAppTemplates(projectId).data?.[0]?.fit;
 

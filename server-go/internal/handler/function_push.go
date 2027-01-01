@@ -113,7 +113,7 @@ func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request
 		// the caller is told no, so the runtime goes back to the stored version before the turn is given up.
 		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
 		if !writeRuntimeFailure(w, "deploy "+fn.RuntimeID(), deployErr) {
-			writePublicError(w, deployErr, http.StatusBadGateway)
+			writePublicError(w, deployErr, outsideFailed(w))
 		}
 		return false
 	}

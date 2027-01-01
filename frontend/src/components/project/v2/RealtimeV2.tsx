@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { ConfirmModal } from '../../ui/ConfirmModal';
 import { ErrorState } from '../../ui/v2/ErrorState';
 import { Alert } from '../../ui/v2/PageParts';
@@ -48,6 +48,10 @@ export function RealtimeV2() {
           </div>
         </RoleGate>
       )}>
+      <p className="text-xs text-text-secondary" data-testid="realtime-origins">
+        A web page receives events only when its address is listed under Allowed origins in{' '}
+        <Link to={`/project/${projectId}/settings`} className="text-accent-primary-hover underline">Settings</Link>. Without that the connection is refused, and the browser does not say why.
+      </p>
       {live.documents && <LiveCollections projectId={projectId} />}
       {!live.sqlReplaced && <>
       <RoleReason projectId={projectId} need="developer" what="changing realtime" />

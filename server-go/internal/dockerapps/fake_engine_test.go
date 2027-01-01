@@ -51,6 +51,7 @@ type fakeContainer struct {
 	logs       string
 	// starts counts the engine's starts of the container, its own restarts included.
 	starts int
+	justStarted
 }
 
 // startedAt is the engine's StartedAt of the container's latest start.
@@ -58,7 +59,7 @@ func (c *fakeContainer) startedAt() string {
 	if c.starts == 0 {
 		return "0001-01-01T00:00:00Z"
 	}
-	return fmt.Sprintf("2026-01-01T00:%02d:%02d.000000000Z", c.starts/60, c.starts%60)
+	return c.or(fmt.Sprintf("2026-01-01T00:%02d:%02d.000000000Z", c.starts/60, c.starts%60))
 }
 
 // hasVolumeAt reports whether path is inside a volume the container mounts.
@@ -143,8 +144,7 @@ type fakeEngine struct {
 	inspectErr error
 	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
 	networkInspectErr error
-	// probeOK decides an exec of the probe; nil passes every probe.
-	probeOK func(c *fakeContainer) bool
+	fakeProbe
 	// failList makes ContainerList fail.
 	failList bool
 	// volumeOpts are the driver options each volume was created with.
@@ -462,7 +462,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 		mounts = append(mounts, container.MountPoint{Type: m.Type, Name: m.Source, Destination: m.Target})
 	}
 	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: c.id, Name: "/" + c.name, RestartCount: c.restarts, HostConfig: &host,
+		ContainerJSONBase: &container.ContainerJSONBase{ID: c.id, Image: fakeImageID(c.config.Image), Name: "/" + c.name, RestartCount: c.restarts, HostConfig: &host,
 			State: &container.State{Status: c.state, Running: c.state == "running", Restarting: c.state == "restarting",
 				OOMKilled: c.oomKilled, ExitCode: c.exitCode, FinishedAt: c.finishedAt, StartedAt: c.startedAt()}},
 		Mounts: mounts, Config: &config, NetworkSettings: &container.NetworkSettings{Networks: networks},
@@ -554,7 +554,7 @@ func (f *fakeEngine) ContainerExecInspect(_ context.Context, execID string) (con
 	}
 	code := 0
 	if _, injected := f.fileInContainer(c, probePath); !injected || (f.probeOK != nil && !f.probeOK(c)) {
-		code = 1
+		code = max(f.probeExit, 1)
 	}
 	return container.ExecInspect{ExecID: execID, ContainerID: c.id, ExitCode: code}, nil
 }
@@ -593,7 +593,7 @@ func (f *fakeEngine) ImageInspect(_ context.Context, ref string, _ ...client.Ima
 	for _, target := range f.imageVolumes {
 		volumes[target] = struct{}{}
 	}
-	return image.InspectResponse{ID: f.inspectedID(ref), Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Volumes: volumes}}}, nil
+	return image.InspectResponse{ID: f.inspectedID(ref), Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Volumes: volumes, ExposedPorts: f.exposed}}}, nil
 }
 
 func (f *fakeEngine) NetworkCreate(_ context.Context, name string, options network.CreateOptions) (network.CreateResponse, error) {

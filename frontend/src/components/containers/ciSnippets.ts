@@ -71,13 +71,16 @@ export const DEPLOY_ACTION = 'excalibase/deploy-action@v1';
 const DEFAULT_API_URL = 'https://app.excalibase.io/api';
 
 // Deploys $IMAGE built from the commit in commitVar. With wait=true the API
-// answers once the deploy has finished: 200 when it is live, an error status
-// (and so a failed step) when it is not.
+// answers 200 once the deploy is live; a canary answers 202 and is what the app
+// asked for. Every other answer fails the step, also the 202 of a deploy that was
+// still going when the wait ended.
 export function deployCommand(target: SnippetTarget, commitVar: string): string {
-  return `curl --fail-with-body -sS -X POST "${appApi(target)}/deploy?wait=true" \\
+  return `DEPLOY="$(curl -sS -w ' %{http_code}' -X POST "${appApi(target)}/deploy?wait=true" \\
   -H "Authorization: Bearer $EXCALIBASE_TOKEN" \\
   -H "Content-Type: application/json" \\
-  -d "{\\"image\\":\\"$IMAGE\\",\\"commitSha\\":\\"${commitVar}\\"}"`;
+  -d "{\\"image\\":\\"$IMAGE\\",\\"commitSha\\":\\"${commitVar}\\"}")"
+echo "$DEPLOY"
+[ "\${DEPLOY##* }" = 200 ] || echo "$DEPLOY" | grep -q '"status":"canary"'`;
 }
 
 export const indent = (text: string, spaces: number) =>
@@ -200,7 +203,8 @@ export function curlSnippet(target: SnippetTarget): string {
 #   EXCALIBASE_TOKEN  a write token bound to this project, kept as a CI secret
 #   IMAGE             the pushed image, best by digest: ${imageRepository(target.image)}@sha256:...
 #   COMMIT_SHA        the commit the image was built from
-# It answers once the deploy is live, and fails the step when it is not.
+# It waits for the deploy and fails the step unless the new version is live (the answer is 200) or runs as
+# the canary you asked for, which then waits for your promote.
 ${deployCommand(target, '$COMMIT_SHA')}
 `;
 }

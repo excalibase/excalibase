@@ -9,7 +9,7 @@ import { plainAddFailure } from '../../../../utils/provisionFailure';
 import { bucketNameProblem } from '../../../../pages/StoragePage';
 import { ProjectPasswordPanel } from '../../../ProjectPasswordPanel';
 import { PlanBudgetLeft } from '../../../PlanBudgetLeft';
-import { appSizeNote, databaseSizeNote, usePlanFit } from './appSize';
+import { appRoom, appSizeNote, databaseSizeNote, usePlanFit } from './appSize';
 import { useTiers } from '../../../../api/tiers';
 import { useServerlessOffered } from '../../../../hooks/useDeploymentMode';
 import type { ServiceRef } from '../panelState';
@@ -59,6 +59,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
   const serverlessOn = useServerlessOffered();
   const appNote = appSizeNote(fit) ?? '';
   const databaseNote = databaseSizeNote(fit?.plan, tiers.data, serverlessOn);
+  const room = kind === 'app' ? appRoom(fit, services.apps.length) : undefined;
   const choice = choices.find((entry) => entry.kind === kind);
   const needsEngine = kind === 'database' && engine === '';
 
@@ -116,7 +117,8 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
         <p data-testid="add-another-database-admin-only" className={`${HINT} px-5 pb-3`}>Only an org admin or owner can add another database.</p>
       )}
       {kind === 'sibling' && <div className="px-5 pb-3"><PlanBudgetLeft orgId={services.project?.orgId} /></div>}
-      {(kind === 'app' || kind === 'storage') && (
+      {room && <p role={room.full ? 'alert' : undefined} data-testid="apps-used" className={`px-5 pb-3 text-[13px] ${room.full ? 'text-warn-text' : 'text-text-secondary'}`}>{room.note}</p>}
+      {((kind === 'app' && !room?.full) || kind === 'storage') && (
         <div className="flex flex-wrap gap-3 px-5 pb-4">
           <Field id="add-name" className="flex-1 basis-56" label="Name" error={problem} hint={kind === 'storage' ? '3 to 63 lowercase letters, digits and hyphens.' : undefined}>
             <input id="add-name" className="inp" value={name} maxLength={63} placeholder={kind === 'app' ? 'api' : 'avatars'} aria-invalid={problem ? true : undefined} onChange={(event) => onName(event.target.value)} />
@@ -133,7 +135,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
       <p className={`${HINT} px-5 pb-4`}>{kind === 'app' ? `${appNote} ${PLAN_TAIL}`.trim() : `${databaseNote} ${PLAN_TAIL}`}</p>
       <div className="flex items-center gap-2 border-t border-border-primary px-5 py-3.5">
         <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap disabled:opacity-60" disabled={addDatabase.isPending} onClick={onCancel}>Cancel</button>
-        <button type="submit" className="pri shrink-0 whitespace-nowrap disabled:opacity-60" disabled={pending || needsEngine}>{pending ? 'Creating…' : (choice?.cta ?? 'Continue')}</button>
+        <button type="submit" className="pri shrink-0 whitespace-nowrap disabled:opacity-60" disabled={pending || needsEngine || room?.full === true}>{pending ? 'Creating…' : (choice?.cta ?? 'Continue')}</button>
       </div>
     </form>
   );

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,8 @@ func TestProbeTCPNeedsAListener(t *testing.T) {
 	listener.Close()
 	if err := probe([]string{"tcp", port}, "127.0.0.1", time.Second); err == nil {
 		t.Fatal("closed port passed")
+	} else if exitCode(err) != 3 || exitCode(errors.New("timed out")) != 1 {
+		t.Errorf("exit code %d, want 3 for a port nobody listens on and 1 for the rest", exitCode(err))
 	}
 }
 

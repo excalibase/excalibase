@@ -1,5 +1,5 @@
 import { describe, expect, test, vi, beforeEach } from 'vitest';
-import { act, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -13,13 +13,14 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), dele
 const fn = { id: 'hello', projectId: 'p1', name: 'Hello function', files: [{ path: 'index.ts', content: 'export default () => new Response("hi")' }, { path: 'util.ts', content: '// util' }], active: true, version: 3, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' };
 const refusal = (message: string) => Object.assign(new Error('x'), { isAxiosError: true, response: { status: 400, data: { error: message } } });
 
-let world: { functions: () => Promise<unknown>; offered: boolean };
+let world: { functions: () => Promise<unknown>; offered: boolean; egress?: unknown };
 
 function install() {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', functions: world.offered } } as never);
     if (url === '/projects/p1/functions') return world.functions() as never;
     if (url === '/projects/p1/functions/runtime/status') return Promise.resolve({ data: { status: 'healthy', healthy: true } } as never);
+    if (url === '/projects/p1/functions/egress') return Promise.resolve({ data: world.egress } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -54,6 +55,49 @@ describe('DeployFunctionV2', () => {
     vi.mocked(api.post).mockReset();
     world = { functions: () => Promise.resolve({ data: [fn] }), offered: true };
     install();
+  });
+
+  const write = async (code: string) => {
+    const editor = await screen.findByTestId('fn-code-input');
+    fireEvent.change(editor, { target: { value: code } });
+  };
+  const EGRESS = { allowedHosts: [], defaultHosts: [], effectiveHosts: ['*.deno.land:443'], builtInImports: ['npm:zod@^3.22.0'] };
+
+  test('an import from a host the functions may not reach is told before the deploy, with the way to allow it', async () => {
+    world.egress = EGRESS;
+    mount();
+    await write('import postgres from "npm:postgres@3.4.5";\nimport { z } from "npm:zod@^3.22.0";\nimport "https://cdn.deno.land/x.ts";');
+    const note = await screen.findByTestId('imports-to-allow');
+    expect(note).toHaveTextContent('Before you deploy, allow registry.npmjs.org: this code imports npm:postgres@3.4.5 from there');
+    expect(note).not.toHaveTextContent('zod');
+    expect(note).not.toHaveTextContent('deno.land');
+    const link = within(note).getByRole('link', { name: 'Open Outbound hosts in a new tab' });
+    expect(link).toHaveAttribute('href', '/project/p1?service=functions&tab=secrets');
+    expect(link).toHaveAttribute('target', '_blank');
+    // It is a note, not a lock: the server decides.
+    await fill('db', 'Db');
+    expect(screen.getByTestId('submit-fn-btn')).toBeEnabled();
+  });
+
+  test('back from allowing the host in the other tab, the note is gone', async () => {
+    world.egress = EGRESS;
+    mount();
+    await write('import postgres from "npm:postgres@3.4.5";');
+    await screen.findByTestId('imports-to-allow');
+    world.egress = { ...EGRESS, effectiveHosts: ['registry.npmjs.org:443'] };
+    act(() => { window.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(screen.queryByTestId('imports-to-allow')).toBeNull());
+  });
+
+  test('where a deploy does not check imports, and for code that imports nothing from outside, nothing is said', async () => {
+    world.egress = { allowedHosts: [], defaultHosts: [], effectiveHosts: [] };
+    mount();
+    await screen.findByTestId('fn-code-input');
+    const asked = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/functions/egress').length;
+    expect(asked()).toBe(0);
+    await write('import postgres from "npm:postgres@3.4.5";');
+    await waitFor(() => expect(asked()).toBe(1));
+    expect(screen.queryByTestId('imports-to-allow')).toBeNull();
   });
 
   test('one h1, the runtime state, and links to the panel for logs, secrets and outbound hosts', async () => {

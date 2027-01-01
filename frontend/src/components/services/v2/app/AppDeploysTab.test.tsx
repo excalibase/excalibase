@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
 import { RERUN_NOTE, rerunText } from '../../../containers/pipelineCopy';
@@ -47,6 +47,45 @@ describe('app Deploys tab', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Roll back' }));
     expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploys/d1/redeploy');
   });
+
+  test('a deploy the pause ended is called so, and can be asked for again', async () => {
+    world.deploys = [deploy(2, 'aborted', { spec: { endedBy: 'pause' } }), deploy(1, 'succeeded')];
+    renderApp('deploys');
+    const again = await screen.findByRole('button', { name: 'Deploy it now' });
+    expect(screen.getByTestId('paused-deploy-note')).toHaveTextContent('Revision 2 was not fully deployed, because the app was paused. Deploy it now');
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('Stopped: the app was paused')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Live')).toBeInTheDocument();
+    await userEvent.click(again);
+    expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploys/d2/redeploy');
+  });
+
+  test('an aborted canary is still called a canary', async () => {
+    world.deploys = [deploy(2, 'aborted'), deploy(1, 'succeeded')];
+    renderApp('deploys');
+    expect(await screen.findByText('Canary aborted')).toBeInTheDocument();
+    expect(screen.queryByTestId('paused-deploy-note')).toBeNull();
+  });
+
+  test('while a deploy runs, Deploy stays open and says what it does to that one', async () => {
+    world.deploys = [deploy(2, 'rolling'), deploy(1, 'succeeded')];
+    renderApp('deploys');
+    const button = await screen.findByRole('button', { name: 'Deploy' });
+    expect(screen.getByTestId('replaces-note')).toHaveTextContent('Revision 2 is still being deployed. If you deploy now, a new deploy with the settings as they are saved replaces it.');
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploy');
+  });
+
+  test('a deploy that runs behind a refused one is followed until it is live', async () => {
+    const refused = deploy(3, 'failed', { failureReason: 'no room', finishedAt: '2026-10-01T00:01:00Z' });
+    world.deploys = [refused, deploy(2, 'rolling'), deploy(1, 'succeeded', { finishedAt: '2026-09-01T00:00:00Z' })];
+    renderApp('deploys');
+    await waitFor(() => expect(screen.getByTestId('app-live-state')).toHaveTextContent('Live state: Deploying'));
+    world.deploys = [refused, deploy(2, 'succeeded', { finishedAt: '2026-10-01T00:05:00Z' }), deploy(1, 'succeeded', { finishedAt: '2026-09-01T00:00:00Z' })];
+    await waitFor(() => expect(screen.getByTestId('app-live-state')).toHaveTextContent('Live state: Running'), { timeout: 6000 });
+    expect(screen.queryByTestId('replaces-note')).toBeNull();
+  }, 10_000);
 
   test('Pause appears by itself when the first deploy has finished', async () => {
     world.app = { ...world.app, status: 'CREATED' };

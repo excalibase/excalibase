@@ -221,8 +221,14 @@ func (k *keptDeploys) GetLastSucceeded(string, string) (*Deploy, error) {
 	return nil, nil
 }
 func (k *keptDeploys) ListByApp(string, string, int) ([]*Deploy, error) { return k.all, nil }
-func (k *keptDeploys) ListUnfinished() ([]*Deploy, error)               { return k.unfinished, nil }
-func (k *keptDeploys) ListCanaries() ([]*Deploy, error)                 { return k.canaries, nil }
+func (k *keptDeploys) GetLatest(string, string) (*Deploy, error) {
+	if len(k.all) == 0 {
+		return nil, nil
+	}
+	return k.all[0], nil
+}
+func (k *keptDeploys) ListUnfinished() ([]*Deploy, error) { return k.unfinished, nil }
+func (k *keptDeploys) ListCanaries() ([]*Deploy, error)   { return k.canaries, nil }
 func (k *keptDeploys) Get(_, _, id string) (*Deploy, error) {
 	for _, d := range k.all {
 		if d.ID == id {
@@ -234,6 +240,12 @@ func (k *keptDeploys) Get(_, _, id string) (*Deploy, error) {
 
 func deployWith(id, status string, vars ...EnvVar) *Deploy {
 	return &Deploy{ID: id, ProjectID: "proj1", AppID: "app1", Status: status, Config: DeployConfig{Env: vars}}
+}
+
+func pausedWith(id string, vars ...EnvVar) *Deploy {
+	deploy := deployWith(id, DeployStatusAborted, vars...)
+	deploy.Spec.EndedBy = EndedByPause
+	return deploy
 }
 
 func keptFixture(deploys *keptDeploys) (*SecretReaper, *reaperVault, string) {
@@ -255,6 +267,7 @@ func TestReapKeepsWhatAKeptDeployStillNames(t *testing.T) {
 		{"the serving deploy", &keptDeploys{all: []*Deploy{deployWith("d0", DeployStatusSucceeded, s1)}}, true},
 		{"a deploy in flight", &keptDeploys{unfinished: []*Deploy{deployWith("d1", DeployStatusRolling, s1)}}, true},
 		{"a running canary", &keptDeploys{canaries: []*Deploy{deployWith("d1", DeployStatusCanary, s1)}}, true},
+		{"the newest deploy, ended by a pause", &keptDeploys{all: []*Deploy{pausedWith("d1", s1)}}, true},
 		{"a failed deploy is never restored", &keptDeploys{all: []*Deploy{deployWith("d1", DeployStatusFailed, s1)}}, false},
 		{"a deploy of another app", &keptDeploys{unfinished: []*Deploy{{ID: "x", ProjectID: "proj1", AppID: "other", Config: DeployConfig{Env: []EnvVar{s1}}}}}, false},
 		{"no deploy at all", &keptDeploys{}, false},

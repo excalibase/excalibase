@@ -110,7 +110,7 @@ func TestPauseApp_PodsThatStayKeepItPausing(t *testing.T) {
 	}
 }
 
-func TestPauseApp_SupersedesARolloutStillBeingWatched(t *testing.T) {
+func TestPauseApp_EndsARolloutStillBeingWatched(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	deploy := &apphost.Deploy{ID: "d1", AppID: f.app.ID, ProjectID: f.app.ProjectID, Status: apphost.DeployStatusRolling}
 	if err := f.deploys.Create(deploy); err != nil {
@@ -120,8 +120,8 @@ func TestPauseApp_SupersedesARolloutStillBeingWatched(t *testing.T) {
 	if _, err := f.svc.PauseApp(context.Background(), f.app.ProjectID, f.app.ID); err != nil {
 		t.Fatalf("PauseApp: %v", err)
 	}
-	if got := f.deploys.getByID("d1").Status; got != apphost.DeployStatusSuperseded {
-		t.Fatalf("deploy status = %q, want superseded", got)
+	if got := f.deploys.getByID("d1"); !got.EndedByAppPause() {
+		t.Fatalf("deploy status = %q, want it ended by the pause", got.Status)
 	}
 }
 

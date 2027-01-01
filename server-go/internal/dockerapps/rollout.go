@@ -184,12 +184,14 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	watch := newReadiness(r)
+	watch := newReadiness(ctx, r)
+	ran := false
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
-		if err != nil {
+		if err != nil && waitCtx.Err() == nil {
 			return err
 		}
+		ran = ran || record != nil
 		if record != nil && len(ids) >= record.Pending.Replicas {
 			done, err := r.rolloutStep(ctx, waitCtx, name, record, deployID, watch, ids)
 			if done || err != nil {
@@ -198,7 +200,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		}
 		select {
 		case <-waitCtx.Done():
-			return rolloutTimedOut(ctx, name, record != nil, timeout)
+			return watch.port.Explain(rolloutTimedOut(ctx, name, ran, timeout))
 		case <-time.After(r.opts.PollInterval):
 		}
 	}

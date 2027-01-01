@@ -228,32 +228,41 @@ func withEdgeCA(env []string, edgeCA []byte) []string {
 	return append(slices.Clone(env), nodeExtraCAs+"="+edgeCAPath)
 }
 
+// probeRefused is app-probe's exit code when nothing listens on the port.
+const probeRefused = 3
+
 // probeReady runs the probe inside the container; any failure to run it is "not ready".
 func (r *Runtime) probeReady(ctx context.Context, id string, probe probeSpec) bool {
+	code, ran := r.runProbe(ctx, id, probe)
+	return ran && code == 0
+}
+
+// runProbe answers the probe's exit code, and whether it ran to its end.
+func (r *Runtime) runProbe(ctx context.Context, id string, probe probeSpec) (int, bool) {
 	exec, err := r.engine.ContainerExecCreate(ctx, id, container.ExecOptions{Cmd: append([]string{probePath}, probe.args()...)})
 	if err != nil {
-		return false
+		return 0, false
 	}
 	// Detached: Podman refuses an attached start of an exec that attaches no stream.
 	if err := r.engine.ContainerExecStart(ctx, exec.ID, container.ExecStartOptions{Detach: true}); err != nil {
-		return false
+		return 0, false
 	}
 	deadline := time.Now().Add(execWait)
 	for time.Now().Before(deadline) {
 		inspect, err := r.engine.ContainerExecInspect(ctx, exec.ID)
 		if err != nil {
-			return false
+			return 0, false
 		}
 		if !inspect.Running {
-			return inspect.ExitCode == 0
+			return inspect.ExitCode, true
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return 0, false
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return false
+	return 0, false
 }
 
 func probeOf(labels map[string]string) (probeSpec, bool) {

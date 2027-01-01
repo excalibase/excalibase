@@ -272,7 +272,7 @@ func TestEndUsersAuthFailuresAreA503WithAStableCode(t *testing.T) {
 func TestEndUsersAuthRejectingOurTokenIsNotTheCallersSessionEnding(t *testing.T) {
 	f := newEndUsersFixture(t, http.StatusUnauthorized, `{"error":"invalid token","status":401}`)
 	w := f.studioRequest("PUT", "/api/projects/proj-a/end-users/7/role", `{"role":"editor"}`)
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `"code":"auth_rejected_credential"`) {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"auth_rejected_credential"`) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 	if details := auditDetails(t, f.onlyAuditEntry(t)); details["outcome"] != "refused" || details["status"] != float64(401) {

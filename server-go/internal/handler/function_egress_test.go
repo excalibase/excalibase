@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -266,6 +267,25 @@ func TestEgress_EdgeLetsFunctionsCallThePublicAPI(t *testing.T) {
 	got := decodeEgress(t, doJSON(f.router, "GET", testEgressPath, nil).Body.Bytes())
 	if !reflect.DeepEqual(got.EffectiveHosts, want) {
 		t.Fatalf("effective hosts must name what the runtime gets: %v", got.EffectiveHosts)
+	}
+}
+
+// Studio says before a deploy which imports it would refuse: it needs to know what is built in, and whether imports
+// are checked at all. The one shared runtime does not check them, so there the answer leaves the list out.
+func TestEgress_SaysWhatIsBuiltInOnlyWhereImportsAreChecked(t *testing.T) {
+	f := setupEgressHandler(t)
+	got := decodeEgress(t, doJSON(f.router, "GET", testEgressPath, nil).Body.Bytes())
+	if !slices.Contains(got.BuiltInImports, "npm:zod@^3.22.0") || !slices.IsSorted(got.BuiltInImports) {
+		t.Fatalf("built-in imports = %v", got.BuiltInImports)
+	}
+	for _, spec := range got.BuiltInImports {
+		if refused := f.handler.unreachableImports(testEgressProject, `import "`+spec+`";`); len(refused) != 0 {
+			t.Fatalf("%s is called built in, and a deploy refuses it: %v", spec, refused)
+		}
+	}
+	f.handler.k8sClient = nil
+	if body := doJSON(f.router, "GET", testEgressPath, nil).Body.String(); strings.Contains(body, "builtInImports") {
+		t.Fatalf("the shared runtime checks no import, and still: %s", body)
 	}
 }
 

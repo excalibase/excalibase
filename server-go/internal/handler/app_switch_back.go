@@ -127,7 +127,7 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 	case errors.Is(err, abuse.ErrProxyApp), errors.Is(err, abuse.ErrBlockedRegistry):
 		httpError(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, service.ErrSwitchBackRouteNotWritten), errors.Is(err, k8s.ErrAppRollout):
-		writeRefusal(w, err, http.StatusBadGateway, "")
+		writeRefusal(w, err, outsideFailed(w), "")
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
 	case writeAppDeployRefusal(w, err):

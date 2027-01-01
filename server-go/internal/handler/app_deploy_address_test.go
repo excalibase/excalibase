@@ -110,7 +110,7 @@ func TestDeployWait_WithoutAnIssuerTheAnswerHasNoAddressFields(t *testing.T) {
 	}
 }
 
-// CI that timed out (504) polls the deploy; the poll carries the same answer.
+// CI whose wait ended (202) polls the deploy; the poll carries the same answer.
 func TestGetDeploy_CarriesTheAddressState(t *testing.T) {
 	deployer := ciDeployer()
 	statusesThen(deployer, apphost.DeployStatusSucceeded)

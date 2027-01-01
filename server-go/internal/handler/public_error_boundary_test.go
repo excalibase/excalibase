@@ -59,11 +59,11 @@ func serveLogged(h http.Handler, method, target, body string) (*httptest.Respons
 
 func TestGenericTextForEachStatusACustomerCanOnlyRetry(t *testing.T) {
 	cases := map[int]string{
-		http.StatusNotFound:        "Not found.",
-		http.StatusForbidden:       "You do not have access to this.",
-		http.StatusUnauthorized:    "Sign in again to continue.",
-		http.StatusTooManyRequests: "Too many requests. Try again in a little while.",
-		http.StatusBadGateway:      domain.MsgTryAgain,
+		http.StatusNotFound:           "Not found.",
+		http.StatusForbidden:          "You do not have access to this.",
+		http.StatusUnauthorized:       "Sign in again to continue.",
+		http.StatusTooManyRequests:    "Too many requests. Try again in a little while.",
+		http.StatusServiceUnavailable: domain.MsgTryAgain,
 	}
 	for status, want := range cases {
 		if got := genericText(status); got != want {

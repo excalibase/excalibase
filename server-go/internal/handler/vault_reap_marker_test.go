@@ -119,3 +119,5 @@ func reapOnce(t *testing.T, h *VaultHandler, path string) {
 		t.Fatalf("the reaper must have marked the removed secret, marks: %v", marks.m)
 	}
 }
+
+func (reapDeploys) GetLatest(string, string) (*apphost.Deploy, error) { return nil, nil }

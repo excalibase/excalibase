@@ -62,6 +62,13 @@ func (s *AppDeployService) deployToResume(ctx context.Context, namespace string,
 	return s.servingDeploy(ctx, namespace, app)
 }
 
+func servingID(serving *apphost.Deploy) string {
+	if serving == nil {
+		return ""
+	}
+	return serving.ID
+}
+
 // resumeSize is what a resume brings back: the paused copies at the plan's size now.
 type resumeSize struct {
 	tier     domain.TierType
@@ -131,7 +138,7 @@ func resizeEntry(app *apphost.App, serving *apphost.Deploy, size resumeSize, act
 	cfg := base.Config
 	cfg.Tier, cfg.Replicas = size.tier, size.replicas
 	spec := base.Spec
-	spec.Replicas, spec.AppName, spec.Report = size.replicas, app.Name, nil
+	spec.Replicas, spec.AppName, spec.Report, spec.EndedBy = size.replicas, app.Name, nil, ""
 	spec.Resources = apphost.DeployResources{
 		CPURequest: size.pod.CPURequest, CPULimit: size.pod.CPULimit,
 		MemoryRequest: size.pod.MemoryRequest, MemoryLimit: size.pod.MemoryLimit,

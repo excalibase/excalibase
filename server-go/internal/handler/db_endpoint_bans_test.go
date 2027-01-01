@@ -168,7 +168,7 @@ func TestBansPostRefusals(t *testing.T) {
 		"single host":    {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrDBEndpointUnsupported, status: http.StatusConflict},
 		"lease held":     {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrProjectOperationRunning, status: http.StatusConflict},
 		"wrong datapath": {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrDBBanDatapath, status: http.StatusConflict},
-		"not observed":   {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrDBBanNotObserved, status: http.StatusBadGateway},
+		"not observed":   {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrDBBanNotObserved, status: http.StatusServiceUnavailable},
 		"flag off":       {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: service.ErrDBGuardOff, status: http.StatusNotFound},
 		"broke":          {body: `{"cidr":"203.0.113.7","hours":2}`, addErr: errors.New("boom secret detail"), status: http.StatusInternalServerError},
 	}
@@ -219,7 +219,7 @@ func TestBansDeleteRefusals(t *testing.T) {
 		"not an address": {query: "?cidr=nope", status: http.StatusBadRequest},
 		"not blocked":    {query: "?cidr=203.0.113.7", removeErr: service.ErrDBBanNotFound, status: http.StatusNotFound},
 		"single host":    {query: "?cidr=203.0.113.7", removeErr: service.ErrDBEndpointUnsupported, status: http.StatusConflict},
-		"not observed":   {query: "?cidr=203.0.113.7", removeErr: service.ErrDBBanNotObserved, status: http.StatusBadGateway},
+		"not observed":   {query: "?cidr=203.0.113.7", removeErr: service.ErrDBBanNotObserved, status: http.StatusServiceUnavailable},
 		"flag off":       {query: "?cidr=203.0.113.7", removeErr: service.ErrDBGuardOff, status: http.StatusNotFound},
 	}
 	for name, tc := range cases {

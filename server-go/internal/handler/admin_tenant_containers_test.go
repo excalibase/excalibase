@@ -116,7 +116,7 @@ func TestAdminTenantContainers_RecreateOnlyWhatIsListed(t *testing.T) {
 func TestAdminTenantContainers_AFailedRecreateSaysSo(t *testing.T) {
 	caps := &fakeCaps{held: []provisioner.NetRawContainer{{Name: capsDB}}, recreate: errors.New("recreate failed and was undone, the containers are as they were: x")}
 	w := capsCall(capsRouter("platform_admin", auth.ScopeSession, caps), http.MethodPost, capsRecreate, `{"name":"`+capsDB+`"}`)
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "undone") {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "undone") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	broken := &fakeCaps{listErr: errors.New("engine down")}

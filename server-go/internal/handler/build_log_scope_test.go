@@ -122,3 +122,15 @@ func TestAuditAndAdminLogsNeedAWriteCapableCredential(t *testing.T) {
 		}
 	}
 }
+
+// The log store's own failure is answered in our words: its 502 would reach the administrator as another page.
+func TestALogStoreThatFailsIsToldInOurWords(t *testing.T) {
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	t.Cleanup(loki.Close)
+	router := chi.NewRouter()
+	router.Route("/api/admin", NewAdminHandler(nil, nil, nil, nil, nil, loki.URL, nil).Routes)
+	route := logRoute{path: "/api/admin/logs", router: router, user: &domain.User{ID: "boss", Role: "platform_admin", Active: true}}
+	if rec := route.get(""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "502") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}

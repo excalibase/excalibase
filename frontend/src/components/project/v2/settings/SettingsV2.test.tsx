@@ -164,6 +164,7 @@ describe('Lifecycle', () => {
   test('an active project can be paused', async () => {
     await open();
     await userEvent.click(screen.getByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/pause', expect.anything(), expect.anything()));
   });
 
@@ -197,6 +198,7 @@ describe('Lifecycle', () => {
     vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'Backup storage is full' } } });
     await open();
     await userEvent.click(screen.getByTestId('pause-project-btn'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Yes, pause' }));
     expect(await screen.findByTestId('lifecycle-error')).toHaveTextContent('Backup storage is full');
   });
 });
@@ -276,8 +278,64 @@ describe('Danger zone', () => {
     await userEvent.click(confirm);
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p1', {
       headers: { Prefer: 'respond-async' },
-      data: { confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
+      data: { lastDatabase: true, confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
     }));
+  });
+
+  // One database of two is scheduled for deletion; the other one, and the apps, stay.
+  const second = (status = 'ACTIVE') => {
+    plane.routes['/provision'] = [project({ databaseName: 'shop_db' }), project({ projectId: 'p2', databaseName: 'ledger_db' })];
+    plane.routes['/projects'] = [{ id: 'prj-1', orgId: 'org-1', name: 'storefront', status: 'ACTIVE', namespace: 'ns', createdAt: '2026-09-27T01:00:00Z', services: [
+      { kind: 'database', id: 'p1', name: 'main', status: 'PENDING_DELETION' }, { kind: 'database', id: 'p2', name: 'ledger', status }, { kind: 'app', id: 'a1', name: 'web', status: 'ACTIVE' }] }];
+    plane.routes['/projects/p2/apps/'] = [];
+  };
+  const WHOLE = 'To delete the whole project, delete each of its databases. The one its apps run beside goes last, and the last one takes the project, its apps and its members with it.';
+
+  test('a database of several says how the whole project is deleted, a project with one database does not', async () => {
+    second();
+    await open();
+    await waitFor(() => expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent(WHOLE));
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('The project storefront and its other databases stay.');
+    cleanup();
+    plane.routes['/projects'] = [];
+    await open();
+    await settle();
+    expect(screen.getByTestId('deletion-grace-note')).not.toHaveTextContent('To delete the whole project');
+  });
+
+  const askNow = async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    await userEvent.click(await screen.findByTestId('delete-now-btn'));
+  };
+
+  test('delete now for one database of several says the apps, the other databases and the members stay, and all its backups go', async () => {
+    second();
+    await askNow();
+    expect(await screen.findByText('Delete database main now')).toBeInTheDocument();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('What stays: the project storefront, its other databases (ledger), its apps and its members.');
+    expect(text).toContain('All its backups are deleted too.');
+    expect(text).not.toMatch(/apps and members go|kept for 13 days/);
+    await userEvent.type(screen.getByTestId('confirm-input'), 'p1');
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p1', expect.objectContaining({
+      data: { lastDatabase: false, confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
+    })));
+  });
+
+  test('delete now says the apps and members go when the other database is going too', async () => {
+    second('PENDING_DELETION');
+    await askNow();
+    expect(await screen.findByText(/its data, files, apps and members go, and all its backups are deleted too/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('What stays:');
+  });
+
+  test('delete now cannot be confirmed while the databases of the project cannot be read', async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    plane.failing.add('/projects');
+    await userEvent.click(await screen.findByTestId('delete-now-btn'));
+    expect(await screen.findByTestId('delete-database-unknown')).toHaveTextContent('could not be read');
+    expect(screen.queryByTestId('modal-confirm')).not.toBeInTheDocument();
   });
 
   test('a project without a database says a cancel leaves only the button', async () => {

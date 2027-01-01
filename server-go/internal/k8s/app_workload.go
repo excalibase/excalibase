@@ -157,6 +157,8 @@ type AppRenderOptions struct {
 	Limits config.PlanLimits
 	// ImageVolumes are the VOLUME paths the image declares, read from its registry at deploy time.
 	ImageVolumes []string
+	// DatabaseCA gives the container the authorities of its databases; nil gives none.
+	DatabaseCA *DatabaseCAOptions
 	// NodeFailureTolerationSeconds is how long an app pod stays on a node that is not ready or
 	// unreachable before it is evicted and rescheduled. Zero leaves the cluster's default (300s).
 	NodeFailureTolerationSeconds int
@@ -186,6 +188,10 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 
 	envRenderer := newEnvRenderer(app, resolver)
 	env, err := envRenderer.renderAll()
+	if err != nil {
+		return nil, err
+	}
+	env, hasDatabaseCA, err := envRenderer.addDatabaseCA(env, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +232,9 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	if err := mountAppScratch(deployment, resources, opts.TmpPercent, opts.ImageVolumes, diskPath); err != nil {
 		return nil, err
+	}
+	if hasDatabaseCA {
+		mountDatabaseCA(&deployment.Spec.Template.Spec, envSecret.Name)
 	}
 	pullSecret, err := buildAppPullSecret(namespace, app, opts.PullAuth)
 	if err != nil {

@@ -1,9 +1,9 @@
 import type { Deploy } from '../../../../api/apps';
-import { DEPLOY_STATUS, canRollBack, onPlatformRegistry, plainFailureReason, type Tone } from '../../../containers/appCopy';
+import { deployStatus, canRollBack, onPlatformRegistry, plainFailureReason, wasPaused, type Tone } from '../../../containers/appCopy';
 import { redeployLabel } from '../../../containers/pipelineCopy';
 
 export interface DeployAction {
-  readonly label: 'Redeploy' | 'Retry' | 'Roll back';
+  readonly label: 'Deploy' | 'Redeploy' | 'Retry' | 'Roll back';
   readonly id: string;
 }
 
@@ -37,7 +37,7 @@ function describe(deploy: Deploy, serving: boolean, liveBefore: boolean): { stat
       ? { status: 'Live', tone: 'success', note: 'Current version' }
       : { status: 'Succeeded', tone: 'neutral', note: 'Replaced by a newer deploy' };
   }
-  const { label, tone } = DEPLOY_STATUS[deploy.status];
+  const { label, tone } = deployStatus(deploy);
   if (deploy.status !== 'failed') return { status: label, tone, note: '' };
   const reason = plainFailureReason(deploy.failureReason);
   return { status: label, tone, note: liveBefore ? `${reason} The previous version stayed live.` : reason };
@@ -46,6 +46,7 @@ function describe(deploy: Deploy, serving: boolean, liveBefore: boolean): { stat
 function actionFor(deploy: Deploy, serving: boolean, allowed: boolean): DeployAction | null {
   if (MOVING.has(deploy.status) || !allowed) return null;
   if (serving) return { label: 'Redeploy', id: deploy.id };
+  if (wasPaused(deploy)) return { label: 'Deploy', id: deploy.id };
   return { label: deploy.status === 'failed' ? 'Retry' : 'Roll back', id: deploy.id };
 }
 

@@ -56,7 +56,7 @@ func TestARefusedDeployResumeOrPauseNamesNothingInner(t *testing.T) {
 				deployer := newFakeAppDeployer()
 				deployer.lifecycleErr, deployer.deployErr = refusal, refusal
 				rec := doDeployRequest(t, setupAppDeployRouter(t, deployer), http.MethodPost, appLifecyclePath(op))
-				if rec.Code != http.StatusConflict && rec.Code != http.StatusGatewayTimeout {
+				if rec.Code != http.StatusConflict && rec.Code != http.StatusServiceUnavailable {
 					t.Errorf("status = %d: %s", rec.Code, rec.Body)
 				}
 				assertNamesNothingInner(t, rec)

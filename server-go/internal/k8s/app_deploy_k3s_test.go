@@ -4,6 +4,7 @@ package k8s
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,9 @@ func exerciseAppDeploy(t *testing.T, platform string) {
 	// The probe is the kubelet's, not the sandbox's: one platform shows it.
 	if platform == gvisorPlatformSystrap {
 		t.Run("a health path the app answers with 404 fails before the deadline", func(t *testing.T) { checkRejectedHealthPathFailsFast(t, g, namespace) })
+		for name, disk := range map[string]bool{"stock": false, "disk": true} {
+			t.Run("a wrong port is told within a minute, "+name+" probes", func(t *testing.T) { checkWrongPortIsTold(t, g, namespace, "port-"+name, disk) })
+		}
 	}
 }
 
@@ -50,6 +54,45 @@ func checkRejectedHealthPathFailsFast(t *testing.T, g *gvisorCluster, namespace 
 	if elapsed > probeRejectionWindow+2*time.Minute {
 		t.Errorf("took %s, want a failure soon after the %s window", elapsed, probeRejectionWindow)
 	}
+}
+
+// EXC-1593: the image listens on 8080, the app is set to 9090. The kubelet's events must carry the refusal for both
+// kinds of probes, early enough, and still at the end of the wait; the right port must need no waiting.
+func checkWrongPortIsTold(t *testing.T, g *gvisorCluster, namespace, name string, diskProbes bool) {
+	const timeout = 4 * time.Minute
+	deploy := func(port int, tell func(int32, []int32)) error {
+		app := liveApp(name, testimages.NginxUnprivileged127, port)
+		workload, err := RenderAppWorkload(namespace, app, nil, AppRenderOptions{TmpPercent: 25, RuntimeClass: gvisorRuntimeClass, Route: liveRoute, DeployID: liveDeployID})
+		if err == nil && diskProbes {
+			err = useFastSwitchProbes(workload.Deployment)
+		}
+		if err == nil {
+			err = g.client.ApplyAppWorkload(t.Context(), namespace, workload)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.client.WaitForAppRollout(OnPortSilent(t.Context(), []int32{8080}, tell), namespace, AppObjectName(name), liveDeployID, timeout)
+	}
+	var told []int32
+	var after time.Duration
+	err := deploy(9090, func(port int32, _ []int32) {
+		told = append(told, port)
+		if len(told) == 1 {
+			after = time.Since(g.appPod(t, namespace, name).Status.ContainerStatuses[0].State.Running.StartedAt.Time)
+		}
+	})
+	t.Logf("told %v, first %s after the container ran: %v", told, after.Round(time.Second), err)
+	var silent *PortSilentError
+	if !slices.Equal(told, []int32{9090}) || after > time.Minute || !errors.As(err, &silent) || silent.Port != 9090 {
+		t.Errorf("want port 9090 told once within a minute and named at the end")
+	}
+	told = nil
+	start := time.Now()
+	if err := deploy(8080, func(port int32, _ []int32) { told = append(told, port) }); err != nil || len(told) != 0 {
+		t.Errorf("the right port: told %v, %v", told, err)
+	}
+	t.Logf("the right port was ready after %s", time.Since(start).Round(time.Second))
 }
 
 func checkGoodImageRollsOut(t *testing.T, g *gvisorCluster, namespace string) {

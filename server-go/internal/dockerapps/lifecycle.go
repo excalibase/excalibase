@@ -159,7 +159,7 @@ func (r *Runtime) ResumeAppWorkload(ctx context.Context, namespace, appID, appNa
 func (r *Runtime) waitReady(ctx context.Context, appName string, ids []string, timeout time.Duration) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	watch := newReadiness(r)
+	watch := newReadiness(ctx, r)
 	for {
 		ready, err := watch.check(waitCtx, ids)
 		if err != nil {
@@ -173,7 +173,7 @@ func (r *Runtime) waitReady(ctx context.Context, appName string, ids []string, t
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("%w: %s did not become ready within %s", k8s.ErrAppRollout, appName, timeout)
+			return watch.port.Explain(fmt.Errorf("%w: %s did not become ready within %s", k8s.ErrAppRollout, appName, timeout))
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
