@@ -39,6 +39,7 @@ type fakeStore struct {
 	holdingsReads int
 	onHoldings    func()
 	stopped       map[string]bool
+	stoppedRows
 }
 
 func newFakeStore(events *[]string, orgs ...OrgState) *fakeStore {

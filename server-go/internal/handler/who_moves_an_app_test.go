@@ -119,6 +119,8 @@ var movers = map[string]string{
 	"internal/service/suspension_serving.go Stop SuspendProjectWorkloads":                  "the suspension and its release",
 	"internal/service/suspension_serving.go Stop UnrouteProjectSites":                      "the suspension and its release",
 	"internal/service/suspension_serving.go Stop Withdraw":                                 "the suspension and its release",
+	"internal/storage/postgres/pg_credit_stopper.go RecordStopped StopByCredit":            "credit: only reads the name, stops none",
+	"internal/storage/postgres/pg_credit_stopper.go a variable StopByCredit":               "credit: only reads the name, stops none",
 }
 
 func TestEverybodyWhoStopsOrStartsIsOnTheList(t *testing.T) {

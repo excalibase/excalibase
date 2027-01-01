@@ -34,3 +34,19 @@ func IsForRelease(ctx context.Context) bool {
 	marked, _ := ctx.Value(releaseKey{}).(bool)
 	return marked
 }
+
+type creditKey struct{}
+
+// ForCredit marks a resume as credit starting again what it stopped. It is a release like a suspension's, of other apps.
+func ForCredit(ctx context.Context) context.Context {
+	return context.WithValue(ForRelease(ctx), creditKey{}, true)
+}
+
+// LeftAloneBy says that the start the context marks must not start the app: somebody else stopped it. An owner's own
+// start is held back by nothing.
+func (a *App) LeftAloneBy(ctx context.Context) bool {
+	if credit, _ := ctx.Value(creditKey{}).(bool); credit {
+		return (a.Status == StatusStopped || a.Status == StatusPausing) && a.StoppedBy != "" && a.StoppedBy != StopByCredit
+	}
+	return IsForRelease(ctx) && a.LeftAlone()
+}

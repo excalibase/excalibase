@@ -267,7 +267,7 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err != nil || app.Status == apphost.StatusRunning {
 		return app, err
 	}
-	if apphost.IsForRelease(ctx) && app.LeftAlone() {
+	if app.LeftAloneBy(ctx) {
 		return app, apphost.ErrStoppedByAnother
 	}
 	wait := s.rolloutWait(ctx, app.Status)

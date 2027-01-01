@@ -304,7 +304,7 @@ func (z *CreditZeroStore) Paused(ctx context.Context, orgID string) ([]creditzer
 func (z *CreditZeroStore) pausedNative(ctx context.Context, orgID string) ([]creditzero.Paused, error) {
 	rows, err := z.db.QueryContext(ctx, `
 		SELECT p.kind, p.project_id, COALESCE(p.container_id, ''), p.service_id, p.service_name, p.paused_at,
-		       d.status, COALESCE(d.pause_reason, ''), a.status
+		       d.status, COALESCE(d.pause_reason, ''), a.status, COALESCE(a.doc->>'stoppedBy', '')
 		FROM credit_paused_services p
 		LEFT JOIN database_instances d ON p.kind = 'database' AND d.project_id = p.project_id
 		LEFT JOIN apps a ON p.kind = 'app' AND a.project_id = p.project_id AND a.id = p.service_id
@@ -317,12 +317,12 @@ func (z *CreditZeroStore) pausedNative(ctx context.Context, orgID string) ([]cre
 	for rows.Next() {
 		var row creditzero.Paused
 		var databaseStatus, appStatus sql.NullString
-		var reason string
-		if err := rows.Scan(&row.Kind, &row.ProjectID, &row.ContainerID, &row.ServiceID, &row.Name, &row.PausedAt, &databaseStatus, &reason, &appStatus); err != nil {
+		var reason, stopper string
+		if err := rows.Scan(&row.Kind, &row.ProjectID, &row.ContainerID, &row.ServiceID, &row.Name, &row.PausedAt, &databaseStatus, &reason, &appStatus, &stopper); err != nil {
 			return nil, err
 		}
 		row.PausedAt = row.PausedAt.UTC()
-		row.State = holdOf(row.Kind, databaseStatus, reason, appStatus)
+		row.State = holdOf(row.Kind, databaseStatus, reason, appStatus, stopper)
 		paused = append(paused, row)
 	}
 	return paused, rows.Err()
@@ -353,15 +353,14 @@ func (z *CreditZeroStore) pausedNewerKinds(ctx context.Context, orgID string) ([
 // Only a settled pause is credit's to resume; a service changing state is looked at
 // again on the next pass with its row kept, because resuming it now would do nothing
 // and forgetting the row would leave it paused for good.
-func holdOf(kind string, databaseStatus sql.NullString, databaseReason string, appStatus sql.NullString) creditzero.Hold {
-	status := appStatus
+func holdOf(kind string, databaseStatus sql.NullString, databaseReason string, appStatus sql.NullString, appStopper string) creditzero.Hold {
+	status, creditsOwn := appStatus, stoppedForCredit(appStopper)
 	if kind == creditzero.KindDatabase {
-		status = databaseStatus
+		status, creditsOwn = databaseStatus, databaseReason == domain.PauseReasonCredits
 	}
 	if !status.Valid || domain.IsDeletionStatus(status.String) || status.String == string(domain.StatusPendingDeletion) {
 		return creditzero.HoldGone
 	}
-	creditsOwn := kind == creditzero.KindApp || databaseReason == domain.PauseReasonCredits
 	switch status.String {
 	case string(domain.StatusPaused):
 		if creditsOwn {
@@ -412,7 +411,8 @@ func (z *CreditZeroStore) PurgeOrphans(ctx context.Context) error {
 }
 
 // HeldForCredit says whether an app is recorded as paused for credit while its
-// org is at $0: an unsuspend must leave such an app stopped.
+// org is at $0: an unsuspend must leave such an app stopped. One that somebody
+// else stopped is not credit's, whatever the record says.
 func (z *CreditZeroStore) HeldForCredit(ctx context.Context, projectID, appID string) (bool, error) {
 	var held bool
 	err := z.db.QueryRowContext(ctx, `
@@ -421,7 +421,9 @@ func (z *CreditZeroStore) HeldForCredit(ctx context.Context, projectID, appID st
 			JOIN credit_accounts a ON a.org_id = p.org_id
 			JOIN orgs o ON o.id = p.org_id
 			WHERE p.kind = 'app' AND p.project_id = $1 AND p.service_id = $2
-			  AND a.balance_micros <= 0 AND upper(o.tier) IN ($3, $4))`, projectID, appID, string(domain.Free), string(domain.Standard)).Scan(&held)
+			  AND a.balance_micros <= 0 AND upper(o.tier) IN ($3, $4)
+			  AND NOT EXISTS (SELECT 1 FROM apps x WHERE x.project_id = $1 AND x.id = $2 AND NOT (COALESCE(x.doc->>'stoppedBy', '') = ANY($5))))`,
+		projectID, appID, string(domain.Free), string(domain.Standard), pq.Array(creditsNames)).Scan(&held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
