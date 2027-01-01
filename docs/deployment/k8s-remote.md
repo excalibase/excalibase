@@ -13,17 +13,26 @@ Use this when:
 
 ## Target cluster setup
 
-On the **target cluster**, create a ServiceAccount + ClusterRoleBinding
-with the same rights as matrix 1: the ClusterRole and the per-project role in
-`charts/provisioning/templates/clusterrole.yaml` and `tenant-role.yaml`, bound
-to the ServiceAccount as `clusterrolebinding.yaml` does (see
-[k8s-in-cluster.md](./k8s-in-cluster.md)). Then generate a long-lived token.
-Creating the ServiceAccount itself is left to you:
+On the **target cluster**, create a ServiceAccount with the same rights as
+matrix 1 (see [k8s-in-cluster.md](./k8s-in-cluster.md)), then generate a
+long-lived token. The rights are Helm templates, not plain YAML, so render them
+with the chart from this repository and apply the output on the target cluster:
 
 ```bash
-kubectl create namespace excalibase-platform
-kubectl create serviceaccount excalibase-provisioning -n excalibase-platform
+kubectl --context=target create namespace excalibase-platform
+kubectl --context=target create serviceaccount excalibase-provisioning -n excalibase-platform
+
+helm template provisioning charts/provisioning -n excalibase-platform \
+  --set namespace=excalibase-platform,serviceAccount.name=excalibase-provisioning,studioUrl=https://x,trustedProxyCIDRs=127.0.0.1/32,setupToken.existingSecret=x \
+  -s templates/clusterrole.yaml -s templates/tenant-role.yaml -s templates/clusterrolebinding.yaml \
+  | kubectl --context=target apply -f -
 ```
+
+This creates the two ClusterRoles (the platform's and the per-project one), the
+binding of the first to the ServiceAccount, and the admission policies that keep
+the per-project binding inside project namespaces. The values other than the
+ServiceAccount name and namespace are placeholders the three templates do not
+use; the chart asks for them when it renders.
 
 ```yaml
 # sa-token-secret.yaml
@@ -66,10 +75,22 @@ export STORAGE_PATH=/var/lib/excalibase
 # required but unused here; it must use a port other than PORT.
 export PUBLIC_PORT=24006
 export TRUSTED_PROXY_CIDRS=127.0.0.1
+# Required on Kubernetes until the first platform admin exists: the one-time
+# token you then use at /setup.
+export SETUP_TOKEN=$(openssl rand -hex 32)
+# Required to create any project: who is bound to the per-project role, and where.
+export PROJECT_NAMESPACE_ROLE=excalibase-provisioning-project
+export PROVISIONING_SERVICE_ACCOUNT=excalibase-provisioning
+export POD_NAMESPACE=excalibase-platform
 # Platform store — Postgres required in both modes (no SQLite). Point at a
 # Postgres reachable from this host (local container or managed PG).
 export PLATFORM_DB_URL="postgres://platform:CHANGEME@platform-db:5432/platform?sslmode=disable"
+# Edge functions: with a secret set, the server also needs a pinned runtime image
+# and the address the runtimes on the target cluster reach provisioning's
+# internal listener (PORT) at.
 export DENO_RUNTIME_SECRET=$(openssl rand -hex 32)
+export DENO_RUNTIME_IMAGE=excalibase/deno-runtime:<release>
+export DENO_PROVISIONING_URL=http://platform.example.com:24005
 
 # Remote K8s API
 export KUBE_API_URL="$API_URL"
@@ -135,10 +156,16 @@ PUBLIC_BASE_URL=https://api.example.com
 STUDIO_URL=https://studio.example.com
 PUBLIC_PORT=24006
 TRUSTED_PROXY_CIDRS=127.0.0.1
+SETUP_TOKEN=<openssl rand -hex 32>
+PROJECT_NAMESPACE_ROLE=excalibase-provisioning-project
+PROVISIONING_SERVICE_ACCOUNT=excalibase-provisioning
+POD_NAMESPACE=excalibase-platform
 STORAGE_PATH=/var/lib/excalibase
 # Postgres required in both modes (no SQLite fallback).
 PLATFORM_DB_URL=postgres://platform:CHANGEME@platform-db:5432/platform?sslmode=disable
 DENO_RUNTIME_SECRET=<32-byte hex>
+DENO_RUNTIME_IMAGE=excalibase/deno-runtime:<release>
+DENO_PROVISIONING_URL=http://platform.example.com:24005
 KUBE_API_URL=https://target-cluster.example.com:6443
 KUBE_BEARER_TOKEN=<token>
 KUBE_CA_CERT=<pem with \n escaped>
@@ -169,5 +196,8 @@ kubectl --context=target get ns -l excalibase.io/type=project
   the file contents correctly.
 - **Timeouts** — platform host can't reach the cluster API. Check firewall
   rules, security groups, or VPN.
-- **`forbidden`** — RBAC on target cluster insufficient. Re-apply the
-  ClusterRole and the per-project role of matrix 1 on the target.
+- **`forbidden`** — RBAC on target cluster insufficient. Render and apply the
+  three templates above again on the target.
+- **`SETUP_TOKEN is required`** or **`project namespace access is not
+  configured`** — a setting marked "Required" in the environment
+  block is missing.

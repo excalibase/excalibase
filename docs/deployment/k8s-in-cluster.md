@@ -35,8 +35,13 @@ The Helm chart below creates the ServiceAccount (`serviceAccount.name`, default
 small on purpose:
 
 - `charts/provisioning/templates/clusterrole.yaml`: cluster-wide, only what
-  cannot be limited to one project: create namespaces, read nodes and storage
-  classes for capacity, and bind the per-project role.
+  cannot be limited to one project: create namespaces, read nodes, storage
+  classes and runtime classes for capacity and checks, list pods and volume
+  claims in every namespace (read only, for capacity and for a deleted
+  project's drain), and bind the per-project role. Optional parts of the chart
+  add rights of their own, for example reading volumes and creating token
+  reviews for the serverless waker and reading the kubelets' stats for network
+  metering; read the file for the exact list before you install.
 - `charts/provisioning/templates/tenant-role.yaml`: everything inside one
   project's namespace (its database, secrets, pods, apps). It is bound only by
   a RoleBinding the platform creates in each project namespace, never
@@ -140,7 +145,7 @@ organisation. `POST /api/provision` needs a signed-in caller.
 ## Troubleshooting
 
 - **`forbidden: cannot list resource ...`** — ClusterRoleBinding not applied
-  or ServiceAccount name mismatch. Re-check the YAML above.
+  or ServiceAccount name mismatch. Check `serviceAccount.name` in your values.
 - **`dial tcp: lookup kubernetes.default.svc: no such host`** — pod isn't
   running in-cluster, or the ServiceAccount token isn't mounted. Check
   `automountServiceAccountToken`.

@@ -28,8 +28,9 @@ tables have no foreign keys, so the history outlives a deleted app.
 
 Provisioning reads each node's kubelet at `https://<node IP>:10250/stats/summary`
 with its service account token and keeps only pods labelled as customer apps
-(`excalibase.io/component=app`, managed by provisioning). Databases, build
-jobs and function runtimes are not metered.
+(`excalibase.io/component=app`, managed by provisioning). Databases and build
+jobs are not metered. A project's function runtime is metered too and counts
+toward the allowance; sites are not metered.
 
 Enable it in the chart with `--set netmeter.enabled=true`. That:
 
@@ -72,5 +73,3 @@ whose engine reports no network counters, or zero in both directions, is
 recorded as not measured, never as zero: a rootless Podman network may report
 nothing, and a running container that has really moved no byte at all is not a
 case worth a number.
-
-What reads the numbers: the [monthly egress cap](egress-cap.md).
