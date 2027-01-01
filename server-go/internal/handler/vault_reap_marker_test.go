@@ -25,6 +25,9 @@ func (reapApp) Get(projectID, id string) (*apphost.App, error) {
 type reapDeploys struct{ apphost.DeployStore }
 
 func (reapDeploys) HasDeployedURL(string, string, string) (bool, error) { return false, nil }
+func (reapDeploys) RanUnderOtherName(string, string, string) (bool, error) {
+	return false, nil
+}
 
 func (reapDeploys) GetLastSucceeded(string, string) (*apphost.Deploy, error) { return nil, nil }
 func (reapDeploys) ListUnfinished() ([]*apphost.Deploy, error)               { return nil, nil }

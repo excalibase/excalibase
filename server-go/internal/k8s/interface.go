@@ -232,6 +232,9 @@ type KubeClient interface {
 	// is an app made before deploys were recorded on its workload.
 	LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error)
 	PausedAppReplicas(ctx context.Context, namespace, appID, appName string) (int, error)
+	// AppWorkloadName is the name the app's copies carry: appName, or an earlier one of an app renamed and not
+	// deployed since.
+	AppWorkloadName(ctx context.Context, namespace, appID, appName string) (string, error)
 	PausedAppImages(ctx context.Context, namespace, appID, appName string) ([]string, error)
 	SyncAppDomains(ctx context.Context, namespace string, app *apphost.App, hosts []string, opts AppDomainOptions) error
 	AppDomainCertificate(ctx context.Context, namespace, appName, host string) (CertificateState, error)

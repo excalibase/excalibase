@@ -305,7 +305,7 @@ func (c *Client) deleteAppDiskJobs(ctx context.Context, namespace, appID string,
 func (c *Client) claimsMountedBy(ctx context.Context, namespace, appID string) (map[string]bool, error) {
 	deployments, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: appOwnedSelector(appID)})
 	if err != nil {
-		return nil, fmt.Errorf("list app deployments: %w", err)
+		return nil, fmt.Errorf(errListAppDeployments, err)
 	}
 	mounted := map[string]bool{}
 	for _, dep := range deployments.Items {

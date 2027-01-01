@@ -15,6 +15,9 @@ type DeployStore interface {
 	Create(deploy *Deploy) error
 	// HasDeployedURL reports whether any recorded deploy of the app served this address.
 	HasDeployedURL(projectID, appID, url string) (bool, error)
+	// RanUnderOtherName reports whether the last deploy that succeeded, or one tried since, did not carry this name: the
+	// app may then still be served under an earlier one. A deploy recorded without a name counts as another.
+	RanUnderOtherName(projectID, appID, name string) (bool, error)
 	// UpdateStatus applies only while the row is still pending/rolling, so a
 	// late write loses instead of flipping a terminal status back over.
 	UpdateStatus(id, status, failureReason string, finishedAt *time.Time) error

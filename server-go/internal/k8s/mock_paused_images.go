@@ -24,3 +24,8 @@ func (m *MockClient) PausedAppImages(ctx context.Context, namespace, appID, appN
 	}
 	return append([]string{}, m.PausedImages...), nil
 }
+
+// AppWorkloadName answers with the name asked for: the mock keeps no workload under an earlier name.
+func (m *MockClient) AppWorkloadName(_ context.Context, _, _, appName string) (string, error) {
+	return appName, nil
+}

@@ -53,13 +53,21 @@ func (s *AppDeployService) refuseResumeDuringDeploy(ctx context.Context, namespa
 	return nil
 }
 
-// deployToResume is the deploy a resume brings back, unless a deploy is starting the app. It is read before anything
-// changes: when the runtime cannot say what the app runs, the app stays paused and its route untouched.
-func (s *AppDeployService) deployToResume(ctx context.Context, namespace string, app *apphost.App) (*apphost.Deploy, error) {
-	if err := s.refuseResumeDuringDeploy(ctx, namespace, app); err != nil {
-		return nil, err
+// deployToResume is the deploy a resume brings back, unless a deploy is starting the app, and the app under the name its
+// copies carry: a rename reaches them only with the next deploy (EXC-1531). Both are read before anything changes: when
+// the runtime cannot say what the app runs, the app stays paused and its route untouched.
+func (s *AppDeployService) deployToResume(ctx context.Context, namespace string, stored *apphost.App) (*apphost.App, *apphost.Deploy, error) {
+	name, err := s.runtime.AppWorkloadName(ctx, namespace, stored.ID, stored.Name)
+	if err != nil {
+		return nil, nil, fmt.Errorf(wrappedPair, ErrServingUnread, err)
 	}
-	return s.servingDeploy(ctx, namespace, app)
+	app := *stored
+	app.Name = name
+	if err := s.refuseResumeDuringDeploy(ctx, namespace, &app); err != nil {
+		return nil, nil, err
+	}
+	serving, err := s.servingDeploy(ctx, namespace, &app)
+	return &app, serving, err
 }
 
 func servingID(serving *apphost.Deploy) string {

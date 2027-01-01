@@ -33,7 +33,7 @@ func (c *Client) WithdrawProjectWorkloads(ctx context.Context, namespace string,
 	}
 	apps, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: projectAppsSelector})
 	if err != nil {
-		return fmt.Errorf("list app deployments: %w", err)
+		return fmt.Errorf(errListAppDeployments, err)
 	}
 	for _, name := range append(namesOf(apps.Items), denoRuntimeName) {
 		err := c.updateAppDeployment(ctx, namespace, name, pauseDeployment)

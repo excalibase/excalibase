@@ -123,7 +123,7 @@ func (c *Client) resumeDeployment(ctx context.Context, namespace, name string, r
 func (c *Client) appDeploymentNames(ctx context.Context, namespace, appID string) ([]string, error) {
 	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: appOwnedSelector(appID)})
 	if err != nil {
-		return nil, fmt.Errorf("list app deployments: %w", err)
+		return nil, fmt.Errorf(errListAppDeployments, err)
 	}
 	if len(list.Items) == 0 {
 		return nil, ErrAppNotDeployed

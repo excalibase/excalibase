@@ -373,7 +373,7 @@ func TestSwitchBack_RestoreRoutesAndTheResumeProxyCheckFollowTheSwitch(t *testin
 		t.Errorf("a resume restores the route of %+v, want the version that serves", got)
 	}
 	svc.SetProxyGuard(proxyGuardOn(&proxyAudit{}))
-	if err := svc.refuseProxyOnResume(context.Background(), testDeployNamespace, app, "dev"); !errors.Is(err, abuse.ErrProxyApp) {
+	if err := svc.refuseProxyOnResume(context.Background(), testDeployNamespace, app, app.Name, "dev"); !errors.Is(err, abuse.ErrProxyApp) {
 		t.Errorf("a resume must check the version that serves, got %v", err)
 	}
 }

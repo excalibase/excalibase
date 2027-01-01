@@ -305,7 +305,11 @@ func (s *AppDomainService) HostCertificate(ctx context.Context, projectID, appID
 	if app.Internal {
 		return &HostCertificateView{Status: HostCertificateNone}, nil
 	}
-	host, err := s.route.Hostname(app.Name, app.ProjectID)
+	name, err := s.leases.AppServedName(ctx, projectID, appID, app.Name)
+	if err != nil {
+		return nil, err
+	}
+	host, err := s.route.Hostname(name, app.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +321,7 @@ func (s *AppDomainService) HostCertificate(ctx context.Context, projectID, appID
 	if inst == nil || inst.Namespace == "" {
 		return view, nil
 	}
-	state, err := s.runtime.AppHostCertificate(ctx, inst.Namespace, app.Name)
+	state, err := s.runtime.AppHostCertificate(ctx, inst.Namespace, name)
 	switch {
 	case errors.Is(err, k8s.ErrNoCertificate):
 		return view, nil
