@@ -155,7 +155,7 @@ func wordedRefusals() map[string]error {
 		"service.ErrAppNoSandboxNode": ErrAppNoSandboxNode, "service.ErrAppOverPlan": ErrAppOverPlan,
 		"service.ErrCanaryNotRunning": ErrCanaryNotRunning, "service.ErrCanaryOff": ErrCanaryOff,
 		"service.ErrDatabaseNameAmbiguous": domain.Say(ErrDatabaseNameAmbiguous.Error()),
-		"service.ErrRollbackImageRemoved":  ErrRollbackImageRemoved, "service.ErrSwitchBackDeployRunning": ErrSwitchBackDeployRunning,
+		"service.ErrRollbackImageRemoved":  ErrRollbackImageRemoved, "service.ErrServingUnread": ErrServingUnread, "service.ErrSwitchBackDeployRunning": ErrSwitchBackDeployRunning,
 		"service.ErrSwitchBackExpired": ErrSwitchBackExpired, "service.ErrSwitchBackInvalid": ErrSwitchBackInvalid,
 		"service.ErrSwitchBackNoStandby": ErrSwitchBackNoStandby, "service.ErrSwitchBackRestartRefused": ErrSwitchBackRestartRefused,
 		"service.ErrSwitchBackRouteNotWritten": ErrSwitchBackRouteNotWritten, "service.ErrSwitchBackShapeDiffers": ErrSwitchBackShapeDiffers,

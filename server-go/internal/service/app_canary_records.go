@@ -69,7 +69,7 @@ func (s *AppDeployService) refuseServing(app *apphost.App, deployID string) erro
 func (s *AppDeployService) abortedImage(app *apphost.App, digest string) (bool, error) {
 	deploys, err := s.deploys.ListByApp(app.ProjectID, app.ID, recentDeploysScanned)
 	if err != nil {
-		return false, fmt.Errorf("read the app's deploy history: %w", err)
+		return false, fmt.Errorf(historyUnread, err)
 	}
 	for _, deploy := range deploys {
 		if deploy.Digest == digest {

@@ -78,7 +78,7 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 func (s *AppDeployService) refusePausedImages(ctx context.Context, namespace string, app *apphost.App, actor string) error {
 	images, err := s.runtime.PausedAppImages(ctx, namespace, app.ID, app.Name)
 	if errors.Is(err, k8s.ErrAppNotPaused) {
-		return k8s.ErrAppNotPaused // the customer's answer, without our step in front of it
+		return s.notPaused(app) // the customer's answer, without our step in front of it
 	}
 	if err != nil {
 		return fmt.Errorf("read the images the paused workload would run: %w", err)

@@ -275,7 +275,8 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err != nil {
 		return nil, s.noWorkload(err)
 	}
-	if err := s.refuseResumeDuringDeploy(ctx, namespace, app); err != nil {
+	serving, err := s.deployToResume(ctx, namespace, app)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.refuseProxyOnResume(ctx, namespace, app, actor); err != nil {
@@ -300,13 +301,13 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 			return nil, err
 		}
 	}
-	if err := s.recordResize(app, size, actor); err != nil {
+	if err := s.recordResize(app, serving, size, actor); err != nil {
 		return nil, err
 	}
 	err = s.runtime.ResumeAppWorkload(ctx, namespace, appID, app.Name, size.tier, wait)
 	switch {
 	case err == nil:
-		if err := s.restoreRoutes(ctx, namespace, app); err != nil {
+		if err := s.restoreRoutes(ctx, namespace, servedApp(app, serving)); err != nil {
 			return nil, err
 		}
 		s.clearSuspension(projectID, appID)

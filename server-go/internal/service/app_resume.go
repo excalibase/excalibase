@@ -53,6 +53,15 @@ func (s *AppDeployService) refuseResumeDuringDeploy(ctx context.Context, namespa
 	return nil
 }
 
+// deployToResume is the deploy a resume brings back, unless a deploy is starting the app. It is read before anything
+// changes: when the runtime cannot say what the app runs, the app stays paused and its route untouched.
+func (s *AppDeployService) deployToResume(ctx context.Context, namespace string, app *apphost.App) (*apphost.Deploy, error) {
+	if err := s.refuseResumeDuringDeploy(ctx, namespace, app); err != nil {
+		return nil, err
+	}
+	return s.servingDeploy(ctx, namespace, app)
+}
+
 // resumeSize is what a resume brings back: the paused copies at the plan's size now.
 type resumeSize struct {
 	tier     domain.TierType
@@ -82,14 +91,26 @@ func (s *AppDeployService) admitResume(ctx context.Context, namespace string, ap
 	return resumeSize{tier: tierType, pod: tier, replicas: replicas}, nil
 }
 
+// notPaused is what a resume answers for an app without a paused copy. When all its deploys failed there is none to bring
+// back, and "not paused" would puzzle whoever reads on the page that it is paused.
+func (s *AppDeployService) notPaused(app *apphost.App) error {
+	newest, newestErr := s.deploys.GetLatest(app.ProjectID, app.ID)
+	succeeded, succeededErr := s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
+	if newestErr != nil || succeededErr != nil || newest == nil || succeeded != nil {
+		return k8s.ErrAppNotPaused
+	}
+	return fmt.Errorf(wrappedPair, said("no version of this app has started yet, so there is nothing to start again; deploy it first"), k8s.ErrAppNotPaused)
+}
+
 // recordResize writes the size down before it is applied, so the history and
 // the app record never show less than the cluster may already run.
-func (s *AppDeployService) recordResize(app *apphost.App, size resumeSize, actor string) error {
-	serving, err := s.servingDeploy(app)
+func (s *AppDeployService) recordResize(app *apphost.App, serving *apphost.Deploy, size resumeSize, actor string) error {
+	// The size on record is the newest entry's that succeeded, a resize included; the settings are the serving deploy's.
+	sized, err := s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf(historyUnread, err)
 	}
-	if app.Tier == size.tier && (serving == nil || serving.Config.Tier == size.tier) {
+	if app.Tier == size.tier && (sized == nil || sized.Config.Tier == size.tier) {
 		return nil
 	}
 	if err := s.deploys.RecordResize(resizeEntry(app, serving, size, actor)); err != nil {
@@ -98,8 +119,8 @@ func (s *AppDeployService) recordResize(app *apphost.App, size resumeSize, actor
 	return nil
 }
 
-func resizeEntry(app *apphost.App, latest *apphost.Deploy, size resumeSize, actor string) *apphost.Deploy {
-	base := latest
+func resizeEntry(app *apphost.App, serving *apphost.Deploy, size resumeSize, actor string) *apphost.Deploy {
+	base := serving
 	if base == nil {
 		base = &apphost.Deploy{
 			Image:  app.Image,
