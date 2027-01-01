@@ -23,6 +23,8 @@ type hourRig struct {
 	org, project, app string
 	// beside is another customer whose database runs all hour: whatever the first one does, its bill stays the same.
 	beside string
+	// played is how many slots were played: only those are counted, whatever else the clock has closed meanwhile.
+	played int
 }
 
 func newHourRig(t *testing.T, name string, slept bool) *hourRig {
@@ -224,17 +226,31 @@ func (r *hourRig) slot(events string) {
 		r.moments(second, 0)
 		mustExec(r.t, r.store, `UPDATE usage_samples SET sampled_at = slot_start + make_interval(secs => $2) WHERE org_id = $1 AND slot_start = date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01')`, r.org, second)
 	}
+	r.fiveMinutesPass()
+	r.played++
+}
+
+// fiveMinutesPass moves everything recorded five minutes into the past, as if the clock had gone over a slot's end.
+func (r *hourRig) fiveMinutesPass() {
+	r.t.Helper()
 	r.moments(0, -meterSlot)
 	mustExec(r.t, r.store, `UPDATE usage_samples SET slot_start = slot_start - interval '1000 days' WHERE org_id IN ($1, $2)`, r.org, r.beside)
 	mustExec(r.t, r.store, `UPDATE usage_samples SET slot_start = slot_start + interval '1000 days' - interval '5 minutes' WHERE org_id IN ($1, $2)`, r.org, r.beside)
 	mustExec(r.t, r.store, `UPDATE serverless_state_log SET at = at - interval '5 minutes' WHERE project_id IN ($1, $1 || '-b')`, r.project)
 }
 
-// paid is the database compute of the customer's first twelve slots, in minutes at full size.
+// forgetTheSetup deletes what the setup itself sampled: a slot that ends before the first one is played is not part of it.
+func (r *hourRig) forgetTheSetup() {
+	r.t.Helper()
+	r.quiet()
+	mustExec(r.t, r.store, `DELETE FROM usage_samples WHERE org_id IN ($1, $2)`, r.org, r.beside)
+}
+
+// paid is the database compute of the customer's played slots, twelve at most, in minutes at full size.
 func (r *hourRig) paid(org string) (minutes []string, total float64) {
 	r.t.Helper()
 	r.sample()
-	rows, err := r.store.db.Query(`SELECT database_cpu_milli FROM usage_samples WHERE org_id = $1 AND slot_start < date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01') ORDER BY slot_start LIMIT 12`, org)
+	rows, err := r.store.db.Query(`SELECT database_cpu_milli FROM usage_samples WHERE org_id = $1 ORDER BY slot_start LIMIT $2`, org, min(r.played, 12))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -339,11 +355,22 @@ func (r *hourRig) costs(c hourCase) {
 // play plays slots one after the other; a database "b" or "c" the first one names is there, paused.
 func (r *hourRig) play(slots []string) {
 	r.t.Helper()
+	r.databasesOf(slots[0])
+	r.playSlots(slots)
+}
+
+func (r *hourRig) databasesOf(events string) {
+	r.t.Helper()
 	for _, name := range []string{"b", "c"} {
-		if strings.Contains(slots[0], name+":") {
+		if strings.Contains(events, name+":") {
 			r.another(name, "PAUSED")
 		}
 	}
+}
+
+func (r *hourRig) playSlots(slots []string) {
+	r.t.Helper()
+	r.forgetTheSetup()
 	for _, events := range slots {
 		r.slot(events)
 	}
@@ -380,8 +407,7 @@ func playOnTheRow(t *testing.T, name string, all [][]int, databases, steps, star
 			mustExec(t, r.store, `UPDATE database_instances SET status = $2 WHERE project_id = $1`, r.project, roundOfAPause[state[i]])
 		}
 	}
-	r.quiet()
-	mustExec(t, r.store, `DELETE FROM usage_samples WHERE org_id IN ($1, $2)`, r.org, r.beside) // what the setup sampled
+	r.forgetTheSetup()
 	gap := slotSeconds / (databases*steps + 2)
 	for slot, order := range all {
 		events := "S@1"
@@ -437,6 +463,59 @@ func (r *hourRig) slotsOf(org string) (cpu []int64) {
 	return cpu
 }
 
+// takesTurns is a slot in which two databases run one after the other.
+const takesTurns = "ACTIVE@10 S@30 PAUSING@100 PAUSED@104 b:RESUMING@105 b:ACTIVE@115 b:PAUSING@280 b:PAUSED@284 RESUMING@290"
+
+// The end of a slot may pass at any moment of a test: after the setup, and between the last slot and the count. The
+// customer's bill never depends on it, for it asks for the slots between two moments; the count must not either.
+func TestASlotThatEndsBesideThePlayedOnesIsNotCounted(t *testing.T) {
+	sampleSoonAfterAStep(t)
+	for name, c := range map[string]struct{ setup, count bool }{
+		"after the setup":  {setup: true},
+		"before the count": {count: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHourRig(t, "en"+strings.Fields(name)[0], false)
+			slots := times(5, takesTurns)
+			r.databasesOf(slots[0])
+			r.quiet()
+			if c.setup {
+				r.fiveMinutesPass()
+			}
+			r.playSlots(slots)
+			if c.count {
+				r.step(r.project, "ACTIVE")
+				r.sample()
+				r.fiveMinutesPass()
+			}
+			minutes, total := r.paid(r.org)
+			if total != 25 {
+				t.Errorf("five slots cost %.1f minutes, want 25: %v", total, minutes)
+			}
+			if billed := r.billed(); billed != 25 {
+				t.Errorf("the bill of the five slots is %.1f minutes, want 25", billed)
+			}
+		})
+	}
+}
+
+// billed is what the customer's bill reads for the five slots from the first one on, in minutes at full size.
+func (r *hourRig) billed() (minutes float64) {
+	r.t.Helper()
+	var from time.Time
+	if err := r.store.db.QueryRow(`SELECT min(slot_start) FROM usage_samples WHERE org_id = $1`, r.org).Scan(&from); err != nil {
+		r.t.Fatal(err)
+	}
+	slots, err := r.store.UsageSlots(context.Background(), r.org, from, from.Add(5*meterSlot))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, slot := range slots {
+		minutes += float64(slot.Database.CPUMilli) * 5 / freeDatabaseCPU
+	}
+	return minutes
+}
+
 // A closed slot waits because of what it holds, not because something in it is called "ran" or "full": settled again
 // without its runs, a slot in which two databases took turns would cost more each time.
 func TestANameNeverMakesASettledSlotDearer(t *testing.T) {
@@ -446,7 +525,7 @@ func TestANameNeverMakesASettledSlotDearer(t *testing.T) {
 			t.Parallel()
 			r := newHourRig(t, fmt.Sprintf("nm%d", i), false)
 			mustExec(t, r.store, `UPDATE apps SET name = $2 WHERE project_id = $1`, r.project, name)
-			r.play(times(5, "ACTIVE@10 S@30 PAUSING@100 PAUSED@104 b:RESUMING@105 b:ACTIVE@115 b:PAUSING@280 b:PAUSED@284 RESUMING@290"))
+			r.play(times(5, takesTurns))
 			if minutes, total := r.paid(r.org); total != 25 {
 				t.Errorf("five slots cost %.1f minutes, want 25: %v", total, minutes)
 			}
