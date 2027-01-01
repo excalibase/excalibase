@@ -203,6 +203,30 @@ test.describe('database panel: Backups, Metrics, Logs', () => {
     expect(world.problems).toEqual([]);
   });
 
+  test.describe('in a browser on Vietnam time', () => {
+    test.use({ timezoneId: 'Asia/Ho_Chi_Minh' });
+    test('a refused restore names its times as the field takes them, and the time typed goes out as the moment named', async ({ page }) => {
+      const world = await mockWorld(page);
+      const asked: string[] = [];
+      await page.route('**/api/provision/p1/backup/restore', (route) => {
+        asked.push(route.request().postDataJSON().targetTime);
+        return route.fulfill({ status: 400, json: { error: 'no backup was taken before 2027-01-01T09:33:03Z; restore to a later point' } });
+      });
+      await page.goto('/project/p1?service=database&tab=backups');
+      const panel = panelOf(page);
+      await panel.getByLabel(/Type p1 to confirm/).fill('p1');
+      const field = panel.getByLabel(/^Target Time/);
+      await field.fill('2027-01-01T16:00:00');
+      await panel.getByRole('button', { name: "Replace this project's data" }).click();
+      await expect(panel.getByRole('alert')).toHaveText('no backup was taken before 1/1/2027, 4:33:03 PM GMT+7; restore to a later point');
+      await field.fill('2027-01-01T16:33:03');
+      await panel.getByRole('button', { name: "Replace this project's data" }).click();
+      await expect.poll(() => asked).toEqual(['2027-01-01T09:00:00.000Z', '2027-01-01T09:33:03.000Z']);
+      // The browser notes each refused answer; nothing else went wrong.
+      expect(world.problems.filter((problem) => !problem.includes('400'))).toEqual([]);
+    });
+  });
+
   test('Metrics: four charts, then Performance with the slow statements', async ({ page }) => {
     const world = await mockWorld(page);
     await page.goto('/project/p1?service=database&tab=metrics');

@@ -14,7 +14,7 @@ import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorMessage } from '../../utils/serverError';
 import { inputClass, type LatestBackup, type RestoreWindow } from './RestoreForm';
-import { formatInstant } from '../../utils/instant';
+import { formatInstant, withLocalTimes } from '../../utils/instant';
 
 // What a copy's job reports while it runs; other steps are not shown.
 const STEP_TEXT: Record<string, string> = {
@@ -66,7 +66,7 @@ function CopyProgress({ job }: { readonly job: RestoreResult }) {
   if (job.status === 'FAILED') {
     return (
       <output data-testid="copy-result" role="alert" className="block p-3 rounded-lg border text-sm bg-red-900/20 border-red-500/30 text-red-400">
-        The copy failed: {job.failureReason || 'no reason was recorded.'}
+        The copy failed: {withLocalTimes(job.failureReason || 'no reason was recorded.')}
       </output>
     );
   }
@@ -119,7 +119,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
     const request: CopyRequest = atTime
       ? { name: name.trim(), point, targetTime: toZonedInstant(time.value) }
       : { name: name.trim(), point };
-    copy.mutate(request, { onError: (e: unknown) => setRefusal(serverErrorMessage(e, 'The copy was not started')) });
+    copy.mutate(request, { onError: (e: unknown) => setRefusal(withLocalTimes(serverErrorMessage(e, 'The copy was not started'))) });
   }
 
   return (
