@@ -1,4 +1,4 @@
-import type { Attachment } from '../../api/iam';
+import { OWNER_POLICY, type Attachment } from '../../api/iam';
 import type { PolicyPick } from '../../components/iam/AttachmentsPanel';
 import type { OrgMember } from '../../api/orgs';
 
@@ -9,7 +9,6 @@ export type Loss =
   | { readonly kind: 'detach'; readonly name: string }
   | { readonly kind: 'deny'; readonly name: string };
 
-const OWNER_POLICY = 'OwnerAccess';
 const LOWER_POLICIES: Readonly<Record<string, string>> = { AdminAccess: 'admin', DeveloperAccess: 'developer', ViewerAccess: 'viewer' };
 const WHOLE_ORG = '*';
 

@@ -78,6 +78,77 @@ describe('role box and Remove follow the server, for every pair of roles', () =>
   });
 });
 
+// Seen on staging: an Admin was offered Detach and Attach on an Owner, and the server refused both.
+describe('Attach and Detach follow the same rule, for every pair of roles', () => {
+  const BUILT_IN = ['OwnerAccess', 'AdminAccess'].map((id) => ({ id, name: id, managed: true, denyBearing: false, version: 1 }));
+  const shows = CELLS.filter(({ actor }) => TABLE.mayChange[actor].length > 0);
+  const own = [{ actor: 'accountable', target: 'self', allowed: false }, { actor: 'owner', target: 'self', allowed: true }, { actor: 'admin', target: 'self', allowed: true }];
+  test.each([...shows, ...own])('$actor opens the policies of $target: may change them $allowed', async ({ actor, target, allowed }) => {
+    const me = actor === 'accountable' ? ACCOUNTABLE : person('me', actor);
+    const others: Record<string, OrgMember> = { self: me, accountable: ACCOUNTABLE };
+    const other = others[target] ?? person('them', target);
+    setup([...new Set([ACCOUNTABLE, me, other, person('dev', 'developer')])], me.userId, ['iam:UpdateMember', 'iam:RemoveMember'], true);
+    const holds = other.role === 'owner' ? 'OwnerAccess' : 'AdminAccess';
+    const reads = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/orgs/o1/iam/policies/') return { data: { policies: BUILT_IN } } as never;
+      if (url.startsWith('/orgs/o1/iam/members/')) return { data: { attachments: [{ policy: holds, scope: '*', managed: true, denyBearing: false }] } } as never;
+      return reads(url, config);
+    });
+    const row = within(await rowOf(other.username));
+    await userEvent.click(row.getByRole('button', { name: `${allowed ? 'Edit' : 'View'} policies for ${other.username}` }));
+    const panel = within(await screen.findByTestId('attachments'));
+    expect(await panel.findByTestId('held-row')).toHaveTextContent(holds);
+    expect(panel.queryByRole('button', { name: /^Detach/ }) !== null).toBe(allowed);
+    expect(panel.queryByRole('button', { name: 'Attach' }) !== null).toBe(allowed);
+    if (!allowed) expect(row.getByText((_, el) => el?.tagName === 'SPAN' && [HAND_OVER, OWNERS_ONLY].includes(el.textContent ?? ''))).toBeInTheDocument();
+  });
+});
+
+describe('owner access is given and taken by an Owner only', () => {
+  const BUILT_IN = ['OwnerAccess', 'AdminAccess'].map((id) => ({ id, name: id, managed: true, denyBearing: false, version: 1 }));
+  async function open(actor: string, target: OrgMember, holds: string, scope: string) {
+    const me = actor === 'accountable' ? ACCOUNTABLE : person('me', actor);
+    setup([...new Set([ACCOUNTABLE, me, target])], me.userId, ['iam:UpdateMember', 'iam:RemoveMember'], true);
+    const reads = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/orgs/o1/iam/policies/') return { data: { policies: BUILT_IN } } as never;
+      if (url.startsWith('/orgs/o1/iam/members/')) return { data: { attachments: [{ policy: holds, scope, managed: true, denyBearing: false }] } } as never;
+      return reads(url, config);
+    });
+    await userEvent.click(within(await rowOf(target.username)).getByRole('button', { name: `Edit policies for ${target.username}` }));
+    const panel = within(await screen.findByTestId('attachments'));
+    await panel.findByTestId('held-row');
+    return panel;
+  }
+  const ACTORS = [['accountable', true], ['owner', true], ['admin', false]] as const;
+
+  test.each(ACTORS)('%s picks a policy for a Developer: owner access is offered %s', async (actor, offered) => {
+    const panel = await open(actor, person('dev', 'developer'), 'AdminAccess', '*');
+    await panel.findByRole('option', { name: 'AdminAccess' });
+    expect(panel.queryByRole('option', { name: 'OwnerAccess' }) !== null).toBe(offered);
+    expect(panel.getByRole('button', { name: 'Detach AdminAccess' })).toBeInTheDocument();
+  });
+
+  test.each(ACTORS)('%s opens a person with owner access on one project: may change them %s', async (actor, allowed) => {
+    const panel = await open(actor, person('cust', 'custom'), 'OwnerAccess', 'project/p1');
+    expect(panel.queryByRole('button', { name: /^Detach/ }) !== null).toBe(allowed);
+    expect(panel.queryByRole('button', { name: 'Attach' }) !== null).toBe(allowed);
+    expect(panel.queryByText('Only an owner can change somebody who holds owner access.') === null).toBe(allowed);
+  });
+});
+
+describe('an accountable owner the list does not call an Owner', () => {
+  test.each(['developer', 'custom'])('%s: an Owner can still edit their policies', async (role) => {
+    const me = person('me', 'owner');
+    const broken = { ...ACCOUNTABLE, role };
+    setup([broken, me], me.userId, ['iam:UpdateMember', 'iam:RemoveMember'], true);
+    const row = within(await rowOf(broken.username));
+    expect(row.getByRole('button', { name: `Edit policies for ${broken.username}` })).toBeInTheDocument();
+    expect(row.queryByRole('button', { name: `Remove ${broken.username}` })).not.toBeInTheDocument();
+  });
+});
+
 describe('a custom person who holds owner access on one project', () => {
   test.each(TABLE.actors)('%s: Remove as the table says, never a role box, and a refusal shows the reason', async (actor) => {
     const me = actor === 'accountable' ? ACCOUNTABLE : person('me', actor);

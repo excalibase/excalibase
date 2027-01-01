@@ -23,11 +23,11 @@ const POLICIES = [
 const MEMBERS = [person('boss', 'owner'), person('former', 'owner')];
 const POLICY_PATH = '/orgs/o1/iam/members/former/policies/';
 
-function setup(holds: Attachment[] = [held('OwnerAccess')], members: OrgMember[] = [...MEMBERS], target = 'former') {
+function setup(holds: Attachment[] = [held('OwnerAccess')], members: OrgMember[] = [...MEMBERS]) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs/o1/members') return { data: [...members] } as never;
     if (url === '/orgs/o1/iam/policies/') return { data: { policies: POLICIES } } as never;
-    if (url === `/orgs/o1/iam/members/${target}/policies/`) return { data: { attachments: [...holds] } } as never;
+    if (url === POLICY_PATH) return { data: { attachments: [...holds] } } as never;
     if (url.startsWith('/orgs/o1/iam/members/')) return { data: { attachments: [] } } as never;
     if (url === '/orgs/o1/invites') return { data: [] } as never;
     if (url === '/projects') return { data: [{ id: 'prj-a', orgId: 'o1', name: 'shop', services: [] }] } as never;
@@ -43,8 +43,8 @@ function setup(holds: Attachment[] = [held('OwnerAccess')], members: OrgMember[]
   );
 }
 
-async function openPolicies(name = 'former') {
-  await userEvent.click(await screen.findByRole('button', { name: `Edit policies for ${name}` }));
+async function openPolicies() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit policies for former' }));
   const panel = within(await screen.findByTestId('attachments'));
   await panel.findByRole('option', { name: 'OwnerAccess' });
   return panel;
@@ -240,17 +240,17 @@ describe('when the change cannot go through as asked', () => {
   });
 
   test.each([
-    ['the accountable owner is refused by the server', { response: { status: 403, data: { error: 'transfer ownership first' } } }, 'transfer ownership first'],
+    ['somebody who has just become the accountable owner is refused by the server', { response: { status: 403, data: { error: 'transfer ownership first' } } }, 'transfer ownership first'],
     ['a full disk, say', { response: { status: 500, data: {} } }, 'The server hit an error. The policy was not detached.'],
     ['a lost answer', new AxiosError('Network Error', 'ERR_NETWORK'), 'The change may have been made'],
   ])('%s: the reason is shown and what they hold is read again', async (_name, failure, words) => {
-    setup([held('OwnerAccess')], [...MEMBERS], 'boss');
+    setup();
     vi.mocked(api.delete).mockRejectedValue(failure);
-    await detach(await openPolicies('boss'), 'OwnerAccess');
+    await detach(await openPolicies(), 'OwnerAccess');
     vi.mocked(api.get).mockClear();
     await confirm();
     expect(await error()).toHaveTextContent(words);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/orgs/o1/iam/members/boss/policies/'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(POLICY_PATH));
   });
 
   test('what they hold cannot be read: an attach that lowers an Owner still asks', async () => {
