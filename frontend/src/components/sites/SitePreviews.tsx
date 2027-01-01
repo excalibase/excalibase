@@ -80,7 +80,7 @@ function PreviewRow({
           href={`https://${preview.hostname}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-xs text-blue-400 hover:underline break-all"
+          className="text-xs text-purple-400 hover:underline break-all"
           data-testid={`preview-link-${preview.id}`}
         >
           {preview.hostname}

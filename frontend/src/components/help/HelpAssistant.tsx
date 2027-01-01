@@ -7,7 +7,7 @@ import { SidePanel } from '../ui/SidePanel';
 
 export const HELP_ASSISTANT_LABEL = 'Ask the help assistant';
 
-const LINK = 'text-accent-primary underline break-words';
+const LINK = 'text-purple-400 underline break-words';
 
 interface Exchange {
   id: number;

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 
-export const linkClass = 'text-accent-primary hover:underline font-medium';
+export const linkClass = 'text-purple-400 hover:underline font-medium';
 
 const CREATE_ORG_PATH = '/orgs?new=1';
 

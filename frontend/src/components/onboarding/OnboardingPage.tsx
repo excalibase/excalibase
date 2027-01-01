@@ -81,7 +81,7 @@ export function OnboardingPage() {
             </StepItem>
           ))}
         </ol>
-        <Link to={`/project/${projectId}`} className="text-[13px] text-accent-primary hover:text-accent-primary-hover">Skip, I'll explore on my own</Link>
+        <Link to={`/project/${projectId}`} className="text-[13px] text-purple-400 hover:underline">Skip, I'll explore on my own</Link>
       </section>
       {apiUrl ? (
         <TryIt apiUrl={apiUrl} projectId={projectId} table={table?.name} schema={table?.schema} columns={columns.data?.map?.((column) => column.name)} keyValue={shown ?? (publishable ? PLACEHOLDER_KEY : undefined)} keyReady={shown !== null || publishable !== undefined} called={doneKey('call')} />

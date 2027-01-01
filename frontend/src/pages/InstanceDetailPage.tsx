@@ -89,7 +89,7 @@ export function InstanceDetailPage() {
               onClick={() => setTab(t)}
               className={`${TAB_BAR.tab} px-4 py-3 text-sm font-medium capitalize border-b-2 transition-colors ${
                 tab === t
-                  ? 'border-accent-primary text-accent-primary'
+                  ? 'border-accent-primary text-purple-400'
                   : 'border-transparent text-text-secondary hover:text-text-primary'
               }`}
             >

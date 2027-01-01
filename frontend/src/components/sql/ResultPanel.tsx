@@ -53,7 +53,7 @@ function ResultBody({ result }: ResultPanelProps) {
             href={result.guide}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 block font-sans text-xs text-amber-400 underline"
+            className="mt-2 block font-sans text-xs text-purple-400 underline"
           >
             How to change a schema without downtime
           </a>

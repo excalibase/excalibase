@@ -182,7 +182,7 @@ function PreviewRow({ preview, showAPIAccess, canDevelop, confirming, busy, rest
           href={`https://${preview.hostname}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-xs text-blue-400 hover:underline break-all"
+          className="text-xs text-purple-400 hover:underline break-all"
         >
           {preview.hostname}
         </a>
@@ -307,7 +307,7 @@ function AccessSwitches({ projectId, appId, access }: AccessProps) {
         </div>
       ))}
       <p className="text-xs text-text-tertiary">
-        Variables a preview runs with are set under <a className="text-blue-400 hover:underline" href="#app-preview-variables">Preview variables</a>.
+        Variables a preview runs with are set under <a className="text-purple-400 hover:underline" href="#app-preview-variables">Preview variables</a>.
       </p>
       {setAccess.error && (
         <p role="alert" className="text-xs text-red-400">
