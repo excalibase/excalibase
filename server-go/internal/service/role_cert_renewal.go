@@ -36,7 +36,8 @@ type RoleCertificateRenewerConfig struct {
 
 // RoleCertificateRenewer re-issues the platform roles' client certificates
 // before they expire, and republishes the cluster CA when the operator renews
-// it (EXC-410). Consumers re-read the vault record: the control plane's pools
+// it (EXC-410). It also keeps each read replica's copy of its source's CA
+// valid (EXC-1600). Consumers re-read the vault record: the control plane's pools
 // are reopened within an hour, the engine and auth refresh on their own
 // schedule, and the watcher is redeployed here.
 type RoleCertificateRenewer struct {
@@ -58,6 +59,10 @@ func (r *RoleCertificateRenewer) SetAlerts(alerts *AlertingService, notifier Ale
 }
 
 func describeRoleCertFailure(project string, failing time.Duration, cause error) string {
+	if errors.Is(cause, errReplicaAuthority) {
+		return fmt.Sprintf("The certificate read replica %s checks its source with could not be renewed for %s: %v. %s",
+			project, failing, cause, renewalConsequence(cause))
+	}
 	return fmt.Sprintf("The platform role certificates or the CDC watcher of project %s could not be brought up to date for %s: %v. Realtime and subscriptions stop when the current certificate or CA expires",
 		project, failing, cause)
 }
@@ -71,7 +76,8 @@ func NewRoleCertificateRenewer(cfg RoleCertificateRenewerConfig) *RoleCertificat
 }
 
 // RenewDue renews every Kubernetes project whose platform role certificates
-// are inside the renewal window or no longer carry the current cluster CA.
+// are inside the renewal window or no longer carry the current cluster CA, and
+// every read replica whose copy of its source's CA does not last.
 func (r *RoleCertificateRenewer) RenewDue(ctx context.Context) RenewalReport {
 	report := RenewalReport{failures: map[string]error{}}
 	defer func() {
@@ -86,10 +92,14 @@ func (r *RoleCertificateRenewer) RenewDue(ctx context.Context) RenewalReport {
 	}
 	report.listed = true
 	for _, inst := range instances {
-		if !holdsRoleCertificates(inst) {
+		if !keepsCertificates(inst) {
 			continue
 		}
-		renewed, err := r.renewProject(ctx, inst)
+		renew := r.renewProject
+		if inst.IsReadReplica() {
+			renew = r.renewReplicaAuthority
+		}
+		renewed, err := renew(ctx, inst)
 		if err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
 			report.failures[inst.ProjectID] = err
@@ -103,12 +113,12 @@ func (r *RoleCertificateRenewer) RenewDue(ctx context.Context) RenewalReport {
 	return report
 }
 
-// holdsRoleCertificates is a Kubernetes Postgres project past registration
-// whose teardown has not started. A read replica files no platform login until
-// its promotion, which makes its row a primary.
-func holdsRoleCertificates(inst *domain.DatabaseInstance) bool {
+// keepsCertificates is a Kubernetes Postgres project past registration whose
+// teardown has not started. A primary keeps the platform roles' logins; a read
+// replica files none until its promotion and keeps its source's authority.
+func keepsCertificates(inst *domain.DatabaseInstance) bool {
 	return inst.DeploymentMode != domain.ModeDocker && inst.DBType == domain.PostgreSQL && !inst.NoDatabase &&
-		!inst.IsReadReplica() && !domain.IsDeletionStatus(inst.Status) && !domain.IsBuildingStatus(inst.Status) &&
+		!domain.IsDeletionStatus(inst.Status) && !domain.IsBuildingStatus(inst.Status) &&
 		inst.Status != string(domain.StatusRestoring) && inst.Status != string(domain.StageFailed)
 }
 
@@ -288,7 +298,7 @@ func (r *RoleCertificateRenewer) renewIfLeader(ctx context.Context, leader Leade
 	}
 	report := r.RenewDue(ctx)
 	for _, err := range report.Failed {
-		log.Printf("ERROR: role certificate renewal: %v (platform logins fail once the current certificate expires)", err)
+		log.Printf("ERROR: role certificate renewal: %v (%s)", err, renewalConsequence(err))
 	}
 	if report.Renewed > 0 {
 		log.Printf("role certificate renewal: renewed %d project(s)", report.Renewed)

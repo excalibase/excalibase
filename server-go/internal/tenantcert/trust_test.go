@@ -117,3 +117,44 @@ func TestLongLivedCAHoldsNoKeyAndRefusesABrokenAuthority(t *testing.T) {
 		}
 	}
 }
+
+// A replica's copy is left alone only when it is of this very authority and lasts (EXC-1600).
+func TestVouches(t *testing.T) {
+	now := time.Now()
+	ca := cnpgStyleCA(t)
+	lasting, err := LongLivedCA(ca, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameNameOtherKey := cnpgStyleCA(t)
+	foreign, err := LongLivedCA(sameNameOtherKey, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	garbled := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")})
+	for name, c := range map[string]struct {
+		kept []byte
+		ca   CA
+		at   time.Time
+		want bool
+		err  error
+	}{
+		"the lasting copy": {lasting, ca, now, true, nil},
+		"the lasting copy after the operator renewed": {lasting, renewed(t, ca, now), now, true, nil},
+		"the lasting copy in its ninth year":          {lasting, ca, now.AddDate(TrustYears-1, 0, -1), true, nil},
+		"the lasting copy in its last year":           {lasting, ca, now.AddDate(TrustYears-1, 0, 1), false, nil},
+		"the operator's own certificate":              {renewed(t, ca, now).CertPEM, ca, now, false, nil},
+		"a copy of another key under the same name":   {foreign, ca, now, false, nil},
+		"nothing":                       {nil, ca, now, false, nil},
+		"a copy that cannot be read":    {garbled, ca, now, false, nil},
+		"an authority without a key":    {lasting, CA{CertPEM: ca.CertPEM}, now, false, ErrInvalidCA},
+		"an authority with another key": {lasting, CA{CertPEM: ca.CertPEM, KeyPEM: sameNameOtherKey.KeyPEM}, now, false, ErrInvalidCA},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Vouches(c.kept, c.ca, c.at)
+			if got != c.want || !errors.Is(err, c.err) {
+				t.Errorf("Vouches = %v, %v, want %v, %v", got, err, c.want, c.err)
+			}
+		})
+	}
+}
