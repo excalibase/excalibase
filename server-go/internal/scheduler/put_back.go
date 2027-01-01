@@ -37,3 +37,17 @@ func (w *Worker) putBack(ctx context.Context, r pendingRow, cause error) {
 		w.logger.Printf("scheduler: put back %s: %v", r.ID, err)
 	}
 }
+
+// holdFunction puts every due task of a function whose record cannot be read back at once (EXC-1389), so they
+// wait together instead of filling round after round ahead of the project's other tasks.
+func (w *Worker) holdFunction(ctx context.Context, moduleName string) {
+	ctx, cancel := outcomeContext(ctx)
+	defer cancel()
+	if _, err := w.db.ExecContext(ctx, `
+		UPDATE excalibase.excalibase_scheduled_functions
+		   SET last_error = $3, scheduled_for = now() + ($4::int * interval '1 second')
+		 WHERE project_id = $1 AND module_name = $2 AND status = 'pending' AND scheduled_for <= now()
+	`, w.projectID, moduleName, waitingForPlatform, notJudgedDelaySeconds); err != nil {
+		w.logger.Printf("scheduler: hold the tasks of %s, function %q: %v", w.projectID, moduleName, err)
+	}
+}
