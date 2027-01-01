@@ -118,40 +118,93 @@ func TestTwoBoundAddsAtOnceGiveOneDatabase(t *testing.T) {
 	}
 }
 
-// A project Studio made whose first build failed after a second database was added: the placeholder is back, but the
-// project still holds a database, so a token limited to it adds no other.
+// placeholderBesideADatabase is a project Studio made whose first build failed after a second database was added:
+// the placeholder is back, and the project still holds a database.
+func placeholderBesideADatabase(t *testing.T) (f *containerAddFixture, placeholder, container string) {
+	t.Helper()
+	f = newContainerAddFixture(t, domain.OrgRoleAdmin)
+	*f.mirror = true
+	made, err := f.adder.CreateBareProject(context.Background(), containerOrg, containerUser, "Shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := f.projects.ProjectForDatabase(context.Background(), made.ProjectID)
+	if err != nil || project == nil {
+		t.Fatalf("the project made like Studio has no container: %v", err)
+	}
+	if w := f.post(project.ID, addPostgresBody, "respond-async"); w.Code != http.StatusAccepted || len(f.builds) != 1 {
+		t.Fatalf("first database without waiting: %d %s", w.Code, w.Body)
+	}
+	// The Postgres store reads the placeholder from its row, which is being built now; the fake is told so.
+	f.projects.Hold(made.ProjectID, project.ID, false)
+	if w := f.post(project.ID, `{"projectName":"beta","databaseType":"POSTGRESQL","postgresVersion":"17"}`, ""); w.Code != http.StatusOK {
+		t.Fatalf("a second, named database meanwhile: %d %s", w.Code, w.Body)
+	}
+	f.mock.CRDError = errors.New("the cluster refused it")
+	f.builds[0]()
+	f.mock.CRDError = nil
+	f.projects.Hold(made.ProjectID, project.ID, true)
+	if row, _ := f.store.FindByProjectID(made.ProjectID); row == nil || !row.NoDatabase || row.Status != string(domain.StatusActive) {
+		t.Fatalf("after the failed first build the placeholder is %+v, want it back", row)
+	}
+	return f, made.ProjectID, project.ID
+}
+
+// The placeholder is back beside a database, so a token limited to the project adds no other.
 func TestABoundTokenCannotRefillAPlaceholderBesideADatabase(t *testing.T) {
+	f, placeholder, container := placeholderBesideADatabase(t)
+
+	w := f.asBoundToken(container, container)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "first database") {
+		t.Fatalf("a bound token beside a database: %d %s, want 403 naming the first database", w.Code, w.Body)
+	}
+	if row, _ := f.store.FindByProjectID(placeholder); row == nil || !row.NoDatabase {
+		t.Fatalf("a refused add filled the placeholder: %+v", row)
+	}
+}
+
+// The same through the placeholder's own database id, on the route that gives a project made without one its database.
+func TestABoundTokenCannotFillAPlaceholderBesideADatabaseByItsDatabaseID(t *testing.T) {
+	f, placeholder, _ := placeholderBesideADatabase(t)
+	f.router.Post("/api/provision/{projectId}/database", f.adder.AddDatabase)
+
+	for _, prefer := range []string{"", "respond-async"} {
+		if w := f.byDatabaseID(placeholder, prefer); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "first database") {
+			t.Fatalf("a token bound to the placeholder, prefer %q: %d %s, want 403 naming the first database", prefer, w.Code, w.Body)
+		}
+	}
+	if row, _ := f.store.FindByProjectID(placeholder); row == nil || !row.NoDatabase || len(f.builds) != 1 {
+		t.Fatalf("a refused add filled the placeholder: %+v, %d builds", row, len(f.builds))
+	}
+}
+
+// byDatabaseID posts the add with a token bound to the database id the path names.
+func (f *containerAddFixture) byDatabaseID(database, prefer string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/provision/"+database+"/database", strings.NewReader(addPostgresBody))
+	if prefer != "" {
+		req.Header.Set("Prefer", prefer)
+	}
+	ctx := auth.SetUser(req.Context(), &domain.User{ID: containerUser, Role: "user"})
+	ctx = auth.SetToken(ctx, &domain.AccessToken{UserID: containerUser, ProjectID: database, Scopes: "read,write"})
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req.WithContext(ctx))
+	return w
+}
+
+// A placeholder alone is the project's first database: a token bound to it still fills it by its database id.
+func TestABoundTokenFillsALonePlaceholderByItsDatabaseID(t *testing.T) {
 	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
 	*f.mirror = true
 	made, err := f.adder.CreateBareProject(context.Background(), containerOrg, containerUser, "Shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	container, err := f.projects.ProjectForDatabase(context.Background(), made.ProjectID)
-	if err != nil || container == nil {
-		t.Fatalf("the project made like Studio has no container: %v", err)
-	}
-	if w := f.post(container.ID, addPostgresBody, "respond-async"); w.Code != http.StatusAccepted || len(f.builds) != 1 {
-		t.Fatalf("first database without waiting: %d %s", w.Code, w.Body)
-	}
-	// The Postgres store reads the placeholder from its row, which is being built now; the fake is told so.
-	f.projects.Hold(made.ProjectID, container.ID, false)
-	if w := f.post(container.ID, `{"projectName":"beta","databaseType":"POSTGRESQL","postgresVersion":"17"}`, ""); w.Code != http.StatusOK {
-		t.Fatalf("a second, named database meanwhile: %d %s", w.Code, w.Body)
-	}
-	f.mock.CRDError = errors.New("the cluster refused it")
-	f.builds[0]()
-	f.mock.CRDError = nil
-	f.projects.Hold(made.ProjectID, container.ID, true)
-	if row, _ := f.store.FindByProjectID(made.ProjectID); row == nil || !row.NoDatabase || row.Status != string(domain.StatusActive) {
-		t.Fatalf("after the failed first build the placeholder is %+v, want it back", row)
-	}
+	f.router.Post("/api/provision/{projectId}/database", f.adder.AddDatabase)
 
-	w := f.asBoundToken(container.ID, container.ID)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "first database") {
-		t.Fatalf("a bound token beside a database: %d %s, want 403 naming the first database", w.Code, w.Body)
+	if w := f.byDatabaseID(made.ProjectID, ""); w.Code != http.StatusOK {
+		t.Fatalf("the first database by the placeholder's id: %d %s", w.Code, w.Body)
 	}
-	if row, _ := f.store.FindByProjectID(made.ProjectID); row == nil || !row.NoDatabase {
-		t.Fatalf("a refused add filled the placeholder: %+v", row)
+	if row, _ := f.store.FindByProjectID(made.ProjectID); row == nil || row.NoDatabase {
+		t.Fatalf("the placeholder after the add: %+v, want its database", row)
 	}
 }

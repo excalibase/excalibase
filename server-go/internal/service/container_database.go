@@ -146,8 +146,8 @@ func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, con
 	if err != nil {
 		return containerAdd{}, err
 	}
-	if held > 0 && firstDatabaseOnly(ctx) {
-		return containerAdd{}, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
+	if err := refuseBesideDatabase(ctx, container.ID, held); err != nil {
+		return containerAdd{}, err
 	}
 	if stub != "" {
 		if refuseStub {
@@ -344,6 +344,34 @@ func WithFirstDatabaseOnly(ctx context.Context) context.Context {
 func firstDatabaseOnly(ctx context.Context) bool {
 	only, _ := ctx.Value(firstOnlyKey{}).(bool)
 	return only
+}
+
+// refuseBesideDatabase is the one check of an add that may only be its project's first database, whichever route it
+// came by: a project that already holds a database refuses it.
+func refuseBesideDatabase(ctx context.Context, containerID string, held int) error {
+	if held > 0 && firstDatabaseOnly(ctx) {
+		return fmt.Errorf("container %s: %w", containerID, storage.ErrProjectHasDatabase)
+	}
+	return nil
+}
+
+// refuseBesideDatabaseOf is refuseBesideDatabase for an add named by its database row: the row's project is counted.
+func (s *ProvisioningService) refuseBesideDatabaseOf(ctx context.Context, databaseID string) error {
+	if !firstDatabaseOnly(ctx) || s.containers == nil {
+		return nil
+	}
+	container, err := s.containers.ProjectForDatabase(ctx, databaseID)
+	if err != nil {
+		return withDetail(ErrProjectStoreUnavailable, "read the project of %s: %v", databaseID, err)
+	}
+	if container == nil {
+		return nil
+	}
+	_, held, err := s.databasesOf(ctx, container.ID)
+	if err != nil {
+		return err
+	}
+	return refuseBesideDatabase(ctx, container.ID, held)
 }
 
 // errStubAppeared is an add that found a stub in the container only inside the transaction: a stub is

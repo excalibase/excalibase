@@ -56,10 +56,7 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 // AddToContainer reads the database settings as the legacy add reads them and builds the database in
 // the container. A caller that prefers not to wait is answered 202 once the database is PROVISIONING.
 func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project) {
-	ctx, bound := r.Context(), false
-	if token := auth.GetToken(ctx); token != nil && token.ProjectID != "" {
-		ctx, bound = service.WithFirstDatabaseOnly(ctx), true
-	}
+	ctx, bound := firstOnlyForBoundToken(r)
 	var req domain.ProvisioningRequest
 	statedTier, ok := decodeProvisioningRequest(w, r, &req)
 	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) {
@@ -89,6 +86,16 @@ func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, shownOnce(r.Context(), resp, req.OwnerPassword))
+}
+
+// firstOnlyForBoundToken marks the add of a token limited to one project as one that may only be the project's first
+// database, on either route that adds one.
+func firstOnlyForBoundToken(r *http.Request) (context.Context, bool) {
+	ctx := r.Context()
+	if token := auth.GetToken(ctx); token != nil && token.ProjectID != "" {
+		return service.WithFirstDatabaseOnly(ctx), true
+	}
+	return ctx, false
 }
 
 // writeContainerAddError answers a refused add; a token limited to one project that met a project already holding a
