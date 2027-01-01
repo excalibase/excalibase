@@ -31,39 +31,48 @@ func portRefusalText(t *testing.T, w *httptest.ResponseRecorder) string {
 	return body.Error
 }
 
+// portRefusalCase is one refusal of the service and the answer it must get.
+type portRefusalCase struct {
+	name       string
+	err        error
+	status     int
+	sentence   string
+	retryAfter bool
+}
+
+var portRefusalCases = []portRefusalCase{
+	{"suspended owner", fmt.Errorf("open: %w", orgguard.ErrOrgSuspended), http.StatusForbidden, orgguard.Message, false},
+	{"standing unreadable", fmt.Errorf("%w: read users: dial tcp 10.0.0.9:5432: refused", orgguard.ErrCheckUnavailable),
+		http.StatusServiceUnavailable, orgguard.ErrCheckUnavailable.Error(), true},
+	{"restore running", fmt.Errorf("project proj-abc: %w", service.ErrPortWaitsForRestore),
+		http.StatusServiceUnavailable, service.ErrPortWaitsForRestore.Error(), true},
+}
+
+// assertPortRefusal writes tc's error through write and checks the code, the sentence, that no internal detail
+// is shown, and whether the caller is told when to retry.
+func assertPortRefusal(t *testing.T, write func(http.ResponseWriter, error), tc portRefusalCase) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	write(w, tc.err)
+	if w.Code != tc.status {
+		t.Fatalf("status %d, want %d (%s)", w.Code, tc.status, w.Body.String())
+	}
+	if got := portRefusalText(t, w); got != tc.sentence {
+		t.Fatalf("sentence %q, want %q", got, tc.sentence)
+	}
+	if strings.Contains(w.Body.String(), "10.0.0.9") || strings.Contains(w.Body.String(), "proj-abc") {
+		t.Fatalf("internal detail in %s", w.Body.String())
+	}
+	if got := w.Header().Get(headerRetryAfter) != ""; got != tc.retryAfter {
+		t.Fatalf("Retry-After present %v, want %v", got, tc.retryAfter)
+	}
+}
+
 // A refusal of the service itself says what to do, with the code that fits it, on every port route.
 func TestAPortRefusedByTheServiceAnswersItsOwnCodeAndSentence(t *testing.T) {
-	cases := []struct {
-		name       string
-		err        error
-		status     int
-		sentence   string
-		retryAfter bool
-	}{
-		{"suspended owner", fmt.Errorf("open: %w", orgguard.ErrOrgSuspended), http.StatusForbidden, orgguard.Message, false},
-		{"standing unreadable", fmt.Errorf("%w: read users: dial tcp 10.0.0.9:5432: refused", orgguard.ErrCheckUnavailable),
-			http.StatusServiceUnavailable, orgguard.ErrCheckUnavailable.Error(), true},
-		{"restore running", fmt.Errorf("project proj-abc: %w", service.ErrPortWaitsForRestore),
-			http.StatusServiceUnavailable, service.ErrPortWaitsForRestore.Error(), true},
-	}
 	for route, write := range portErrorWriters {
-		for _, tc := range cases {
-			t.Run(route+"/"+tc.name, func(t *testing.T) {
-				w := httptest.NewRecorder()
-				write(w, tc.err)
-				if w.Code != tc.status {
-					t.Fatalf("status %d, want %d (%s)", w.Code, tc.status, w.Body.String())
-				}
-				if got := portRefusalText(t, w); got != tc.sentence {
-					t.Fatalf("sentence %q, want %q", got, tc.sentence)
-				}
-				if strings.Contains(w.Body.String(), "10.0.0.9") || strings.Contains(w.Body.String(), "proj-abc") {
-					t.Fatalf("internal detail in %s", w.Body.String())
-				}
-				if got := w.Header().Get(headerRetryAfter) != ""; got != tc.retryAfter {
-					t.Fatalf("Retry-After present %v, want %v", got, tc.retryAfter)
-				}
-			})
+		for _, tc := range portRefusalCases {
+			t.Run(route+"/"+tc.name, func(t *testing.T) { assertPortRefusal(t, write, tc) })
 		}
 	}
 }
