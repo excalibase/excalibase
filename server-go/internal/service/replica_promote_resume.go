@@ -132,6 +132,11 @@ func (s *ProvisioningService) settleMarkedPrimary(ctx context.Context, row *doma
 		return false
 	}
 	defer release()
+	_, releaseLifecycle, err := s.holdProject(ctx, row.ProjectID, OperationPromote, anyStatus)
+	if err != nil {
+		return false // busy: the next look does it
+	}
+	defer releaseLifecycle()
 	current, err := s.store.FindByProjectID(row.ProjectID)
 	if err != nil || current == nil || current.IsReadReplica() || current.CurrentStage != domain.StagePromoting {
 		return false

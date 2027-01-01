@@ -57,7 +57,7 @@ func TestMySQLBackupScheduleSweep_MovesOldProjectsToTheDailySchedule(t *testing.
 		}
 	}
 	mover := &recordingScheduleMover{failOn: "broken", already: map[string]bool{"done": true}}
-	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(AlwaysLeader{})).Sweep(context.Background())
+	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(AlwaysLeader{}), nil).Sweep(context.Background())
 
 	slices.Sort(mover.moved)
 	daily := "=" + config.DefaultBackupSchedule
@@ -79,14 +79,14 @@ func TestMySQLBackupScheduleSweep_OnlyTheLeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	mover := &recordingScheduleMover{}
-	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(neverLeader{})).Sweep(context.Background())
-	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(erroringLock{err: errors.New("down")})).Sweep(context.Background())
+	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(neverLeader{}), nil).Sweep(context.Background())
+	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(erroringLock{err: errors.New("down")}), nil).Sweep(context.Background())
 	if len(mover.moved) != 0 {
 		t.Errorf("a follower moved schedules: %v", mover.moved)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(AlwaysLeader{})).Run(ctx, time.Hour)
+	NewMySQLBackupScheduleSweep(mover, store, NewLeadership(AlwaysLeader{}), nil).Run(ctx, time.Hour)
 	if len(mover.moved) != 1 {
 		t.Errorf("Run did not sweep once before it stopped: %v", mover.moved)
 	}

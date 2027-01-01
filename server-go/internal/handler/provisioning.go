@@ -504,7 +504,7 @@ func (h *ProvisioningHandler) SetDeletionProtection(w http.ResponseWriter, r *ht
 			return
 		}
 		status := http.StatusBadRequest
-		if errors.Is(err, service.ErrScheduledForDeletion) || errors.Is(err, service.ErrDeletionBegun) || errors.Is(err, storage.ErrProjectStatusChanged) ||
+		if errors.Is(err, service.ErrScheduledForDeletion) || errors.Is(err, storage.ErrProjectStatusChanged) ||
 			errors.Is(err, storage.ErrProjectBusy) {
 			status = http.StatusConflict
 		}

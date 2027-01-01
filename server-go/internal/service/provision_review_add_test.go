@@ -103,7 +103,7 @@ func TestFailedAdd_ARowAlreadyStuckOnAFailedPurgeHeals(t *testing.T) {
 }
 
 // Writing back the row read before a long removal would undo whatever changed
-// meanwhile; switching deletion protection off takes no lease.
+// meanwhile. A click on the protection waits for its turn; a write that takes no lease does not.
 type holdingRemoval struct {
 	*failingExecCluster
 	entered, release chan struct{}
@@ -138,7 +138,12 @@ func TestRetryFailedRollbacks_DoesNotUndoAWriteMadeWhileItRan(t *testing.T) {
 	done := make(chan []string, 1)
 	go func() { done <- svc.RetryFailedRollbacks(context.Background()) }()
 	<-cluster.entered
-	if err := svc.SetDeletionProtection(created.ProjectID, false); err != nil {
+	if err := svc.SetDeletionProtection(created.ProjectID, false); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("the switch beside the removal: %v", err)
+	}
+	meanwhile, _ := store.FindByProjectID(created.ProjectID)
+	meanwhile.DeletionProtection = boolPtr(false)
+	if err := store.Update(meanwhile); err != nil {
 		t.Fatal(err)
 	}
 	close(cluster.release)
@@ -148,7 +153,7 @@ func TestRetryFailedRollbacks_DoesNotUndoAWriteMadeWhileItRan(t *testing.T) {
 
 	row, _ := store.FindByProjectID(created.ProjectID)
 	if isProtected(row) {
-		t.Fatal("the sweep undid the deletion protection switched off while it ran")
+		t.Fatal("the sweep undid a write made while it ran")
 	}
 	requireCleanRollback(t, row)
 }

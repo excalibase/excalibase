@@ -50,7 +50,7 @@ func (s *ProvisioningService) reconcileMySQLVersionOf(ctx context.Context, inst 
 			return fmt.Errorf("read what the servers run: %w", err)
 		}
 		if runs {
-			return s.recordMySQLRollout(inst.ProjectID, inst.MySQLVersion, version)
+			return s.recordMySQLRollout(ctx, inst.ProjectID, inst.MySQLVersion, version)
 		}
 	}
 	return nil

@@ -33,7 +33,7 @@ var (
 	ErrNotScheduledForDeletion = errors.New("project is not scheduled for deletion")
 	// ErrScheduledForDeletion is returned when a change is asked of a project
 	// in its deletion grace period.
-	ErrScheduledForDeletion = errors.New("project is scheduled for deletion; cancel the deletion first")
+	ErrScheduledForDeletion = errors.New("This project is being deleted. Cancel the delete first")
 	// ErrDeletionStopFailed means the project could not be stopped for its
 	// grace period, so it was not scheduled and nothing was deleted.
 	ErrDeletionStopFailed = errors.New("project could not be stopped for deletion")

@@ -81,8 +81,8 @@ func TestProtectingAProjectWhoseDeletionBeganIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, ErrScheduledForDeletion},
-		"being stopped for it": {stopsForDeletion(domain.StatusPausing), ErrDeletionBegun},
-		"stopped for it":       {stopsForDeletion(domain.StatusPaused), ErrDeletionBegun},
+		"being stopped for it": {stopsForDeletion(domain.StatusPausing), ErrScheduledForDeletion},
+		"stopped for it":       {stopsForDeletion(domain.StatusPaused), ErrScheduledForDeletion},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newGraceHarness(t)

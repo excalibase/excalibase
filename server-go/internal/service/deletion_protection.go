@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -15,9 +14,6 @@ const OperationDeletionProtection ProjectOperation = "deletion protection change
 
 // protectionLeaseLimit bounds taking the lease for that switch.
 const protectionLeaseLimit = 10 * time.Second
-
-// ErrDeletionBegun refuses protecting a project that is being stopped for its deletion.
-var ErrDeletionBegun = errors.New("the deletion of this project has begun, so it cannot be protected now; resume the project to keep it")
 
 // SetDeletionProtection switches whether the project may be deleted. A project
 // being restored takes it only once the restore has stopped, so that its owner
@@ -34,15 +30,12 @@ func (s *ProvisioningService) SetDeletionProtection(projectID string, enabled bo
 	case string(domain.StatusRestoring):
 		return s.protectStoppedRestore(projectID, enabled)
 	}
-	if enabled {
-		return s.protectFromDeletion(inst)
-	}
-	return s.writeDeletionProtection(inst, false)
+	return s.switchProtection(inst, enabled)
 }
 
-// protectFromDeletion writes under the project's lease: a pause or a delete that began before would write the row it
+// switchProtection writes under the project's lease: a pause or a delete that began before would write the row it
 // read over the protection.
-func (s *ProvisioningService) protectFromDeletion(seen *domain.DatabaseInstance) error {
+func (s *ProvisioningService) switchProtection(seen *domain.DatabaseInstance, enabled bool) error {
 	if err := refuseProtecting(seen); err != nil {
 		return err
 	}
@@ -56,7 +49,7 @@ func (s *ProvisioningService) protectFromDeletion(seen *domain.DatabaseInstance)
 	if err := refuseProtecting(inst); err != nil {
 		return err
 	}
-	return whileHeld(ctx, func() error { return s.writeDeletionProtection(inst, true) })
+	return whileHeld(ctx, func() error { return s.writeDeletionProtection(inst, enabled) })
 }
 
 // refuseProtecting names a deletion that has begun, or a restore that began since.
@@ -69,7 +62,7 @@ func refuseProtecting(inst *domain.DatabaseInstance) error {
 	case inst.Status == string(domain.StatusRestoring):
 		return fmt.Errorf("%w: project is being restored", storage.ErrProjectStatusChanged)
 	case deletionRecorded(inst):
-		return ErrDeletionBegun
+		return fmt.Errorf(namedFormat, ErrScheduledForDeletion, inst.ProjectID)
 	}
 	return nil
 }

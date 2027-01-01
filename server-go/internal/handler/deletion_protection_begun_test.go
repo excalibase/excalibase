@@ -49,8 +49,8 @@ func TestProtectingAProjectWhoseDeletionBeganAnswersConflict(t *testing.T) {
 	for name, c := range map[string]struct {
 		status, pauseReason, says string
 	}{
-		"scheduled for later":  {string(domain.StatusPendingDeletion), service.PauseReasonDeletion, "cancel the deletion first"},
-		"being stopped for it": {string(domain.StatusPausing), service.PauseReasonDeletion, "resume the project to keep it"},
+		"scheduled for later":  {string(domain.StatusPendingDeletion), service.PauseReasonDeletion, "Cancel the delete first"},
+		"being stopped for it": {string(domain.StatusPausing), service.PauseReasonDeletion, "Cancel the delete first"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, store, mock := fullRouter(t)

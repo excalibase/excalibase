@@ -753,7 +753,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store)
+	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store, a.claimer)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.

@@ -473,7 +473,7 @@ func (s *ProvisioningService) holdProject(ctx context.Context, projectID string,
 		return nil, nil, fmt.Errorf("claim project for %s: %w", op, err)
 	}
 	if !claimed {
-		return nil, nil, fmt.Errorf("%w (%s)", ErrProjectOperationRunning, projectID)
+		return nil, nil, s.refuseBusy(ctx, projectID)
 	}
 	inst, err := s.getInstanceBounded(ctx, projectID)
 	if err == nil {
@@ -490,6 +490,24 @@ func (s *ProvisioningService) holdProject(ctx context.Context, projectID string,
 		return nil, nil, err
 	}
 	return inst, release, nil
+}
+
+// busyRefusal is ErrProjectOperationRunning in words that say what the project is doing.
+type busyRefusal struct{ sentence string }
+
+func (b busyRefusal) Error() string { return b.sentence }
+func (busyRefusal) Unwrap() error   { return ErrProjectOperationRunning }
+
+// busyWith names the work a project's status shows; other holders leave none there.
+var busyWith = map[string]string{
+	string(domain.StatusPausing): "paused", string(domain.StatusRestoring): "restored", string(domain.StatusUpgrading): "upgraded",
+}
+
+func (s *ProvisioningService) refuseBusy(ctx context.Context, projectID string) error {
+	if inst, err := s.getInstanceBounded(ctx, projectID); err == nil && busyWith[inst.Status] != "" {
+		return busyRefusal{fmt.Sprintf("This project is being %s. Try again when it is done", busyWith[inst.Status])}
+	}
+	return fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
 }
 
 // ErrReplicaReadOnly refuses a change a read replica cannot take while it streams: it writes to the database, or

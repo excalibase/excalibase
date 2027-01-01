@@ -220,26 +220,29 @@ func TestADeleteRefusedByItsProtectionLeavesTheBillRunning(t *testing.T) {
 func TestTheProtectionIsNotTurnedOnOverARecordedDeletion(t *testing.T) {
 	store := testStore(t)
 	for _, status := range []domain.ProvisioningStage{domain.StatusPausing, domain.StatusPaused, domain.StatusPendingDeletion} {
-		t.Run(string(status), func(t *testing.T) {
-			row := lookedAt(t, store, "proj-recorded-"+strings.ToLower(strings.ReplaceAll(string(status), "_", "-")))
-			at := time.Now()
-			row.Status, row.PauseReason, row.DeletionScheduledAt = string(status), pauseReasonDeletion, &at
-			if err := store.Update(row); err != nil {
-				t.Fatal(err)
-			}
-			if err := protect(store, row.ProjectID); !errors.Is(err, storage.ErrProjectStatusChanged) || isOn(rowNow(t, store, row.ProjectID)) {
-				t.Fatalf("turned on: %v, protected %t; want it refused", err, isOn(rowNow(t, store, row.ProjectID)))
-			}
-			if err := store.WriteDeletionProtection(row.ProjectID, false, string(status)); err != nil {
-				t.Fatalf("turned off: %v", err)
-			}
-			row.Status, row.DeletionScheduledAt = string(domain.StatusPaused), nil
-			if err := store.Update(row); err != nil {
-				t.Fatal(err)
-			}
-			if err := protect(store, row.ProjectID); err != nil || !isOn(rowNow(t, store, row.ProjectID)) {
-				t.Fatalf("turned on after it was taken back: %v", err)
-			}
-		})
+		t.Run(string(status), func(t *testing.T) { recordedThenTakenBack(t, store, status) })
+	}
+}
+
+func recordedThenTakenBack(t *testing.T, store *Store, status domain.ProvisioningStage) {
+	t.Helper()
+	row := lookedAt(t, store, "proj-recorded-"+strings.ToLower(strings.ReplaceAll(string(status), "_", "-")))
+	at := time.Now()
+	row.Status, row.PauseReason, row.DeletionScheduledAt = string(status), pauseReasonDeletion, &at
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := protect(store, row.ProjectID); !errors.Is(err, storage.ErrProjectStatusChanged) || isOn(rowNow(t, store, row.ProjectID)) {
+		t.Fatalf("turned on: %v, protected %t; want it refused", err, isOn(rowNow(t, store, row.ProjectID)))
+	}
+	if err := store.WriteDeletionProtection(row.ProjectID, false, string(status)); err != nil {
+		t.Fatalf("turned off: %v", err)
+	}
+	row.Status, row.DeletionScheduledAt = string(domain.StatusPaused), nil
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := protect(store, row.ProjectID); err != nil || !isOn(rowNow(t, store, row.ProjectID)) {
+		t.Fatalf("turned on after it was taken back: %v", err)
 	}
 }
