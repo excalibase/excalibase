@@ -19,7 +19,7 @@ export function ChoiceList({ choices, kind, onKind }: Props) {
         const Icon = ICONS[value];
         const on = value === kind;
         return (
-          <div key={value} className={cn('relative flex items-start gap-3 rounded-[10px] p-3', on ? 'border-2 border-[#6946e6] bg-[#1a1730]' : 'border border-border-secondary bg-surface-card')}>
+          <div key={value} className={cn('relative flex items-start gap-3 rounded-[10px] p-3', on ? 'border-2 border-[#6946e6] bg-purple-50 dark:bg-[#1a1730]' : 'border border-border-secondary bg-surface-card')}>
             <input id={`add-${value}`} type="radio" name="service" value={value} checked={on} onChange={() => onKind(value)} className="relative z-10 mt-1" />
             <label htmlFor={`add-${value}`} className="flex flex-1 cursor-pointer flex-col gap-1 after:absolute after:inset-0">
               <span className="flex items-center gap-2 font-semibold"><Icon className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />{label}{mark && <>{' '}<BetaMark stage={mark.stage} /></>}</span>

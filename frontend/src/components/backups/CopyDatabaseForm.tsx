@@ -55,7 +55,7 @@ function CopyProgress({ job }: { readonly job: RestoreResult }) {
       <output data-testid="copy-result" className="block p-3 rounded-lg border text-sm bg-green-900/20 border-green-500/30 text-green-400">
         <p className="font-medium">The copy is ready.</p>
         {copyId && (
-          <Link to={`/project/${copyId}`} className="text-accent-primary hover:underline">
+          <Link to={`/project/${copyId}`} className="text-purple-400 hover:underline">
             Open the copy
           </Link>
         )}

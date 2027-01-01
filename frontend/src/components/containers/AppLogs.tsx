@@ -74,7 +74,7 @@ export function AppLogs({
           {readOnlyHint}
         </div>
       )}
-      <div className="bg-black/60 border border-border-primary rounded-lg p-3 max-h-96 overflow-auto font-mono text-xs">
+      <div className="bg-bg-tertiary dark:bg-black/60 border border-border-primary rounded-lg p-3 max-h-96 overflow-auto font-mono text-xs">
         {isFetched && !error && lines.length === 0 && (
           <p className="text-text-tertiary" data-testid="app-logs-empty">
             No output yet.

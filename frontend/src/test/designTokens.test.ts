@@ -35,7 +35,10 @@ describe('accent colours', () => {
   test('accent is #6946e6 and link/focus is #b9a4ff', () => {
     expect(tailwind).toMatch(/500: '#6946e6'/i);
     expect(tailwind).toMatch(/600: '#6946e6'/i);
-    expect(tailwind).toMatch(/400: '#b9a4ff'/i);
+    expect(tailwind).toContain("400: 'rgb(var(--purple-400) / <alpha-value>)'");
+    expect(block('.dark')).toMatch(/--purple-400:\s*185 164 255;/);
+    expect(block('.dark')).toMatch(/--purple-300:\s*201 185 255;/);
+    expect(block('.dark')).toMatch(/--accent-primary-hover:\s*185 164 255;/);
   });
   test.each([
     ['ok-text', '#7ee2a8'], ['warn-text', '#f0c674'], ['bad-text', '#ffb4b4'], ['bad-surface', '#241416'], ['ok-border', '#2f5a43'],
