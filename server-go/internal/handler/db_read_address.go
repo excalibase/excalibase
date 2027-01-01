@@ -161,7 +161,7 @@ func (h *DBReadAddressHandler) record(r *http.Request, projectID string, enabled
 }
 
 func writeDBReadAddressError(w http.ResponseWriter, projectID string, err error) {
-	if writeIfPoolBusy(w, err) {
+	if writeIfPoolBusy(w, err) || writeIfPortRefusal(w, err) {
 		return
 	}
 	switch {

@@ -300,8 +300,8 @@ func (s *DBEndpointService) SetPublic(ctx context.Context, projectID string, pub
 	if err := s.portStanding(ctx, projectID); err != nil {
 		return DBEndpointView{}, err
 	}
-	if domain.IsNotServable(inst.Status) {
-		return DBEndpointView{}, errors.New(domain.NotServableReason(inst.Status))
+	if err := notServableRefusal(inst.Status); err != nil {
+		return DBEndpointView{}, err
 	}
 	if err := s.requireChosenSources(ctx, projectID); err != nil {
 		return DBEndpointView{}, err
