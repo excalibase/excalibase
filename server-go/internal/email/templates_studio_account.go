@@ -63,13 +63,13 @@ const studioPasswordChangedText = `The password of your {{.ProductName}} account
 If this was not you, reset your password now with "Forgot password" on the sign-in page, and turn on two-step sign-in.
 `
 
-const studioEmailConfirmHTML = studioAccountHTMLOpen + `<p>Someone asked to move a {{.ProductName}} account to this address ({{.UserEmail}}).</p>
+const studioEmailConfirmHTML = studioAccountHTMLOpen + `<p>Someone asked to move an account on {{.ProductName}} to this address ({{.UserEmail}}).</p>
 <p><a href="{{.LinkURL}}">Confirm the new address</a> within {{.ExpiresMin}} minutes. The link works only while you are signed in as the account that asked.</p>
 <p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
 <p>If you did not ask for this, ignore this message. Do not open the link while signed in to an account of your own.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailConfirmText = `Someone asked to move a {{.ProductName}} account to this address ({{.UserEmail}}).
+const studioEmailConfirmText = `Someone asked to move an account on {{.ProductName}} to this address ({{.UserEmail}}).
 
 Confirm the new address within {{.ExpiresMin}} minutes. The link works only while you are signed in as the account that asked:
 {{.LinkURL}}
@@ -77,11 +77,11 @@ Confirm the new address within {{.ExpiresMin}} minutes. The link works only whil
 If you did not ask for this, ignore this message. Do not open the link while signed in to an account of your own.
 `
 
-const studioEmailTakenHTML = studioAccountHTMLOpen + `<p>Someone signed in to a {{.ProductName}} account asked to move it to {{.UserEmail}}, which already has an account.</p>
+const studioEmailTakenHTML = studioAccountHTMLOpen + `<p>Someone signed in to an account on {{.ProductName}} asked to move it to {{.UserEmail}}, which already has an account.</p>
 <p>Nothing changed. If this was not you, ignore this message.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailTakenText = `Someone signed in to a {{.ProductName}} account asked to move it to {{.UserEmail}}, which already has an account.
+const studioEmailTakenText = `Someone signed in to an account on {{.ProductName}} asked to move it to {{.UserEmail}}, which already has an account.
 
 Nothing changed. If this was not you, ignore this message.
 `
@@ -177,7 +177,9 @@ func BuildStudioEmailChangeConfirmEmail(d StudioAccountMailData) (Message, error
 
 // BuildStudioEmailTakenEmail tells an address that already has an account that a move to it was asked for.
 func BuildStudioEmailTakenEmail(d StudioAccountMailData) (Message, error) {
-	return buildStudioAccountMail(d, false, studioEmailTakenHTML, studioEmailTakenText, func(product string) string { return "Someone tried to move a " + product + " account to this address" }, "studio_email_change_taken")
+	return buildStudioAccountMail(d, false, studioEmailTakenHTML, studioEmailTakenText, func(product string) string {
+		return "Someone tried to move an account on " + product + " to this address"
+	}, "studio_email_change_taken")
 }
 
 // BuildStudioEmailChangedEmail tells the old address the account moved, with the link that undoes it.

@@ -439,22 +439,23 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 }
 
 // PurgeBackups retries the backup deletion of a project whose deprovision
-// left it in BACKUPS_PENDING_DELETE. 409 for a live project, 404 when the
-// row is gone (nothing left to retry), 503 when no purger is wired.
+// left it in BACKUPS_PENDING_DELETE and then finishes the deprovision. 409 for
+// a live or busy project, 404 when the row is gone (nothing left to retry),
+// 503 when no purger is wired.
 func (h *ProvisioningHandler) PurgeBackups(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	deleted, err := h.svc.PurgeBackups(r.Context(), projectID)
 	switch {
-	case writeIfCountFailed(w, err):
+	case writeIfPoolBusy(w, err):
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, safeError(err), http.StatusNotFound)
-	case errors.Is(err, service.ErrBackupsNotPendingDelete):
+	case errors.Is(err, service.ErrBackupsNotPendingDelete), errors.Is(err, service.ErrProjectOperationRunning):
 		httpError(w, safeError(err), http.StatusConflict)
 	case errors.Is(err, service.ErrBackupPurgeNotConfigured):
 		httpError(w, safeError(err), http.StatusServiceUnavailable)
 	case err != nil:
 		log.Printf("action=purge_backups project=%s status=failed err=%v", projectID, err)
-		httpError(w, "backup purge failed; project stays pending, retry later", http.StatusInternalServerError)
+		httpError(w, "the purge did not finish; the project stays and the rest is tried again later", http.StatusInternalServerError)
 	default:
 		writeJSON(w, map[string]interface{}{"projectId": projectID, "status": "purged", "deletedObjects": deleted})
 	}

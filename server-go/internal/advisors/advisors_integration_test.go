@@ -46,6 +46,8 @@ ANALYZE;
 -- Platform schemas carry the same problems and are never reported.
 CREATE SCHEMA excalibase;
 CREATE TABLE excalibase.jobs (x int);
+CREATE SCHEMA excalibase_claim;
+CREATE TABLE excalibase_claim.jobs (x int);
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (id bigserial PRIMARY KEY, org_id bigint REFERENCES auth.users (id));`
 
@@ -74,7 +76,9 @@ CREATE INDEX events_v ON events (v);
 INSERT INTO events SELECT g, g % 100 FROM generate_series(1, 2000) g;
 ANALYZE;
 CREATE SCHEMA excalibase;
-CREATE TABLE excalibase.jobs (x int);`
+CREATE TABLE excalibase.jobs (x int);
+CREATE SCHEMA excalibase_claim;
+CREATE TABLE excalibase_claim.jobs (x int);`
 
 const readsCleanPostgres = `
 SET enable_seqscan = off;

@@ -1,9 +1,10 @@
 # Previews of container apps (EXC-660)
 
 A preview runs a pull request's code as a small container of its own, at its own link, so a change can be tried before
-it is merged. It is off by default: the server answers 404 on every route below until `FEATURE_APPPREVIEWS=true`. The
-flag needs `FEATURE_APPGITBUILDS` too, because a preview is built from the app's connected repository. An install with
-no apps domain (`APP_DOMAIN`) has nowhere to serve a preview, so previews stay off there.
+it is merged. Previews are on where git builds of apps are set up, because a preview is built from the app's
+connected repository (see [`OPERATOR.md`](../OPERATOR.md) section 6.5f for the settings), and the apps have a domain
+(`APP_DOMAIN`). Without git builds the server answers 404 on every route below; an install with no apps domain has
+nowhere to serve a preview, so previews stay off there and the server logs it at start.
 
 Previews work on Kubernetes and on a single Docker or Podman host, with the same limits, links and removal. On Kubernetes
 the network rules below need Cilium; on a single host a preview runs on a network of its own, apart from the project's

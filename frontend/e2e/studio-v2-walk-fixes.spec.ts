@@ -124,9 +124,9 @@ for (const [device, size] of [['desktop', { width: 1366, height: 850 }], ['phone
       await shot(page, 'u9-editor');
       const editor = page.getByTestId('sql-editor').locator('.cm-content');
       await editor.click();
-      await page.keyboard.press('Control+A');
+      await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.type('create table notes (id int, body text)');
-      await page.keyboard.press('Control+Enter');
+      await page.keyboard.press('ControlOrMeta+Enter');
       await expect(page.getByTestId('query-results')).toBeAttached();
       await page.waitForTimeout(800);
       await shot(page, 'u8-u10-after-run');

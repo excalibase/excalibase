@@ -15,7 +15,7 @@ import (
 // The project a customer reads carries nothing of how the platform names or runs it (EXC-1070).
 func platformNamedProject() *domain.DatabaseInstance {
 	inst := &domain.DatabaseInstance{
-		ProjectID: "proj-1", OrgID: "org1", Status: "ACTIVE", Namespace: "44fe42c7aafbf58eb37804ad53fda36b-prj-l4zmf4aqjiuu",
+		ProjectID: "proj-1", OrgID: "org1", Status: "ACTIVE", Namespace: "0123456789abcdef0123456789abcdef-prj-test00000001",
 		DeploymentMode: domain.ModeK8s, StorageClass: "excalibase-tenant",
 	}
 	inst.Infra = domain.NewInfraNames("proj-1")
@@ -65,7 +65,7 @@ func assertNoPlatformNames(t *testing.T, who string, got map[string]any) {
 		}
 	}
 	raw, _ := json.Marshal(got)
-	for _, leaked := range []string{"prj-l4zmf4aqjiuu", "excalibase-tenant", "ClusterName", "VaultKey"} {
+	for _, leaked := range []string{"prj-test00000001", "excalibase-tenant", "ClusterName", "VaultKey"} {
 		if strings.Contains(string(raw), leaked) {
 			t.Errorf("%s: %q is in the answer: %s", who, leaked, raw)
 		}

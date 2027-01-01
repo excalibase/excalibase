@@ -70,7 +70,9 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
   const postgres = !noDatabase && !mysql;
   // The cards that read the database only answer "being restored" then; the notice above the page says what is true.
   const interrupted = isRestoreInterrupted(project);
-  const endpoint = useProjectEndpoint(noDatabase ? undefined : project.projectId);
+  // Every read and change of these cards is refused until the deletion is cancelled; the danger zone says that once.
+  const leaving = project.status === 'PENDING_DELETION';
+  const endpoint = useProjectEndpoint(noDatabase || leaving ? undefined : project.projectId);
   const id = project.projectId;
   return (
     <ProjectPage testId="settings-page" title="Settings" description="Connection, backups, upgrades and deleting this project.">
@@ -80,16 +82,16 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
         {noDatabase && (
           !isAddingDatabase(project) && <p className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary" data-testid="settings-no-database">
             This project has no database, so it has no connection details, public port, backups or database settings.{' '}
-            {project.canAddDatabase && <Link to={`/project/${id}/database/add`} className="text-accent-primary-hover underline">Add a database</Link>}
+            {project.canAddDatabase && !leaving && <Link to={`/project/${id}/database/add`} className="text-accent-primary-hover underline">Add a database</Link>}
           </p>
         )}
         {isAddingDatabase(project) && <DatabaseBeingAdded />}
-        <RoleHidden projectId={id} admin={noDatabase ? undefined : 'Connection details'}
-          developer={noDatabase ? 'Allowed origins' : 'The public port, the read-only address and allowed origins'} />
-        {postgres && (
+        {!leaving && <RoleHidden projectId={id} admin={noDatabase ? undefined : 'Connection details'}
+          developer={noDatabase ? 'Allowed origins' : 'The public port, the read-only address and allowed origins'} />}
+        {postgres && !leaving && (
           <PageSection id="settings-connect" title="Connect to your project" testId="connect-section"><ConnectSnippets projectId={id} /></PageSection>
         )}
-        {!noDatabase && !interrupted && (
+        {!noDatabase && !interrupted && !leaving && (
           <>
             <ConnectionStrings projectId={id} documentDb={postgres && project.documentDb === true} endpoint={endpoint.data} />
             <PublicPortCard projectId={id} status={project.status} />
@@ -97,14 +99,18 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
             {postgres && <div className="empty:hidden"><ReadReplicasCard projectId={id} /></div>}
           </>
         )}
-        <AppNetworkSection projectId={id} status={project.status} />
-        <SharedVariablesSection projectId={id} />
-        <CorsOriginsCard projectId={id} />
+        {!leaving && (
+          <>
+            <AppNetworkSection projectId={id} status={project.status} />
+            <SharedVariablesSection projectId={id} />
+            <CorsOriginsCard projectId={id} />
+          </>
+        )}
         <ProjectFactsCard project={project} />
         {!noDatabase && (
           <>
             <BackupConfigCard project={project} />
-            {!interrupted && (
+            {!interrupted && !leaving && (
               <>
                 <MinorUpgradeCard project={project} />
                 {maintenanceupdates && postgres && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}

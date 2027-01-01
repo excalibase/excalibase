@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Clock, RotateCcw } from 'lucide-react';
 import {
   useRestoreFromBackup,
@@ -11,10 +11,13 @@ import {
 } from '../../hooks/useProvisioning';
 import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
+import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
-import { formatInstant } from '../../utils/instant';
+import { formatInstant, parseInstant, withLocalTimes } from '../../utils/instant';
+import { useSdkKeys, type SdkKey } from '../../api/sdkKeys';
 import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
 import { shownBackupId } from '../../utils/backupName';
+import { NotRunningNote, notRunningSentence, type ProjectState } from './NotRunningNote';
 
 type RestoreTone = 'pending' | 'ok' | 'error';
 
@@ -53,10 +56,10 @@ function describeRestore(result: RestoreResult): { tone: RestoreTone; message: s
         message: inPlace ? "Restore completed. This project's data has been restored." : 'Restore completed. The new project is ready.',
       };
     case 'FAILED':
-      return { tone: 'error', message: `The restore failed: ${result.failureReason || 'no reason was recorded.'}` };
+      return { tone: 'error', message: `The restore failed: ${withLocalTimes(result.failureReason || 'no reason was recorded.')}` };
     default:
       return result.failureReason
-        ? { tone: 'error', message: `The restore failed: ${result.failureReason}` }
+        ? { tone: 'error', message: `The restore failed: ${withLocalTimes(result.failureReason)}` }
         : { tone: 'ok', message: result.message || 'Restore started.' };
   }
 }
@@ -106,9 +109,11 @@ interface ModeChoiceProps {
   readonly mode: RestoreMode;
   readonly room: ProjectRoom;
   readonly onChange: (mode: RestoreMode) => void;
+  // Said under "This project".
+  readonly inPlaceNote?: ReactNode;
 }
 
-function ModeChoice({ mode, room, onChange }: ModeChoiceProps) {
+function ModeChoice({ mode, room, onChange, inPlaceNote }: ModeChoiceProps) {
   const option = (value: RestoreMode, label: string, hint: string) => (
     <label className="flex items-start gap-2 text-sm text-text-primary cursor-pointer">
       <input type="radio" name="restore-mode" value={value} checked={mode === value} onChange={() => onChange(value)} className="mt-1" />
@@ -122,6 +127,7 @@ function ModeChoice({ mode, room, onChange }: ModeChoiceProps) {
     <fieldset className="space-y-2">
       <legend className="text-xs text-text-secondary mb-1">Restore into</legend>
       {option('in_place', 'This project', IN_PLACE_HINT)}
+      {inPlaceNote}
       {option('new_project', 'A new project', `${NEW_PROJECT_HINT} ${newProjectRoom(room)}`)}
     </fieldset>
   );
@@ -144,6 +150,7 @@ interface RestoreFormProps {
   readonly projectId: string;
   // A MySQL project restores to a time inside its backup window only (ADR 0041).
   readonly engine?: 'mysql';
+  readonly documentDb?: boolean;
   readonly restoreWindow?: RestoreWindow;
   // Where the choice starts; a new project unless said otherwise.
   readonly initialMode?: RestoreMode;
@@ -151,10 +158,14 @@ interface RestoreFormProps {
   readonly confirmName?: string;
   // Restore from this backup rather than the latest or a time.
   readonly backupId?: string;
+  // When that backup was taken.
+  readonly backupAt?: string;
   // The newest completed backup; null when there is none, undefined while that is not known yet.
   readonly latestBackup?: LatestBackup | null;
   // The project's restore was interrupted: one started from this form is over, whatever its job still says.
   readonly interrupted?: boolean;
+  // How the project stands now: one that does not run cannot be replaced.
+  readonly project?: ProjectState;
 }
 
 // Says, before the click, which backup the restore goes back to.
@@ -197,13 +208,12 @@ function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
 }
 
 interface TargetTimeProps {
-  readonly value: string;
-  readonly onChange: (value: string) => void;
+  readonly time: ReturnType<typeof useTypedDate>;
   readonly mysql: boolean;
   readonly window?: RestoreWindow;
 }
 
-function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
+function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
   const bounds = mysql && window ? { min: toLocalInput(window.earliest), max: toLocalInput(window.latest) } : {};
   return (
     <div>
@@ -215,21 +225,55 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
         id="restore-target-time"
         type="datetime-local"
         step={1}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        {...time.field}
         className={inputClass}
         {...bounds}
       />
-      {value.trim() !== '' && !mysql && <p className="text-xs text-accent-primary mt-1">Point-in-Time Recovery mode enabled</p>}
+      {time.problem && <p id={time.problemId} role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
+      {time.value !== '' && !mysql && !time.wrong && <p className="text-xs text-accent-primary-hover mt-1">Point-in-Time Recovery mode enabled</p>}
     </div>
   );
 }
 
+// How many API keys go is said once the list is read and every time in it and the restore point are known. A
+// restore to `during`, a backup named by its start, brings back what came in until its end: some of them may stay.
+function keysSentence(keys: readonly SdkKey[] | undefined, restorePoint: string | undefined, during: boolean): string {
+  const point = parseInstant(restorePoint);
+  if (!keys || Number.isNaN(point) || keys.some((key) => Number.isNaN(parseInstant(key.createdAt)))) return 'API keys made after the restore point are gone.';
+  const lost = keys.filter((key) => parseInstant(key.createdAt) > point).length;
+  if (lost === 0) return 'No API key was made after the restore point, so none is lost.';
+  const upTo = during ? 'Up to ' : '';
+  return lost === 1 ? `${upTo}1 API key made after the restore point is gone.` : `${upTo}${lost} API keys made after the restore point are gone.`;
+}
+
+// The time a restore goes back to, read while the box is drawn. A browser can hand over a year of more than four
+// digits while somebody types; that is no time, so none is known and the box stays as it is.
+function restorePointOf(typed: string, latest: string | undefined): string | undefined {
+  try {
+    return toZonedInstant(typed) ?? latest;
+  } catch {
+    return undefined;
+  }
+}
+
+interface GoesBackProps {
+  readonly projectId: string;
+  readonly restorePoint?: string;
+  // The restore point is a backup's start, and what came in while it ran comes back too.
+  readonly during: boolean;
+  // The switches of realtime are in the database, so they go back with it. MySQL has none, and a DocumentDB
+  // project's live collections are kept outside the database: no restore changes them.
+  readonly realtime: boolean;
+}
+
 // What a restore of this project takes back to the restore point, and what it does not (EXC-1292).
-function GoesBackNote() {
+function GoesBackNote({ projectId, restorePoint, during, realtime }: GoesBackProps) {
+  const list = useSdkKeys(projectId, { anew: true });
+  // A list from before this box opened may miss a key made since, so it claims nothing.
+  const keys = list.isSuccess && list.isFetchedAfterMount ? list.data : undefined;
   return (
     <div data-testid="restore-goes-back" className="text-sm text-text-secondary space-y-1">
-      <p>API keys made after the restore point are gone.</p>
+      <p className="text-text-primary">{keysSentence(keys, restorePoint, during)}{realtime && ' Realtime is on for the tables it was on for then.'}</p>
       <p>Everyone using your app signs in again, and users deleted or passwords changed since the restore point come back as they were.</p>
       <p>Whether a user can sign in, and database logins you made with SQL, are as they were then too.</p>
       <p>API keys you revoked stay revoked.</p>
@@ -240,13 +284,14 @@ function GoesBackNote() {
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup, interrupted = false }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, documentDb = false, restoreWindow, initialMode = 'new_project', confirmName, backupId, backupAt, latestBackup, interrupted = false, project }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
   const [mode, setMode] = useState<RestoreMode>(initialMode);
   const [typedName, setTypedName] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
-  const [targetTime, setTargetTime] = useState('');
+  const time = useTypedDate();
+  const targetTime = time.value;
   const [confirmed, setConfirmed] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
 
@@ -259,14 +304,15 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
   const restoreJob = useRestoreJob(projectId, startedJobId);
   const result = restoreJob.data ?? restore.data;
   const running = restore.isPending || result?.status === RESTORE_RUNNING;
-  const isPitr = !backupId && targetTime.trim() !== '';
+  // A time that is only half typed is still a time: it never stands for the latest backup.
+  const isPitr = !backupId && (time.half || targetTime !== '');
   const inPlace = mode === 'in_place';
   const room = useProjectRoom(projectId);
   const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
   const nothingToGoBackTo = leftToLatest && latestBackup === null;
-  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.wrong && !(inPlace && notRunningSentence(project));
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -275,13 +321,12 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
 
   function submit() {
     setRefusal(null);
-    // datetime-local only yields a valid local time or ''.
     const at = backupId ? undefined : toZonedInstant(targetTime);
     const base: RestoreRequest = inPlace ? { mode: 'in_place', confirmReplace: true, targetTime: at } : { newProjectName, targetTime: at };
     const request: RestoreRequest = backupId ? { ...base, backupId } : base;
     restore.mutate(request, {
       onError: (e: unknown) =>
-        setRefusal({ message: serverErrorMessage(e, 'The restore was not started'), code: serverErrorCode(e) }),
+        setRefusal({ message: withLocalTimes(serverErrorMessage(e, 'The restore was not started')), code: serverErrorCode(e) }),
     });
   }
 
@@ -295,7 +340,8 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
       {!backupId && <TimeNote mysql={mysql} window={restoreWindow} />}
 
       <div className="space-y-4">
-        <ModeChoice mode={mode} room={room} onChange={chooseMode} />
+        <ModeChoice mode={mode} room={room} onChange={chooseMode}
+          inPlaceNote={project && notRunningSentence(project) && <NotRunningNote projectId={projectId} project={project} />} />
 
         {!inPlace && (
           <div>
@@ -310,7 +356,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
           </div>
         )}
 
-        {!backupId && <TargetTimeField value={targetTime} onChange={setTargetTime} mysql={mysql} window={restoreWindow} />}
+        {!backupId && <TargetTimeField time={time} mysql={mysql} window={restoreWindow} />}
         {leftToLatest && latestBackup !== undefined && <LatestBackupNote latest={latestBackup} inPlace={inPlace} />}
 
         {inPlace && confirmName !== undefined && (
@@ -335,7 +381,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
         )}
       </div>
 
-      {inPlace && <GoesBackNote />}
+      {inPlace && <GoesBackNote projectId={projectId} realtime={!mysql && !documentDb} during={!mysql && Boolean(backupId)} restorePoint={backupId ? backupAt : restorePointOf(targetTime, isPitr ? undefined : latestBackup?.at)} />}
 
       {inPlace && (
         <p className="text-sm text-text-secondary">

@@ -29,6 +29,10 @@ type R2Config struct {
 	// use. A single host's store is reachable from provisioning only by its
 	// internal name (EXC-578).
 	InternalEndpoint string
+	// Retryer makes what decides another try of a failed call; nil keeps the
+	// SDK's own. Tests hand one in that does not pause. Nothing reads it from
+	// configuration.
+	Retryer func() aws.Retryer
 }
 
 // R2Client wraps the S3 SDK against an R2 endpoint. The presign client
@@ -69,6 +73,9 @@ func NewR2Client(cfg R2Config) (*R2Client, error) {
 		return s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 			o.BaseEndpoint = aws.String(endpoint)
 			o.UsePathStyle = true
+			if cfg.Retryer != nil {
+				o.Retryer = cfg.Retryer()
+			}
 		})
 	}
 	signing := clientFor(cfg.Endpoint)

@@ -38,6 +38,7 @@ type fakeStore struct {
 	// onHoldings runs as one happens, to change the world between the pass's check and the pause's.
 	holdingsReads int
 	onHoldings    func()
+	stopped       map[string]bool
 }
 
 func newFakeStore(events *[]string, orgs ...OrgState) *fakeStore {
@@ -101,7 +102,7 @@ func (f *fakeStore) Holdings(_ context.Context, orgID string) (Holdings, error) 
 	if f.onHoldings != nil {
 		f.onHoldings()
 	}
-	return f.holdings[orgID], nil
+	return without(f.holdings[orgID], f.stopped), nil
 }
 
 func (f *fakeStore) RecordPause(_ context.Context, orgID string, row Paused) error {
@@ -122,17 +123,10 @@ func (f *fakeStore) Paused(_ context.Context, orgID string) ([]Paused, error) {
 
 func (f *fakeStore) PurgeOrphans(context.Context) error { return nil }
 
-func (f *fakeStore) pausedIDs(orgID string) []string {
-	var ids []string
-	for _, row := range f.paused[orgID] {
-		ids = append(ids, row.ServiceID)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
 type fakeWorkloads struct {
-	events    *[]string
+	events *[]string
+	// stopped names what a pause has stopped; the store reserves nothing for it any more.
+	stopped   map[string]bool
 	pauseErr  map[string]error
 	resumeErr map[string]error
 	// onPause runs as a service's pause begins, before the check under its lease.
@@ -147,7 +141,9 @@ func (w *fakeWorkloads) Pause(_ context.Context, row Paused, admitted func() err
 		return err
 	}
 	*w.events = append(*w.events, "pause "+row.ServiceID)
-	return w.pauseErr[row.ServiceID]
+	err := w.pauseErr[row.ServiceID]
+	w.stopped[row.ServiceID] = err == nil
+	return err
 }
 
 func (w *fakeWorkloads) Resume(_ context.Context, row Paused) error {
@@ -172,7 +168,8 @@ type rig struct {
 func newRig(orgs ...OrgState) *rig {
 	events := &[]string{}
 	store := newFakeStore(events, orgs...)
-	work := &fakeWorkloads{events: events}
+	work := &fakeWorkloads{events: events, stopped: map[string]bool{}}
+	store.stopped = work.stopped
 	return &rig{store: store, work: work, enforcer: New(store, work, freeAllowance, grace), events: events}
 }
 
@@ -315,9 +312,10 @@ func TestWhileAFailedServiceWaitsOutItsBackoffTheOlderOnesStayRunning(t *testing
 func TestAServiceStuckAtTheLongestBackoffIsSkippedSoItCannotBlockTheOthersForever(t *testing.T) {
 	before := testutil.ToFloat64(metrics.CreditMeterEvents(metrics.CreditMeterPauseStuck))
 	r := newRig(zeroOrg(at(-grace)))
-	r.store.holdings["org-1"] = holding(1500, 1536,
+	// The stuck one alone is above the allowance, so it is still due once the older one has stopped.
+	r.store.holdings["org-1"] = holding(2000, 2048,
 		service(KindApp, "old", 500, 512, 2*time.Hour),
-		service(KindApp, "new", 1000, 1024, time.Hour))
+		service(KindApp, "new", 1500, 1536, time.Hour))
 	r.work.pauseErr = map[string]error{"new": errors.New("pods remain")}
 	for failures := 0; failures < 8; failures++ {
 		_ = r.enforcer.Pass(context.Background())

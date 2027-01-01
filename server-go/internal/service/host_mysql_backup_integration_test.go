@@ -71,7 +71,8 @@ func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
 		t.Fatalf("first backup: %v", err)
 	}
 	execAll(ctx, t, db, insertNotes(50))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	execAll(ctx, t, db, insertNotes(50))
@@ -155,7 +156,8 @@ func TestHostMySQLShippedBinlogsReachPastTheLastBackup(t *testing.T) {
 		t.Fatalf("backup: %v", err)
 	}
 	execAll(ctx, t, db, insertNotes(50))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	execAll(ctx, t, db, insertNotes(25))
@@ -188,6 +190,105 @@ func TestHostMySQLShippedBinlogsReachPastTheLastBackup(t *testing.T) {
 	if err := adapter.CheckRestoreTarget(ctx, inst, domain.RestoreRequest{TargetTime: late}); err == nil {
 		t.Fatal("a point after the last ship was accepted")
 	}
+}
+
+// A time shortly after a backup is restored from the one before it, rows as they were then, to a new project and in
+// place.
+//
+// Run: go test -tags=integration ./internal/service/ -run TestHostMySQLTimeNearABackup -v
+func TestHostMySQLTimeNearABackupIsRestoredFromTheOneBefore(t *testing.T) {
+	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
+	if err != nil {
+		t.Fatalf("no docker daemon available: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	suffix := time.Now().UnixNano() % 1_000_000
+	source, restoredID := fmt.Sprintf("it-mns-%d", suffix), fmt.Sprintf("it-mnc-%d", suffix)
+	mysqlProv := provisioner.NewDockerMySQLProvisioner(docker)
+	plan := config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1}
+	for _, project := range []string{source, restoredID} {
+		t.Cleanup(func() { _ = mysqlProv.RemoveData(context.Background(), project) })
+	}
+	result, err := mysqlProv.Provision(ctx, domain.ProvisioningRequest{ProjectName: source, DBType: domain.MySQL, DatabaseName: "shop"}, plan, func(domain.ProvisioningStage) {})
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	passwords := provisioner.MySQLPasswords{Admin: "Adm1n-" + source, App: "app-" + source, AuthAdmin: "auth-" + source, Watcher: "cdc-" + source}
+	if err := mysqlProv.EnsurePlatformUsers(ctx, result.Namespace, source, "shop", passwords); err != nil {
+		t.Fatalf("EnsurePlatformUsers: %v", err)
+	}
+	inst := &domain.DatabaseInstance{ProjectID: source, OrgID: "org1", DBType: domain.MySQL, DeploymentMode: domain.ModeDocker,
+		Tier: domain.Free, Namespace: result.Namespace, Host: result.Host, DatabaseName: "shop", MySQLVersion: config.DefaultMySQLVersion()}
+	instances := emptyInstanceStore(t)
+	if err := instances.Create(inst); err != nil {
+		t.Fatal(err)
+	}
+	adapter := NewHostMySQLBackupAdapter(HostMySQLBackupAdapterConfig{
+		Docker: docker, MySQL: mysqlProv, Streamer: NewDockerStreamer(docker.RawClient()), Uploader: newFakeS3Uploader(),
+		Records: &fakeBackupRecordStore{}, Bucket: "it", KeyPrefix: "backups/", Instances: instances,
+	})
+	adapter.SetProjectRegistrar(&fakeRegistrar{store: instances})
+	adapter.SetDatabaseProbe(alwaysAnswers{})
+	adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Free, Config: plan}})
+
+	db := hostMySQL(ctx, t, docker, result.Namespace, passwords.Admin)
+	execAll(ctx, t, db, "CREATE TABLE notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)", insertNotes(5))
+	first, err := adapter.TriggerManual(ctx, inst)
+	if err != nil {
+		t.Fatalf("first backup: %v", err)
+	}
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
+	execAll(ctx, t, db, insertNotes(3), "UPDATE notes SET body = 'changed' WHERE id = 2")
+	if _, err := adapter.RunScheduled(ctx, inst); err != nil {
+		t.Fatalf("second backup: %v", err)
+	}
+	execAll(ctx, t, db, "DELETE FROM notes WHERE id = 4", insertNotes(1))
+	time.Sleep(1100 * time.Millisecond)
+	point, want := time.Now().UTC().Truncate(time.Second), noteRows(ctx, t, db)
+	time.Sleep(1100 * time.Millisecond)
+	execAll(ctx, t, db, "UPDATE notes SET body = 'later' WHERE id = 1", insertNotes(2))
+	if err := adapter.ShipBinlogs(ctx, inst); err != nil {
+		t.Fatalf("ship: %v", err)
+	}
+	_ = db.Close()
+
+	req := domain.RestoreRequest{NewProjectName: restoredID, TargetProjectID: restoredID, TargetTime: &domain.ZonedTime{Time: point}}
+	target, err := adapter.InPlaceRecoveryTarget(ctx, inst, req)
+	if err != nil {
+		t.Fatalf("in-place target: %v", err)
+	}
+	if before, err := adapter.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: first.ID}); err != nil || target[hostTargetBase] != before[hostTargetBase] {
+		t.Fatalf("restored from %v, want the first backup, %v %v", target[hostTargetBase], before[hostTargetBase], err)
+	}
+	restored, err := adapter.Restore(ctx, inst, req)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	copied := hostMySQL(ctx, t, docker, restored.Host, passwords.Admin)
+	defer copied.Close()
+	if got := noteRows(ctx, t, copied); got != want {
+		t.Errorf("a new project at %s: %s, want %s", point, got, want)
+	}
+	if err := adapter.ReplaceDatabase(ctx, inst, target); err != nil {
+		t.Fatalf("ReplaceDatabase: %v", err)
+	}
+	replaced := hostMySQL(ctx, t, docker, inst.Namespace, passwords.Admin)
+	defer replaced.Close()
+	if got := noteRows(ctx, t, replaced); got != want {
+		t.Errorf("in place at %s: %s, want %s", point, got, want)
+	}
+}
+
+// noteRows is every row of notes, in order.
+func noteRows(ctx context.Context, t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var rows string
+	if err := db.QueryRowContext(ctx, "SELECT GROUP_CONCAT(id, ':', body ORDER BY id SEPARATOR ' ') FROM notes").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 // routineText is the text of a stored routine; a restore gives it back byte for byte.

@@ -46,8 +46,8 @@ func projectContainerTools() []entry {
 			"Refused on a connection limited to one project: use list_project_services there. Read-only.", readTool, listProjectContainers),
 		tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices),
-		tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
-			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+
+		tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role. "+
+			"A connection limited to one project may add only that project's first database. A project holds more than one database only while the platform allows it. "+
 			"Give no name for the first database; from the second on it needs a name of its own (unique in the project, even beside one being deleted). "+
 			"For POSTGRESQL give postgres_version, one of "+config.SupportedPostgresMajorsMessage()+" (ask the user which). "+singleHostGap+" "+
 			"The answer comes back at once with the database provisioning; "+addDatabasePollHint+
@@ -85,9 +85,6 @@ func listProjectServices(ctx context.Context, c *call, in projectArg) (any, erro
 }
 
 func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs) (any, error) {
-	if c.caller.Project != "" {
-		return nil, boundRefusal(c.caller.Project)
-	}
 	projectID, err := c.useProject(in.ProjectID)
 	if err != nil {
 		return nil, err

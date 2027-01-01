@@ -14,7 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-const leakyCause = `node stg2 has 3 pods in namespace prj-abc: pq: duplicate key value violates unique constraint "users_username_key" (192.168.1.5:5432)`
+const leakyCause = `node node-b has 3 pods in namespace prj-abc: pq: duplicate key value violates unique constraint "users_username_key" (192.168.1.5:5432)`
 
 func answerOf(t *testing.T, err error, status int) (*httptest.ResponseRecorder, string) {
 	t.Helper()
@@ -39,7 +39,7 @@ func TestAnErrorNobodyVettedAnswersOneGenericSentenceAndAReference(t *testing.T)
 		if text != domain.MsgTryAgain {
 			t.Fatalf("status %d answered %q, want the generic sentence", status, text)
 		}
-		for _, leaked := range []string{"stg2", "prj-abc", "users_username_key", "192.168", "pq:"} {
+		for _, leaked := range []string{"node-b", "prj-abc", "users_username_key", "192.168", "pq:"} {
 			if strings.Contains(rec.Body.String(), leaked) {
 				t.Fatalf("the body carries %q: %s", leaked, rec.Body.String())
 			}
@@ -55,7 +55,7 @@ func TestTheCauseIsLoggedUnderTheReferenceTheCustomerGets(t *testing.T) {
 	rec, _ := answerOf(t, fmt.Errorf("load plan: %w", errors.New(leakyCause)), http.StatusInternalServerError)
 	ref := rec.Header().Get(errorRefHeader)
 	line := logs.String()
-	if !strings.Contains(line, ref) || !strings.Contains(line, "stg2") {
+	if !strings.Contains(line, ref) || !strings.Contains(line, "node-b") {
 		t.Fatalf("log %q must carry the reference %q and the cause", line, ref)
 	}
 }
@@ -69,7 +69,7 @@ func TestTheSameRefusalReadsTheSameBodyEveryTime(t *testing.T) {
 }
 
 func TestATableSentinelAnswersItsOwnSentenceAloneNeverTheWrapping(t *testing.T) {
-	wrapped := fmt.Errorf("%w: node stg2 has no room, pq: boom", storage.ErrProjectBusy)
+	wrapped := fmt.Errorf("%w: node node-b has no room, pq: boom", storage.ErrProjectBusy)
 	rec, text := answerOf(t, wrapped, http.StatusConflict)
 	if text != storage.ErrProjectBusy.Error() {
 		t.Fatalf("answered %q, want the sentinel's own sentence %q", text, storage.ErrProjectBusy.Error())
@@ -124,7 +124,7 @@ func TestSQLFailureOfTheCustomersOwnStatementAnswersItsWordsScrubbed(t *testing.
 func TestSchemaErrorAt500HidesAPlainErrorsText(t *testing.T) {
 	rec := httptest.NewRecorder()
 	schemaError(rec, errors.New(leakyCause), http.StatusInternalServerError)
-	if strings.Contains(rec.Body.String(), "stg2") || rec.Header().Get(errorRefHeader) == "" {
+	if strings.Contains(rec.Body.String(), "node-b") || rec.Header().Get(errorRefHeader) == "" {
 		t.Fatalf("body %q header %q", rec.Body.String(), rec.Header())
 	}
 }
@@ -148,15 +148,15 @@ func TestAPerformanceFailureIsAGenericServerError(t *testing.T) {
 func TestAMigrationStoreFailureIsGenericButAnUnrecordedOneKeepsItsChecksum(t *testing.T) {
 	rec := httptest.NewRecorder()
 	migrationFailure(rec, errors.New(leakyCause))
-	if strings.Contains(rec.Body.String(), "stg2") {
+	if strings.Contains(rec.Body.String(), "node-b") {
 		t.Fatalf("leaked: %s", rec.Body.String())
 	}
 }
 
 func TestACustomerStateRefusalAtAServerStatusKeepsItsSentence(t *testing.T) {
 	rec := httptest.NewRecorder()
-	writePublicError(rec, fmt.Errorf("%w: node stg2", storage.ErrProjectBusy), http.StatusServiceUnavailable)
-	if !strings.Contains(rec.Body.String(), storage.ErrProjectBusy.Error()) || strings.Contains(rec.Body.String(), "stg2") {
+	writePublicError(rec, fmt.Errorf("%w: node node-b", storage.ErrProjectBusy), http.StatusServiceUnavailable)
+	if !strings.Contains(rec.Body.String(), storage.ErrProjectBusy.Error()) || strings.Contains(rec.Body.String(), "node-b") {
 		t.Fatalf("%s", rec.Body.String())
 	}
 }

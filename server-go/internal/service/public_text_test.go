@@ -40,7 +40,7 @@ func TestRefusalsACustomerReadsNameNothingOfThePlatform(t *testing.T) {
 // The cause travels with the refusal for the log and the staff, and is not in what a customer reads.
 func TestAWrappedRefusalKeepsItsCauseOutOfWhatACustomerReads(t *testing.T) {
 	for _, kind := range []error{ErrOrgTierUnresolved, ErrProjectStoreUnavailable, ErrAppCapacity, ErrDiskRoomShort, ErrPlanDoesNotFit, ErrOwnerCredentialUnavailable} {
-		refused := withDetail(kind, "stg2 has 0 of 110 pod slots free: dial tcp 10.42.3.7:5432 refused")
+		refused := withDetail(kind, "node-b has 0 of 110 pod slots free: dial tcp 10.42.3.7:5432 refused")
 		if !errors.Is(refused, kind) {
 			t.Errorf("%v lost its identity", kind)
 		}
@@ -48,7 +48,7 @@ func TestAWrappedRefusalKeepsItsCauseOutOfWhatACustomerReads(t *testing.T) {
 			t.Errorf("a customer reads %q, want the sentence alone: %q", refused.Error(), kind.Error())
 		}
 		var detailed interface{ Detail() string }
-		if !errors.As(refused, &detailed) || detailed.Detail() != kind.Error()+": stg2 has 0 of 110 pod slots free: dial tcp 10.42.3.7:5432 refused" {
+		if !errors.As(refused, &detailed) || detailed.Detail() != kind.Error()+": node-b has 0 of 110 pod slots free: dial tcp 10.42.3.7:5432 refused" {
 			t.Errorf("the staff's text is missing: %v", refused)
 		}
 		// A further wrapping by a caller keeps it too.

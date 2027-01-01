@@ -32,6 +32,12 @@ describe('SessionsSection', () => {
     expect(screen.getByTestId(`session-${OLD.id}`)).toHaveTextContent('Unknown browser');
   });
 
+  test('names the page of the keys as the menu does', async () => {
+    renderSection();
+    await screen.findByTestId(`session-${CURRENT.id}`);
+    expect(screen.getByText(/manage them on the Access keys page/)).toBeInTheDocument();
+  });
+
   test('signing out one session ends only that one', async () => {
     const u = userEvent.setup();
     vi.mocked(api.delete).mockResolvedValue({ data: { status: 'ended' } } as never);

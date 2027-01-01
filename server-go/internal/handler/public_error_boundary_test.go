@@ -79,7 +79,7 @@ func TestNoErrorHasNoPublicSentence(t *testing.T) {
 }
 
 // leakMarker is a word of platform machinery inside leakyCause: it must reach the log and never the answer.
-const leakMarker = "stg2"
+const leakMarker = "node-b"
 
 type failingParamGroups struct{ *memoryParamGroups }
 

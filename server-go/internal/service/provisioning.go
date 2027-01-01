@@ -1067,7 +1067,10 @@ type deletionStep struct {
 //
 // The one exception is the backup purge, which keeps its own retry marker
 // (BACKUPS_PENDING_DELETE, retried via PurgeBackups) because by then the
-// project's resources really are gone; it still reports the failure.
+// project's resources really are gone; it still reports the failure. That
+// retry comes back here once the backups are gone: whatever way a deletion
+// takes, the steps of deletionSteps are the one way to its end, and the row
+// goes with the last of them.
 func (s *ProvisioningService) DeprovisionWithOptions(ctx context.Context, projectID string, opts DeprovisionOptions) error {
 	teardown, err := s.beginDeprovision(ctx, projectID, opts)
 	if err != nil {
@@ -1215,14 +1218,14 @@ func (s *ProvisioningService) backupKeyPrefix() (string, bool) {
 	return s.backupPurger.DockerKeyPrefix(), true
 }
 
-// deletionSteps is the teardown order. NATS goes first so nothing
-// reconnects to a database that is about to disappear; the provisioner then
+// deletionSteps is the teardown order. NATS goes before the database, so nothing
+// reconnects to one that is about to disappear; the provisioner then
 // removes the database resources and waits them out; backups are purged only
 // once those resources are gone; the credentials that reach them are removed
 // last, and the row itself only after all of it.
 func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
-	steps := []deletionStep{}
-	// The public port stops answering before anything else is touched: a
+	steps := s.stopFirstSteps(deleteBackups)
+	// The public port stops answering before the database is touched: a
 	// teardown that then stalls must not leave an address the outside
 	// world can still dial into a half-removed project. The port goes into
 	// quarantine here, not back into the pool.
@@ -1287,8 +1290,8 @@ func (s *ProvisioningService) recordDeletionFailure(ctx context.Context, inst *d
 	log.Printf("deletion of %s stopped at %s: %v", inst.ProjectID, step, cause)
 	status := domain.StatusDeleting
 	if step == domain.DeletionStepDeleteBackups {
-		// The project's resources are gone by now; only the backup objects
-		// are outstanding, which is what POST /backups/purge retries.
+		// The project's resources are gone by now; the sweep and POST
+		// /backups/purge retry from this marker.
 		status = domain.StatusBackupsPendingDelete
 	}
 	if err := whileHeld(ctx, func() error { return s.store.RecordDeletionFailure(inst.ProjectID, status, step, cause.Error()) }); err != nil {
@@ -1369,30 +1372,39 @@ func (s *ProvisioningService) purgeProjectObjects(ctx context.Context, inst *dom
 	return nil
 }
 
-// PurgeBackups retries the backup deletion for a row left in
-// BACKUPS_PENDING_DELETE and removes the row once the prefix is clean. Live
-// projects are refused so this can never be used to wipe a running
-// project's backups. Returns the number of objects deleted.
+// PurgeBackups retries the backup deletion for a row left in BACKUPS_PENDING_DELETE,
+// then runs the rest of the teardown, which removes the row last. Live projects are
+// refused so this can never be used to wipe a running project's backups. Returns the
+// number of objects deleted. A step that fails leaves the row in DELETING, which the
+// deletion sweep goes on with.
 func (s *ProvisioningService) PurgeBackups(ctx context.Context, projectID string) (int, error) {
 	inst, err := foundProject(s.store, projectID)
+	if err == nil {
+		err = requireBackupsPendingDelete(projectID, inst.Status)
+	}
 	if err != nil {
 		return 0, err
-	}
-	if inst.Status != string(domain.StatusBackupsPendingDelete) {
-		return 0, ErrBackupsNotPendingDelete
 	}
 	if s.backupPurger == nil {
 		return 0, ErrBackupPurgeNotConfigured
 	}
-	return s.purgePendingBackups(ctx, inst)
+	deleted, err := s.purgeUnderLease(ctx, projectID)
+	if err != nil {
+		return deleted, err
+	}
+	return deleted, s.finishOwedTeardown(ctx, projectID, DeprovisionOptions{DeleteBackups: DeleteBackupsOption(true)})
 }
 
-// purgePendingBackups deletes the backups of a row in BACKUPS_PENDING_DELETE
-// and removes the row once the prefix is clean. A failure is recorded on the
-// row, which stays the retry marker. Idempotent: a prefix already clear
-// purges nothing and succeeds.
+// purgePendingBackups deletes the backups of a row in BACKUPS_PENDING_DELETE, a status
+// only a confirmed purge writes. The row stays: the rest of the teardown is the caller's
+// to run. A failure is recorded on the row, which stays the retry marker. Idempotent: a
+// prefix already clear, or a mode with no platform backups, purges nothing and succeeds.
 func (s *ProvisioningService) purgePendingBackups(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
 	deleted, err := s.backupPurger.Purge(ctx, inst)
+	if errors.Is(err, ErrNoBackupsForMode) {
+		log.Printf("backup purge skipped for %s: %v", inst.ProjectID, err)
+		return 0, nil
+	}
 	if err != nil {
 		if rerr := s.store.RecordDeletionFailure(inst.ProjectID, domain.StatusBackupsPendingDelete,
 			domain.DeletionStepDeleteBackups, "backup purge failed: "+err.Error()); rerr != nil {
@@ -1401,19 +1413,7 @@ func (s *ProvisioningService) purgePendingBackups(ctx context.Context, inst *dom
 		return deleted, err
 	}
 	log.Printf("backup purge retry for %s deleted %d objects", inst.ProjectID, deleted)
-	return deleted, s.store.Delete(inst.ProjectID)
-}
-
-// retryBackupPurge is the sweep's retry of a pending purge. A mode with no
-// platform backups has nothing to purge, so its marker is simply removed, as
-// the teardown itself would have skipped it.
-func (s *ProvisioningService) retryBackupPurge(ctx context.Context, inst *domain.DatabaseInstance) error {
-	_, err := s.purgePendingBackups(ctx, inst)
-	if errors.Is(err, ErrNoBackupsForMode) {
-		log.Printf("backup purge skipped for %s: %v", inst.ProjectID, err)
-		return s.store.Delete(inst.ProjectID)
-	}
-	return err
+	return deleted, nil
 }
 
 // deleteVaultCredentials removes every secret filed under the project and

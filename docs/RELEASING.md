@@ -94,7 +94,7 @@ cannot be read; it never writes or opens a PR.
    `v1.7.1` on the branch.
 8. **Chart.** In `excalibase-service`, publish the GitHub release `v1.7.1`;
    `chart-release.yml` packages the chart with every image at `1.7.1`
-   (`scripts/package-chart.sh`). Then dispatch *Release verify* again with
+   (`scripts/package-chart.sh` in that repo). Then dispatch *Release verify* again with
    `check_chart=true`; it waits up to 20 minutes for the Helm index to list `1.7.1`.
    Publish the GitHub release in this repository last, only after that is green.
 9. **Upgrade production.** Follow

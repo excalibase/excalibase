@@ -106,6 +106,27 @@ func TestCreateEmptyProjectThenAddDatabase(t *testing.T) {
 	}
 }
 
+// EXC-1542: removing a database that could not be added stops what stands under its own id, never the project it was
+// meant for, whose apps run beside it.
+func TestAFailedAddStopsNothingOfItsProject(t *testing.T) {
+	f := newContainerAddFixture(t)
+	first, err := f.add(addPostgres())
+	if err != nil || first.Status != "ACTIVE" {
+		t.Fatalf("setup: %+v %v", first, err)
+	}
+	stopper := &recordingStopper{pauser: &stoppingPauser{}}
+	f.svc.SetProjectWorkloadStopper(stopper)
+	f.mock.CRDError = errors.New("cluster rejected")
+
+	failed, err := f.add(addRequestFor(f.svc, f.container.ID))
+	if err != nil || failed.Status != string(domain.StageFailed) {
+		t.Fatalf("setup: %+v %v, want a failed add", failed, err)
+	}
+	if !slices.Equal(stopper.stops, []string{failed.ProjectID}) {
+		t.Fatalf("stopped %v, want only the failed database %s: %s and the project %s run on", stopper.stops, failed.ProjectID, first.ProjectID, f.container.ID)
+	}
+}
+
 // The container already holds its org slot: an org at its project limit still adds a database to it.
 func TestAddDatabaseToTheOnlySlotOfAFreeOrgIsAdmitted(t *testing.T) {
 	f := newContainerAddFixture(t)

@@ -82,8 +82,17 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 
-	if err := s.writeWithinOrgLimit(context.Background(), tx, inst, expected, maxProjects); err != nil {
+	ctx := context.Background()
+	orgID, err := projectOrg(tx, inst.ProjectID)
+	if err != nil {
 		return err
+	}
+	samples := s.samplesSteps(ctx, orgID)
+	if err := s.writeWithinOrgLimit(ctx, tx, inst, expected, maxProjects); err != nil {
+		return err
+	}
+	if samples && expected != inst.Status {
+		s.sampleInStep(ctx, tx, orgID)
 	}
 	return tx.Commit()
 }

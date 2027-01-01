@@ -29,8 +29,12 @@ type RestoreTargetChecker interface {
 }
 
 // CheckRestoreTarget refuses a target the project's adapter knows it cannot
-// reach; adapters that check while restoring are left to do so.
+// reach; adapters that check while restoring are left to do so. MySQL goes back to a backup or to a time and would
+// drop the time beside a backup, so it is asked which one is meant (EXC-1548); Postgres replays from the backup to it.
 func (s *BackupService) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	if inst.DBType == domain.MySQL && req.BackupID != "" && req.TargetTime != nil {
+		return &RestoreTargetError{"the request names a backup and a time, and a MySQL database goes back to one of them; send only the backup, or only the time"}
+	}
 	adapter, err := s.adapterFor(inst)
 	if err != nil {
 		// Dispatch is refused where it always was, by the restore itself.

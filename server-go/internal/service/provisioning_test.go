@@ -271,7 +271,7 @@ func TestProvisionStandardTierAllowsMultipleProjects(t *testing.T) {
 // TestProvision_SetsDeploymentMode confirms the provisioning service
 // stamps inst.DeploymentMode at provision time. Without it, the
 // adapter dispatch in BackupService can't tell k8s from docker
-// instances and falls back to the zero value (""). See DOCKER_BACKUP_IMPL.md §0.
+// instances and falls back to the zero value ("").
 func TestProvision_SetsDeploymentMode_K8s(t *testing.T) {
 	svc, store, _ := setupProvisioningTest(t)
 	svc.SetDefaultDeploymentMode(domain.ModeK8s)

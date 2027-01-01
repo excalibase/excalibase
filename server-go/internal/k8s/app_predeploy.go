@@ -198,6 +198,8 @@ func (c *Client) awaitPreDeploy(ctx context.Context, namespace, name, runtimeCla
 	waitCtx, cancel := context.WithTimeout(ctx, timeout+preDeployGrace)
 	defer cancel()
 	var result PreDeployResult
+	fetchFailed := ""
+	waitCtx = OnImageRetry(waitCtx, func(why string) { fetchFailed = why })
 	err := wait.PollUntilContextCancel(waitCtx, appRolloutPollInterval, true, func(pollCtx context.Context) (bool, error) {
 		job, err := c.clientset.BatchV1().Jobs(namespace).Get(pollCtx, name, metav1.GetOptions{})
 		if err != nil {
@@ -220,6 +222,9 @@ func (c *Client) awaitPreDeploy(ctx context.Context, namespace, name, runtimeCla
 		result.TimedOut = true
 	} else if err != nil {
 		return PreDeployResult{}, err
+	}
+	if result.TimedOut && fetchFailed != "" { // the command never ran, its image was still missing
+		result.TimedOut, result.Failure = false, fetchFailed
 	}
 	c.readPreDeployPod(context.WithoutCancel(ctx), namespace, name, &result)
 	return result, nil
@@ -248,7 +253,7 @@ func (c *Client) preDeployPodProblem(ctx context.Context, namespace, job, runtim
 		return "", "", false
 	}
 	now := time.Now()
-	for _, pod := range pods.Items {
+	for _, pod := range c.settledPods(ctx, namespace, pods.Items) {
 		if reason, message, bad := podProblem(pod, runtimeClass, now); bad {
 			return reason, message, true
 		}

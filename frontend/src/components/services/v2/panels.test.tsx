@@ -63,15 +63,15 @@ describe('database panel', () => {
   test("a MySQL database's panel head carries the Beta mark and the sentence", async () => {
     renderPanel({ kind: 'database' }, 'overview', { database: database({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' }) });
     const head = within((await screen.findByTestId('service-panel')).querySelector('header')!.parentElement!);
-    expect(head.getByText('Beta')).toBeVisible();
-    expect(head.getByRole('note')).toHaveTextContent('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
+    expect(head.getByText('Alpha')).toBeVisible();
+    expect(head.getByRole('note')).toHaveTextContent('MySQL is in alpha, an early stage. Things can change, so do not keep important data in it yet. For production, we recommend Postgres. After one very large change, you can restore to a moment before it or to a backup taken after it.');
   });
 
   test("a Postgres database's panel head has neither", async () => {
     renderPanel({ kind: 'database' }, 'overview');
     expect(await screen.findByText('3 of 50')).toBeInTheDocument();
-    expect(screen.queryByText('Beta')).toBeNull();
-    expect(screen.queryByText(/MySQL is in beta/)).toBeNull();
+    expect(screen.queryByText(/^(Alpha|Beta)$/)).toBeNull();
+    expect(screen.queryByText(/MySQL is in /)).toBeNull();
   });
 
   test('overview reads live state, the newest backup and offers pause', async () => {
@@ -353,7 +353,7 @@ describe('apps are marked Alpha and functions Beta on their panels, sites and st
     renderPanel({ kind: 'functions' }, 'functions');
     expect(await screen.findByRole('tab', { name: 'Functions' })).toBeInTheDocument();
     expect(head().getByText('Beta')).toBeVisible();
-    expect(head().getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+    expect(head().getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them. Test a change before you rely on it.');
   });
 
   test.each([[{ kind: 'site', id: 'web' } as ServiceRef, 'deploys', 'web'], [{ kind: 'storage', id: 'avatars' } as ServiceRef, 'objects', 'avatars']])('%o has no mark', async (service, tab, name) => {

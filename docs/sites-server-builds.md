@@ -1,10 +1,9 @@
 # Server sites: building Next.js from git (EXC-661)
 
-Behind `FEATURE_SITESSERVER` (needs `SITES_ENABLED` and git builds). **The flag
-must not go on in prod until R1 passes** (below). With the flag off a server site
-is as good as absent: every route answers 404 as an unmounted one, a push does
-not build its connection, and a build queued before the flag went off is refused
-before it runs.
+Server sites are offered where Sites is set up (`SITES_ENABLED` and git builds) and an outbound Worker is named
+(`SITES_OUTBOUND_WORKER`, the chart's `sites.outboundWorker`). Without the Worker no server site is offered: every
+route answers 404 as an unmounted one, a push does not build its connection, and a build queued before the setting
+was removed is refused before it runs.
 
 A server site is created as one (Studio, New site, Kind; or `create_site` with
 `kind: server`) and its kind never changes.
@@ -121,9 +120,8 @@ so Astro sessions do not work.
 
 Installs without a Cloudflare account have no Sites at all (ADR 0043 decision 2);
 a server-rendered frontend there is a container. Single-host installs run git
-builds for sites only with `FEATURE_SINGLEHOSTBUILDS`; they run the same
-`build.sh` and `collect.sh`, but the Next.js preset has not been run in the Docker
-runner or a cluster Job yet. Upload deploys (`server/`, `assets/`, `site.json`)
+builds for sites only with `SITES_GIT_BUILDS_ENABLED=true`; they run the same
+`build.sh` and `collect.sh`. Upload deploys (`server/`, `assets/`, `site.json`)
 work everywhere Sites do.
 
 ## Tested
@@ -134,21 +132,10 @@ needs Docker and the network) builds a repository that declares only `next`,
 `react` and `react-dom` and has its own wrangler date with the real OpenNext and
 wrangler, and feeds the output to the archive reader.
 
-## Not covered yet
+## Good to know
 
-* **R1 to R7 on a real Cloudflare account (plan section 14).** Until R1 passes
-  the flag stays off: it proves the OpenNext bundle runs as an untrusted namespaced
-  Worker, starts in under 1 s, and that `/cdn-cgi/_next_cache/...` is not public.
-  R4 (size limits), R5 (per-call limits, outbound parameters, `connect()` blocked)
-  and R6 (rollback by re-upload) are also open; R2, R3 and R7 are in the plan.
 * **Pre-rendered pages are public assets** under `/cdn-cgi/_next_cache/<build id>/`.
-  Only Cloudflare's reserved path was keeping them private, which is unverified in
-  a dispatch namespace, so the sites router now answers that prefix 404 for server
-  sites in any spelling. `/BUILD_ID` is still a public file (the build id is not a
-  secret).
-* a local run of the bundle in workerd before it is published (the spike found
-  Next/OpenNext version pairs that build green and fail every dynamic route);
-* a Next/OpenNext version matrix beyond the single tested pair, and the pnpm and
-  yarn paths of adding the tools (only npm is run for real);
-* build cache, other frameworks, ISR, runtime variables and server-visible
-  secrets (ADR 0045 steps 3, 6, 9, 10).
+  The sites router answers that prefix 404 for server sites in any spelling.
+  `/BUILD_ID` is still a public file (the build id is not a secret).
+* Only npm is run for real when the tools are added; the pnpm and yarn paths are not.
+* Not supported: a build cache, other frameworks, ISR, runtime variables and server-visible secrets.

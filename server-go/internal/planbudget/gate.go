@@ -52,6 +52,9 @@ type Observer func(ctx context.Context, tx Querier, orgID string)
 // SetObserver is set once at boot, before the gate is shared.
 func (g *Gate) SetObserver(observer Observer) { g.observer = observer }
 
+// Observes reports whether a step is observed now: the gate is on and has an observer.
+func (g *Gate) Observes(ctx context.Context) bool { return g.Active(ctx) && g.observer != nil }
+
 // RefusalHook is told, after a step is refused, which org it stopped. It runs inside the step's
 // transaction under the org lock, so it must return at once and never fail the step.
 type RefusalHook func(ctx context.Context, orgID string, refusal *Refusal)

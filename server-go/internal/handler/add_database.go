@@ -20,6 +20,7 @@ import (
 // that prefers not to wait (RFC 7240, Studio) is answered 202 once the
 // project is PROVISIONING and follows the build through GET /{projectId}.
 func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request) {
+	ctx, bound := firstOnlyForBoundToken(r)
 	var req domain.ProvisioningRequest
 	statedTier, ok := decodeProvisioningRequest(w, r, &req)
 	if !ok {
@@ -41,17 +42,17 @@ func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if prefersRespondAsync(r) {
-		resp, err := h.svc.AddDatabaseInBackground(r.Context(), projectID, req)
+		resp, err := h.svc.AddDatabaseInBackground(ctx, projectID, req)
 		if err != nil {
-			writeAddDatabaseError(w, projectID, err)
+			writeContainerAddError(w, projectID, err, bound)
 			return
 		}
 		writeJSONStatus(w, http.StatusAccepted, shownOnce(r.Context(), resp, req.OwnerPassword))
 		return
 	}
-	resp, err := h.svc.AddDatabase(r.Context(), projectID, req)
+	resp, err := h.svc.AddDatabase(ctx, projectID, req)
 	if err != nil {
-		writeAddDatabaseError(w, projectID, err)
+		writeContainerAddError(w, projectID, err, bound)
 		return
 	}
 	writeJSON(w, shownOnce(r.Context(), resp, req.OwnerPassword))

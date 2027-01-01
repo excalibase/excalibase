@@ -3,7 +3,7 @@ import { useMySQLCatalog } from '../../../../api/mysqlCatalog';
 import { useMySQLOffered } from '../../../../hooks/useDeploymentMode';
 import { Field } from './Field';
 import { engineOptions } from './engineOptions';
-import { MYSQL_BETA_NOTE } from '../../../../utils/engine';
+import { MYSQL_STAGE } from '../../../../utils/stage';
 
 interface Props {
   readonly engine: string;
@@ -21,7 +21,7 @@ export function DatabaseFields({ engine, password, passwordError, onEngine, onPa
   const options = engineOptions(pg.data, mysql.data, mysqlOffered);
   const failed = (pg.error ?? mysql.error) != null;
   const unchosen = engine === '' && !failed ? 'Fixed for the life of the project, so it is yours to choose.' : undefined;
-  const hint = engine.startsWith('mysql:') ? MYSQL_BETA_NOTE : unchosen;
+  const hint = engine.startsWith('mysql:') ? MYSQL_STAGE.note : unchosen;
   return (
     <div className="flex flex-wrap gap-3 px-5 pb-4">
       <Field id="add-engine" className="flex-1 basis-56" label="Engine and version" error={failed ? 'The supported versions could not be loaded. Close this and try again.' : undefined} hint={hint}>

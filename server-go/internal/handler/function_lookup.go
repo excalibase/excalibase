@@ -20,9 +20,11 @@ var errLookupFailed = errors.New("a platform record could not be read")
 const (
 	msgNotJudged     = domain.MsgNotJudged
 	lookupRetryAfter = "5"
-	// callLookupTimeout bounds the reads of a call that have no deadline of their own.
-	callLookupTimeout = 5 * time.Second
 )
+
+// callLookupTimeout bounds the reads of a call that have no deadline of their own.
+// A var so that a test of a read nobody answers does not sit it out.
+var callLookupTimeout = 5 * time.Second
 
 // findFunction is the function a call names, nil when there is none. A name no
 // function can have is none, without a read.

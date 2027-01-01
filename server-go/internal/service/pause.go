@@ -740,7 +740,7 @@ func (s *PauseService) runResume(ctx context.Context, pauser provisioner.Pauser,
 	}
 	// The primary is ready, so the endpoint has something to front again.
 	if s.endpoints != nil {
-		if err := s.endpoints.Publish(ctx, inst); err != nil {
+		if _, err := publishUnlessSuspended(ctx, s.endpoints, inst); err != nil {
 			return resumeStepPublishEndpoint, err
 		}
 	}

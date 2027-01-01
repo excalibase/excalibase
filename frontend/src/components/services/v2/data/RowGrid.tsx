@@ -29,7 +29,7 @@ export function RowGrid({ columns, rows, selected, editing, onOpen, onToggle, on
         <tbody>
           {rows.map((row, index) => (
             <tr key={index} onClick={() => onOpen(index)} data-testid={`grid-row-${index}`} aria-selected={editing === index}
-              className={cn('cursor-pointer border-t border-border-primary hover:bg-surface-hover', editing === index && 'bg-purple-950')}>
+              className={cn('cursor-pointer border-t border-border-primary hover:bg-surface-hover', editing === index && 'bg-purple-50 dark:bg-purple-950')}>
               <td className="px-3 py-[9px]" onClick={(event) => event.stopPropagation()}>
                 <input type="checkbox" aria-label={`Select row ${index + 1}`} checked={selected.has(index)} onChange={() => onToggle(index)} />
               </td>

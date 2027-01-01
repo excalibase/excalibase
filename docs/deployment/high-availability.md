@@ -3,9 +3,8 @@
 For the Kubernetes install (`charts/platform-aio` in `excalibase-service`). A
 single host (Docker or Podman) has no high availability.
 
-**Every time on this page is a measurement on a 3-node staging cluster
-(RKE2, 8 vCPU / 24 GB per node, December 2026), not on production and not on a
-tagged release.** Most rows are one run. Expect your own numbers to differ.
+**Every time on this page is a measurement on a 3-node test cluster
+(RKE2, December 2026), not on a tagged release.** Most rows are one run. Expect your own numbers to differ.
 
 ## Outside object storage is required
 
@@ -26,7 +25,7 @@ database failover is slower. The settings to use are in the chart's install
 notes, which warn when an HA install still uses the bundled store, and in
 [self-host.md](./self-host.md#object-storage-without-a-cloud-bucket-bundled-rustfs).
 
-No failover with an outside store has been timed yet. The staging runs below
+No failover with an outside store has been timed yet. The test runs below
 used the bundled RustFS.
 
 ## What the install needs
@@ -45,7 +44,7 @@ used the bundled RustFS.
 One node stopped for 300 s; the figure is the longest outage seen, in seconds.
 Provisioning ran with `persistence.enabled=false`, NATS as one server.
 
-| Service | Outage (staging) |
+| Service | Outage (test cluster) |
 |---|---|
 | Studio pages | 0 |
 | Sign-in, project list, API | 64 and 101 (the platform database failing over) |
@@ -62,7 +61,7 @@ Provisioning ran with `persistence.enabled=false`, NATS as one server.
 
 These stay down for the whole outage:
 
-| Single point | Outage (staging) |
+| Single point | Outage (test cluster) |
 |---|---|
 | Web names, database ports or SSH bastion whose one IP address is on the lost node | 333 to 382 |
 | Logs (Loki, one pod on a node volume) | 356 |
@@ -77,7 +76,7 @@ For a project database with 2 copies whose primary node reboots, the best
 write outage measured is **49.4 s** (49.8 s in an earlier run). It is mostly
 CloudNativePG's own safety steps:
 
-| Step | Time (staging) |
+| Step | Time (test cluster) |
 |---|---|
 | Notice the primary is gone | 16 to 22 s |
 | Operator picks the new primary | about 4 to 11 s |
@@ -92,7 +91,7 @@ The lease, receiver and archive times were read from the logs of runs that took
 
 Slower results seen on the same cluster:
 
-| Case | Write outage (staging) |
+| Case | Write outage (test cluster) |
 |---|---|
 | Bundled RustFS on the lost primary's node, node came back | 73.8 s |
 | Same, node did not come back | 110.8 s |

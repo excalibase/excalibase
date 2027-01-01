@@ -139,6 +139,21 @@ func writeOrgGuardError(w http.ResponseWriter, err error) {
 	httpError(w, orgguard.ErrCheckUnavailable.Error(), http.StatusServiceUnavailable)
 }
 
+// writeIfPortRefusal answers the service's own refusals of a database port change: the suspended-owner check
+// (403, or 503 when it could not be read) and a restore that is still running (503). It reports whether it wrote.
+func writeIfPortRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case orgguard.IsRefusal(err):
+		writeOrgGuardError(w, err)
+	case errors.Is(err, service.ErrPortWaitsForRestore):
+		w.Header().Set(headerRetryAfter, lookupRetryAfter)
+		httpError(w, service.ErrPortWaitsForRestore.Error(), http.StatusServiceUnavailable)
+	default:
+		return false
+	}
+	return true
+}
+
 // isStartRefusal is a refusal of the checks that run before compute starts:
 // a suspended owner, or an owner who is not verified (EXC-899).
 func isStartRefusal(err error) bool {

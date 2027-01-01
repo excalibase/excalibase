@@ -135,11 +135,13 @@ func loadIntoNewProject(t *testing.T, sourceImage, targetImage string) {
 	if got := scanString(t, source.app, anyoneRuns); got != "false" {
 		t.Fatalf("before the load PUBLIC may run it: %s", got)
 	}
+	source.pg.psql(t, claimTable)
 	before := scanString(t, source.pg.connect(t, "postgres", "p"), customerTables)
 	file := snapshotOf(t, source.pg)
 
 	target := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, targetImage))
 	target.register(t)
+	target.pg.psql(t, claimTable)
 	target.pg.put(t, file, "/tmp/snapshot.dump")
 	target.pg.runAs(t, "pg_restore --no-owner --no-privileges -d "+ownerConnection+" /tmp/snapshot.dump")
 
@@ -235,7 +237,13 @@ const customerTables = `SELECT count(*) || ' tables: ' || string_agg(format('%s.
 	(xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]),
 	' ' ORDER BY n.nspname, c.relname)
 	FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-	WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema','auth','excalibase','excalibase_cdc')`
+	WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema','auth','excalibase','excalibase_cdc','excalibase_claim')`
+
+// claimTable is the platform's own table for the number of its work, as it stands in a project's database.
+const claimTable = `CREATE SCHEMA excalibase_claim; CREATE TABLE excalibase_claim.shown (one INT PRIMARY KEY, number BIGINT NOT NULL);
+	INSERT INTO excalibase_claim.shown VALUES (1, 7)`
+
+const claimNumberShown = `SELECT number::text FROM excalibase_claim.shown`
 
 // Tables whose names look like the platform's objects are the customer's.
 const lookalikeTables = `CREATE TABLE public.excalibase (id int); INSERT INTO public.excalibase VALUES (1), (2), (3);
@@ -264,11 +272,13 @@ func loadAnOlderFile(t *testing.T, image string) {
 	owner := source.owner(t)
 	mustExec(t, owner, lookalikeTables)
 	mustExec(t, source.app, `CREATE INDEX books_trgm ON public.books USING gin (title extensions.gin_trgm_ops)`)
+	source.pg.psql(t, claimTable)
 	before := scanString(t, source.pg.connect(t, "postgres", "p"), customerTables)
 
 	older := source.pg.olderDump(t)
 	target := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, image))
 	target.register(t)
+	target.pg.psql(t, claimTable)
 	target.pg.put(t, older, "/tmp/snapshot.dump")
 	code, output := target.pg.runShownCommand(t)
 	after := scanString(t, target.pg.connect(t, "postgres", "p"), customerTables)

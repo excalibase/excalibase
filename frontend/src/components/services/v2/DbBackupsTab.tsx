@@ -117,8 +117,8 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
             <button type="button" className="btn" onClick={onUseLatest}>Use the latest backup instead</button>
           </p>
         )}
-        <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} restoreWindow={restoreWindow}
-          latestBackup={data?.latestBackup} interrupted={isRestoreInterrupted(project)} initialMode="in_place" confirmName={project.projectId} backupId={backupId ?? undefined} />
+        <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} documentDb={project.documentDb === true} restoreWindow={restoreWindow}
+          project={project} latestBackup={data?.latestBackup} interrupted={isRestoreInterrupted(project)} initialMode="in_place" confirmName={project.projectId} backupId={backupId ?? undefined} backupAt={data?.backups.find((b) => b.id === backupId)?.timestamp} />
       </Section>
       <Section id="db-copy" title="Copy into a new project">
         <CopyDatabaseForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} latestBackup={data?.latestBackup ?? undefined} />

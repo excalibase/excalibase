@@ -18,7 +18,7 @@ import (
 var admittedWriters = map[string]string{
 	"storage/postgres/pg_instances.go:insertInstance":            "admitted by admitInsert, in the create transaction",
 	"storage/postgres/pg_budget.go:admitInsert":                  "is the gate: admits the row's reservation, then writes it",
-	"storage/postgres/pg_instances_write.go:update":              "admits through admitStatusChange under the org lock while the budget is on",
+	"storage/postgres/pg_instances_write.go:update":              "admits through admitUpdate and its admitStatusChange under the org lock while the budget is on",
 	"storage/postgres/pg_instances_limit.go:writeWithinOrgLimit": "admits through admitStatusChange under the org lock",
 	"storage/postgres/pg_projects.go:UpdateDatabase":             "admitted by admitStatusChange under the org lock",
 	"storage/postgres/pg_instances.go:updateInstanceHeld":        "is the row write: updateInstance is admitted by update and writeWithinOrgLimit, a restore step keeps the size it holds",
@@ -221,6 +221,7 @@ var admissionCalls = map[string]bool{"Admit": true, "AdmitNewDatabase": true, "a
 var admittingHelpers = map[string]string{
 	"updateAppInTx":       "apphost/postgres_store.go:updateAppInTx",
 	"writeWithinOrgLimit": "storage/postgres/pg_instances_limit.go:writeWithinOrgLimit",
+	"admitUpdate":         "storage/postgres/pg_instances_write.go:admitUpdate",
 }
 
 func TestEveryAdmittingWriterReallyCallsTheGate(t *testing.T) {

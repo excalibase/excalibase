@@ -28,9 +28,9 @@ export function MetricChart({ title, now, limit, points, max }: MetricChartProps
       <figcaption className="flex justify-between gap-2"><b>{title}</b><span className="text-text-tertiary">{now}</span></figcaption>
       {values.length > 1 ? (
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width="100%" height={HEIGHT} role="img" aria-label={`${title} over time`}>
-          <line x1="0" y1={HEIGHT - 1} x2={WIDTH} y2={HEIGHT - 1} stroke="#2c3242" />
-          <line x1="0" y1={HEIGHT / 2} x2={WIDTH} y2={HEIGHT / 2} stroke="#222634" strokeDasharray="3 4" />
-          <polyline points={polyline(values, top)} fill="none" stroke="#b9a4ff" strokeWidth="2" />
+          <line x1="0" y1={HEIGHT - 1} x2={WIDTH} y2={HEIGHT - 1} stroke="var(--border-secondary)" />
+          <line x1="0" y1={HEIGHT / 2} x2={WIDTH} y2={HEIGHT / 2} stroke="var(--border-secondary)" strokeDasharray="3 4" />
+          <polyline points={polyline(values, top)} fill="none" stroke="rgb(var(--purple-400))" strokeWidth="2" />
         </svg>
       ) : (
         <p className="flex h-[90px] items-center text-xs text-text-tertiary">Not enough readings yet to draw a line.</p>

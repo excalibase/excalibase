@@ -11,7 +11,7 @@ import (
 // projectRelation keeps the project's own relations: no system or platform
 // schema, and nothing an extension created.
 const projectRelation = `
-n.nspname NOT IN ('excalibase', 'excalibase_cdc', 'auth', 'extensions', 'pg_catalog', 'information_schema')
+n.nspname NOT IN ('excalibase', 'excalibase_cdc', 'excalibase_claim', 'auth', 'extensions', 'pg_catalog', 'information_schema')
 AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT LIKE 'documentdb\_%'
 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e' AND d.objid = `
 

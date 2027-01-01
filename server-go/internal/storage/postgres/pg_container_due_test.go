@@ -14,7 +14,7 @@ import (
 )
 
 // pendingContainer is a container the API made, scheduled for deletion, with no database row: the
-// shape of prj-kt3inrr3ugix on staging (EXC-1085).
+// shape of a real project (EXC-1085).
 func pendingContainer(t *testing.T, store *Store, org string, due time.Time) string {
 	t.Helper()
 	project := &domain.Project{OrgID: org, OwnerID: "owner-" + org, Name: "Gone", Namespace: "ns-" + org, Status: domain.ProjectPendingDeletion, DeletionDueAt: &due}

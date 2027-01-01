@@ -149,7 +149,7 @@ export function LifecycleActions({ app, deployed, onError, followMs = 3000, show
             type="button"
             onClick={confirmDelete}
             disabled={busy || !confirmed}
-            className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm hover:bg-red-500 disabled:opacity-50"
+            className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm hover:bg-red-700 disabled:opacity-50"
             data-testid="delete-confirm"
           >
             Delete

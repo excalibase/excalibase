@@ -593,6 +593,7 @@ func TestSnapshotDumpLeavesThePlatformSchemasOut(t *testing.T) {
 	got := strings.Join(pgDumpCommand("app", "custom", domain.SnapshotExportRequest{}), " ")
 	for _, want := range []string{
 		"--exclude-schema=excalibase ", "--exclude-table=excalibase.*", "--exclude-schema=excalibase_cdc", "--exclude-table=excalibase_cdc.*",
+		"--exclude-schema=excalibase_claim", "--exclude-table=excalibase_claim.*",
 	} {
 		if !strings.Contains(got+" ", want) {
 			t.Errorf("%q lacks %q", got, want)

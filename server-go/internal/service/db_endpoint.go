@@ -297,11 +297,11 @@ func (s *DBEndpointService) SetPublic(ctx context.Context, projectID string, pub
 	if inst.IsReadReplica() {
 		return DBEndpointView{}, ErrReplicaNotPublic
 	}
-	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+	if err := s.portStanding(ctx, projectID); err != nil {
 		return DBEndpointView{}, err
 	}
-	if domain.IsNotServable(inst.Status) {
-		return DBEndpointView{}, errors.New(domain.NotServableReason(inst.Status))
+	if err := notServableRefusal(inst.Status); err != nil {
+		return DBEndpointView{}, err
 	}
 	if err := s.requireChosenSources(ctx, projectID); err != nil {
 		return DBEndpointView{}, err
@@ -431,7 +431,7 @@ func (s *DBEndpointService) Publish(ctx context.Context, inst *domain.DatabaseIn
 	if s.inert(inst) {
 		return nil
 	}
-	if err := s.orgGuard.CheckProject(ctx, inst.ProjectID); err != nil {
+	if err := s.portStanding(ctx, inst.ProjectID); err != nil {
 		return err
 	}
 	endpoint, err := s.endpoints.GetDatabaseEndpoint(ctx, inst.ProjectID)
@@ -539,7 +539,7 @@ func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.Da
 	return s.publishServicesWith(ctx, inst, port, mongoPort, policy, strictIPv6)
 }
 
-func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy, strictIPv6 bool) error {
+func (s *DBEndpointService) writeServices(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy, strictIPv6 bool) error {
 	ipv6Address, err := s.allocateIPv6(ctx, inst, strictIPv6)
 	if err != nil {
 		return err

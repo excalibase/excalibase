@@ -1,6 +1,6 @@
 # P6 contract: foreign keys, NOT NULL and no mirror triggers (migrations 000158 and 000159)
 
-Not to be deployed without the owner's yes. There is no rollback except restoring the platform
+Shipped in 1.9.0. Read this before upgrading an install that is older. There is no rollback except restoring the platform
 database: the migration deletes the leftover rows of removed projects, drops the mirror triggers and
 raises the compatibility floor, so the previous release refuses to start on it.
 
@@ -14,9 +14,9 @@ This is a contract step (`scripts/check-migration-compat.py` classifies 000158 s
 
 `helm rollback` is not a way back: the older release refuses to start above the floor. Restore the backup (see "After a restore").
 
-## Pre-deploy step: run the migration once on the platform chart
+## Before the upgrade: rehearse the migration
 
-The restore rehearsal (knowledge runbook `runbooks/p6-restore-rehearsal.md`) ran the migration as a one-off Job with this repo's `charts/provisioning`, which has no pre-upgrade migrate Job. Before prod, run the same rehearsal once with the platform chart in excalibase-service (its `provisioning-migrate` pre-upgrade Job, with the old Deployment scaled to zero first), on a throwaway cluster and a copy of the platform database, and write the timings down. Do not deploy P6 until that has been done; P6 is also not to be deployed without the owner's yes.
+Where the platform chart in `excalibase-service` installs the platform, its `provisioning-migrate` pre-upgrade Job runs the migration with the old Deployment scaled to zero first. This repo's `charts/provisioning` has no such Job: the migration runs at the boot of the first new pod. Before upgrading a production install, rehearse once on a throwaway cluster with a copy of the platform database, and write the timings down.
 
 ## Before
 

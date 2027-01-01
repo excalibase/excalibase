@@ -86,6 +86,7 @@ func TestStudioMFAParallelGuessesOnOneTokenAreCountedToo(t *testing.T) {
 }
 
 func TestStudioMFAEnrolNeedsTheCurrentPassword(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	for _, body := range []string{`{}`, `{"password":"not-the-password"}`} {
 		w := f.call(http.MethodPost, mfaEnrollPath, f.session, body)
@@ -99,6 +100,7 @@ func TestStudioMFAEnrolNeedsTheCurrentPassword(t *testing.T) {
 }
 
 func TestStudioMFAConfirmNeedsTheCurrentPasswordToo(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))
 	code, _ := totp.Code(decodeMFABody(t, w)["secret"].(string), f.clock)
@@ -109,6 +111,7 @@ func TestStudioMFAConfirmNeedsTheCurrentPasswordToo(t *testing.T) {
 }
 
 func TestStudioMFAPasswordGuessesOnEnrolAreLimited(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	var last int
 	for i := 0; i < defaultLoginAttempts+2; i++ {
@@ -159,6 +162,7 @@ func TestStudioMFAEnrolmentAlsoEndsATokenMadeWhileItWasBeingConfirmed(t *testing
 }
 
 func TestStudioMFAEnrolPasswordGuessesShareTheBudgetOfSignIn(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	for i := 0; i < defaultLoginAttempts-1; i++ {
 		req := httptest.NewRequest(http.MethodPost, routeLogin, strings.NewReader(`{"username":"mfauser","password":"wrong-guess"}`))
@@ -173,6 +177,7 @@ func TestStudioMFAEnrolPasswordGuessesShareTheBudgetOfSignIn(t *testing.T) {
 }
 
 func TestStudioMFAEnrolmentRevokesNothingWhenTheCodeIsWrong(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	f.addToken("pat-old", mfaUserID, "write")
 	f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))

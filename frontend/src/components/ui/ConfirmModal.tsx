@@ -166,7 +166,7 @@ export function ConfirmModal({
               disabled={!canConfirm || loading || submitted}
               className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 destructive
-                  ? 'bg-red-500 hover:bg-red-600 text-white'
+                  ? 'bg-red-600 hover:bg-red-700 text-white'
                   : 'bg-purple-500 hover:bg-purple-600 text-white'
               }`}
               data-testid="modal-confirm"

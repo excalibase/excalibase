@@ -61,7 +61,7 @@ export function DatabaseRunning({ children }: { readonly children?: React.ReactN
   return (
     <div data-testid="database-not-running" className="max-w-xl mx-auto py-16 text-center space-y-4">
       {state.waits ? (
-        <Loader2 className="w-10 h-10 mx-auto text-accent-primary animate-spin" />
+        <Loader2 className="w-10 h-10 mx-auto text-accent-primary-hover animate-spin" />
       ) : (
         <Database className="w-10 h-10 mx-auto text-text-tertiary" />
       )}

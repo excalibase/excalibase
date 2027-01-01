@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +71,32 @@ func TestASlowDeleteNowIsAnsweredAcceptedAndStillEnds(t *testing.T) {
 			t.Fatalf("after the answer: row %s, %d audit entries", g.status(), g.auditCount())
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+// EXC-1542: who does not wait is answered once the deletion is recorded, however long the apps take to stop.
+func TestDeleteNowIsAnsweredBeforeItsAppsAreStopped(t *testing.T) {
+	g := newDeleteNowRig(t)
+	stopper := &heldStopper{release: make(chan struct{})}
+	letStop := sync.OnceFunc(func() { close(stopper.release) })
+	t.Cleanup(letStop)
+	g.svc.SetProjectWorkloadStopper(stopper)
+
+	answer := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answer <- g.delete(`{"deleteNow": true, "confirm": "grace-h"}`, "Prefer", "respond-async") }()
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-answer:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no answer while the apps stop; the project reads %s", g.status())
+	}
+	if w.Code != http.StatusAccepted || g.status() != string(domain.StatusDeleting) {
+		t.Fatalf("got %d %s, row %s; want 202 and DELETING", w.Code, w.Body.String(), g.status())
+	}
+	letStop()
+	(*g.runs)[0]()
+	if got := g.status(); got != "GONE" {
+		t.Fatalf("after the teardown the row is %s, want gone", got)
 	}
 }
 

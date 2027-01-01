@@ -24,10 +24,19 @@ var (
 	_ ReplacedDatabaseBackupper = (*MySQLBackupAdapter)(nil)
 )
 
-const mysqlRestorePointKey = "restorePoint"
+const (
+	mysqlRestorePointKey = "restorePoint"
+	// mysqlAskedTimeKey is whether the customer asked for that time, and not for a backup or the newest state.
+	mysqlAskedTimeKey = "askedTime"
+)
 
 // InPlaceRecoveryTarget resolves req against the project's own runs.
 func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) (map[string]interface{}, error) {
+	req.Mode = domain.RestoreModeInPlace
+	running, err := a.unfinishedBackups(ctx, inst, req)
+	if err != nil {
+		return nil, err
+	}
 	backups, marks, point, err := a.restorePoint(ctx, inst, req)
 	if err != nil {
 		return nil, err
@@ -37,10 +46,11 @@ func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *do
 		return nil, err
 	}
 	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
-	if err := a.requireHistoryFits(ctx, inst, mysqlHistory{backups, marks, true}, point, memory); err != nil {
+	if err := a.requireHistoryFits(ctx, inst, mysqlHistory{backups, marks, true, running}, point, memory); err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339)}, nil
+	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339),
+		mysqlAskedTimeKey: req.BackupID == "" && req.TargetTime != nil}, nil
 }
 
 // TakeSafetyBackup runs a backup now and waits for its run to be in the bucket.
@@ -251,6 +261,12 @@ func (a *MySQLBackupAdapter) prepareReplacement(ctx context.Context, inst *domai
 	backups, marks, err := a.catalog(ctx, inst)
 	if err != nil {
 		return none, notReplaced(err)
+	}
+	// The backups may be others than at the first look.
+	if asked, _ := target[mysqlAskedTimeKey].(bool); asked {
+		if _, err := resolveMySQLRestorePoint(backups, marks, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: wanted}}); err != nil {
+			return none, notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
+		}
 	}
 	point, tail, err := a.restoreAt(ctx, inst, backups, marks, wanted)
 	if err != nil {

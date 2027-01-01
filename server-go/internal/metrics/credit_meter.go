@@ -15,8 +15,11 @@ const (
 	CreditMeterRepricedHour = "repriced_hour"
 	// CreditMeterShortfallHour: the credit could not pay all of an hour.
 	CreditMeterShortfallHour = "shortfall_hour"
-	// CreditMeterDroppedPostStepSample: a sample after a step gave up waiting for the step to commit; the next regular sample covers it.
+	// CreditMeterDroppedPostStepSample: the sample after a step was not taken: too many were waiting, the step held its
+	// lock too long, or it failed; the next regular sample covers it.
 	CreditMeterDroppedPostStepSample = "dropped_post_step_sample"
+	// CreditMeterFailedStepSample: the sample inside a step failed and was undone, the step went on; the sample after it covers it.
+	CreditMeterFailedStepSample = "failed_step_sample"
 	// CreditMeterPauseFailed: pausing a service for used-up credit failed and will be retried after a backoff.
 	CreditMeterPauseFailed = "pause_failed"
 	// CreditMeterPauseStuck: a service that still fails to pause after waiting the longest backoff was skipped so it cannot block the org.

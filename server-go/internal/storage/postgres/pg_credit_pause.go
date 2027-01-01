@@ -43,6 +43,10 @@ func readOpenSlot(ctx context.Context, q planbudget.Querier, orgID string, at sl
 		log.Printf("WARN: credit meter: the open slot of %s cannot be read and is written anew: %v", orgID, err)
 		return nil, at, nil
 	}
+	// now is when the transaction began: a step that waited for the org lock can be behind the sample before it.
+	if at.now.Before(last) {
+		at.now = last
+	}
 	return before, slotAt{start: at.start, now: at.now, last: last}, nil
 }
 

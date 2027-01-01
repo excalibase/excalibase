@@ -211,12 +211,22 @@ describe('ProjectServicesPage', () => {
     expect(notice).toHaveTextContent('This project is scheduled for deletion on');
     expect(notice).toHaveTextContent('2026');
     expect(within(notice).getByRole('link', { name: 'Cancel the deletion in Settings' })).toHaveAttribute('href', '/project/p1/settings');
+    expect(screen.queryByRole('link', { name: '+ Add service' })).not.toBeInTheDocument();
+  });
+
+  test('a direct link to the add dialog on a leaving project says why it stays closed', async () => {
+    stub({ project: leaving, apps: [app], deploys: [deploy('succeeded')] });
+    renderAt('/project/p1?add=app');
+    expect(await screen.findByTestId('add-service-leaving')).toHaveTextContent('Cancel the deletion first');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   test('a project scheduled for deletion says so when it holds no service', async () => {
     stub({ project: project({ status: 'PENDING_DELETION', noDatabase: true }) });
     renderAt('/project/p1');
     expect(await screen.findByTestId('services-deletion-scheduled')).toHaveTextContent('on its due date');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByText('Add your first service')).not.toBeInTheDocument();
   });
 
   test('a leaving project does not claim it has no functions or lost an app it could not list', async () => {

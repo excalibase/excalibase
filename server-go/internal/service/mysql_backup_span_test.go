@@ -69,9 +69,11 @@ func TestBackupSpanOffersATimeOnlyWhenItIsSure(t *testing.T) {
 		"within what clocks may differ":     {began.Add(time.Minute), began.Add(time.Minute + storeClockSlack), false},
 		"before the store's date":           {began.Add(time.Minute), began.Add(30 * s), false},
 		"stored in the second it began":     {began, began.Add(time.Minute), true},
-		"no date":                           {time.Time{}, began.Add(time.Hour), false},
-		"dated before it began":             {began.Add(-s), began.Add(time.Hour), false},
-		"a copy the store dates much later": {began.Add(24 * time.Hour), began.Add(time.Hour), false},
+		"no date":                           {time.Time{}, began.Add(15*time.Minute - s), false},
+		"dated before it began":             {began.Add(-storeClockSlack - s), began.Add(15*time.Minute - s), false},
+		"dated by a store slightly behind":  {began.Add(-s), began.Add(storeClockSlack + s), true},
+		"the same, within what may differ":  {began.Add(-s), began.Add(storeClockSlack), false},
+		"a copy the store dates much later": {began.Add(24 * time.Hour), began.Add(15*time.Minute - s), false},
 	} {
 		want := offeredTime("")
 		if tc.sure {
@@ -96,19 +98,19 @@ func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 	for name, tc := range map[string]struct {
 		dated     func(key string) time.Time
 		lost, big []time.Duration
+		unsure    bool
 	}{
-		"stored at once":                    {backupsStored(0), []time.Duration{10 * m, 20*m + s}, []time.Duration{10 * m}},
-		"stored well before the change":     {backupsStored(9 * m), []time.Duration{10 * m, 20*m + s}, []time.Duration{10 * m}},
-		"stored in the seconds before it":   {backupsStored(10*m - storeClockSlack), []time.Duration{20*m + s}, nil},
-		"stored after the change":           {backupsStored(12 * m), []time.Duration{20*m + s}, nil},
-		"stored after all, or copied later": {backupsStored(2 * time.Hour), nil, nil},
-		"dated before the backup began":     {backupsStored(-m), nil, nil},
-		"not dated":                         {undated, nil, nil},
+		"stored at once":                    {dated: backupsStored(0), lost: []time.Duration{10 * m, 20*m + s}, big: []time.Duration{10 * m}},
+		"stored well before the change":     {dated: backupsStored(9 * m), lost: []time.Duration{10 * m, 20*m + s}, big: []time.Duration{10 * m}},
+		"stored in the seconds before it":   {dated: backupsStored(10*m - storeClockSlack), lost: []time.Duration{20*m + s}},
+		"stored after the change":           {dated: backupsStored(12 * m), lost: []time.Duration{20*m + s}},
+		"stored after all, or copied later": {dated: backupsStored(2 * time.Hour), unsure: true},
+		"dated before the backup began":     {dated: backupsStored(-m), unsure: true},
+		"not dated":                         {dated: undated, unsure: true},
 	} {
 		for _, way := range replayPaths(tc.dated) {
 			t.Run(name+"/"+way.name, func(t *testing.T) {
-				way.requireRefused(t, logSince(way.base, lost), 15*m, tc.lost...)
-				way.requireTooLarge(t, logSince(way.base, big), 30*m, tc.big...)
+				way.requireOffers(t, tc.unsure, lost, big, honest, tc.lost, tc.big)
 				if _, err := way.ask(t, logSince(way.base, lost), way.base); err != nil {
 					t.Errorf("exactly the backup: %v", err)
 				}
@@ -119,6 +121,17 @@ func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 			})
 		}
 	}
+}
+
+// requireOffers has the path refuse a time near an unsure backup, and otherwise one after the changes lost or too big.
+func (p replayPath) requireOffers(t *testing.T, unsure bool, lost, big, honest []loggedChange, afterLost, afterBig []time.Duration) {
+	t.Helper()
+	if unsure {
+		p.requireUnsure(t, logSince(p.base, honest), p.base.Add(14*time.Minute))
+		return
+	}
+	p.requireRefused(t, logSince(p.base, lost), 15*time.Minute, afterLost...)
+	p.requireTooLarge(t, logSince(p.base, big), 30*time.Minute, afterBig...)
 }
 
 // requireTooLarge has the path refuse wanted for the size of a change, name exactly those times and accept them.
@@ -190,7 +203,7 @@ func TestMySQLUnsavedTimeOffersOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 			"not dated":        {undated, "06:00"},
 		} {
 			want := "2026-10-11T06:30:00Z cannot be reached: the changes made after 2026-10-11T06:10:00Z were not saved. " +
-				"Choose a time up to 2026-10-11T" + tc.upTo + ":00Z, or exactly the backup of 2026-10-11T12:00:00Z"
+				"Choose 2026-10-11T" + tc.upTo + ":00Z, or exactly the backup of 2026-10-11T12:00:00Z"
 			if err := refuse(tc.dated); err == nil || err.Error() != want {
 				t.Errorf("%s, %s: %v, want %q", way, name, err, want)
 			}

@@ -6,6 +6,7 @@ package duework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -57,8 +58,10 @@ type Config struct {
 	// this replica.
 	Limit       int
 	Concurrency int
-	Now         func() time.Time
-	Logger      *log.Logger
+	// AtOnce looks for the next row as soon as a place is free, not only on the tick.
+	AtOnce bool
+	Now    func() time.Time
+	Logger *log.Logger
 }
 
 // Dispatcher claims due rows and runs their handlers.
@@ -69,6 +72,8 @@ type Dispatcher struct {
 	inflight sync.WaitGroup
 	// claims numbers the claims: each has a lease name of its own, so a late run of this server cannot end its next one.
 	claims atomic.Int64
+	wake   chan struct{}
+	held   sync.Map // key of a row this server runs -> chan struct{}, "look at the lease now"
 }
 
 // New builds a dispatcher; zero Limit, Concurrency, Lease and Heartbeat take defaults.
@@ -95,7 +100,7 @@ func New(cfg Config) *Dispatcher {
 	for kind := range cfg.Handlers {
 		kinds = append(kinds, kind)
 	}
-	return &Dispatcher{cfg: cfg, slot: make(chan struct{}, cfg.Concurrency), kinds: kinds}
+	return &Dispatcher{cfg: cfg, slot: make(chan struct{}, cfg.Concurrency), kinds: kinds, wake: make(chan struct{}, 1)}
 }
 
 // Run claims on every tick until the context ends, then waits for the handlers
@@ -111,8 +116,25 @@ func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.Dispatch(ctx)
+		case <-d.wake:
 		}
+		d.Dispatch(ctx)
+	}
+}
+
+// Wake is for a message from another server: look at the table now, and if the named row runs here, look whether it is
+// still ours. A lost, doubled or false message does no harm.
+func (d *Dispatcher) Wake(key string) {
+	if look, ok := d.held.Load(key); ok {
+		ring(look.(chan struct{}))
+	}
+	ring(d.wake)
+}
+
+func ring(bell chan struct{}) {
+	select {
+	case bell <- struct{}{}:
+	default:
 	}
 }
 
@@ -138,11 +160,17 @@ func (d *Dispatcher) Dispatch(ctx context.Context) {
 		d.inflight.Add(1)
 		go func() {
 			defer d.inflight.Done()
+			if d.cfg.AtOnce {
+				defer ring(d.wake)
+			}
 			defer func() { <-d.slot }()
 			d.runOne(ctx, work)
 		}()
 	}
 }
+
+// errLeaseLost tells a handler that its row, and not its server, is why it has to stop.
+var errLeaseLost = errors.New("the lease was lost")
 
 func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 	handler, ok := d.cfg.Handlers[work.Kind]
@@ -150,10 +178,10 @@ func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 		d.settle(ctx, work, Outcome{Err: fmt.Errorf("no handler for kind %q", work.Kind)})
 		return
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	var lost atomic.Bool
-	stop := d.keepLease(runCtx, work, time.Now(), cancel, &lost)
+	stop := d.keepLease(runCtx, work, time.Now(), func() { cancel(errLeaseLost) }, &lost)
 	outcome := d.safely(runCtx, handler, work)
 	stop()
 	if lost.Load() {
@@ -168,7 +196,8 @@ func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 
 // keepLease renews the lease until stopped; when it cannot, the handler is cancelled.
 func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claimedAt time.Time, cancel context.CancelFunc, lost *atomic.Bool) (stop func()) {
-	done, finished := make(chan struct{}), make(chan struct{})
+	done, finished, look := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	d.held.Store(work.ProjectID, look)
 	go func() {
 		defer close(finished)
 		ticker := time.NewTicker(d.cfg.Heartbeat)
@@ -179,17 +208,18 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claime
 			case <-done:
 				return
 			case <-ticker.C:
-				renewed, stillHeld := d.renew(ctx, work, lastRenewed)
-				if !stillHeld {
-					lost.Store(true)
-					cancel()
-					return
-				}
-				lastRenewed = renewed
+			case <-look:
 			}
+			renewed, stillHeld := d.renew(ctx, work, lastRenewed)
+			if !stillHeld {
+				lost.Store(true)
+				cancel()
+				return
+			}
+			lastRenewed = renewed
 		}
 	}()
-	return func() { close(done); <-finished }
+	return func() { close(done); <-finished; d.held.CompareAndDelete(work.ProjectID, look) }
 }
 
 // renew extends the lease once and returns when it was last good. A call that

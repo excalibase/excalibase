@@ -47,6 +47,10 @@ export CORS_ORIGINS="https://studio.example.com"
 export PUBLIC_BASE_URL="https://api.example.com"
 export STUDIO_URL="https://studio.example.com"
 export STORAGE_PATH=/var/lib/excalibase
+# No proxy in front: clients reach PORT directly. The public listener is
+# required but unused here; it must use a port other than PORT.
+export PUBLIC_PORT=24006
+export TRUSTED_PROXY_CIDRS=127.0.0.1
 # Platform store — Postgres required in both modes (no SQLite). Point at a
 # Postgres reachable from this host (local container or managed PG).
 export PLATFORM_DB_URL="postgres://platform:CHANGEME@platform-db:5432/platform?sslmode=disable"
@@ -57,8 +61,10 @@ export DOCKER_HOST="tcp://dockerhost.example.com:2376"
 export DOCKER_TLS_VERIFY=1
 export DOCKER_CERT_PATH=/etc/excalibase/docker-certs
 
-./excalibase-server
+./excalibase-provisioning
 ```
+
+`excalibase-provisioning` is the binary built from `server-go/cmd/server`.
 
 The contents of `DOCKER_CERT_PATH` must be:
 
@@ -97,7 +103,7 @@ version: "3.9"
 
 services:
   provisioning:
-    image: excalibase/provisioning:0.1.0
+    image: docker.io/excalibase/provisioning:${TAG}   # a released version, as in deploy/single-host/compose.yaml
     restart: unless-stopped
     ports:
       - "24005:24005"
@@ -129,16 +135,18 @@ volumes:
 ## Verification
 
 ```bash
-./excalibase-server &
-curl http://localhost:24005/healthz
+./excalibase-provisioning &
+curl http://localhost:24005/healthz      # answers: ok
+curl http://localhost:24005/readyz
+```
 
-# Create a project — it should land on the remote Docker host
-curl -X POST http://localhost:24005/api/provision \
-  -H "Content-Type: application/json" \
-  -d '{"projectName":"remote-pg","orgId":"default","databaseType":"POSTGRESQL"}'
+Sign in to Studio (`STUDIO_URL`) and create a project. `POST /api/provision`
+needs a signed-in caller, so it is not a one-line `curl`. Then look on the
+remote host for the container the platform made; every container it creates
+carries the label `excalibase.managed`:
 
-# Verify the container on the remote host
-ssh dockerhost docker ps | grep default-remote-pg
+```bash
+ssh dockerhost docker ps --filter label=excalibase.managed
 ```
 
 ## Troubleshooting

@@ -16,18 +16,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// appDiskOnLVM is a 5Gi app disk on stg1, whose volume group reports free left.
+// appDiskOnLVM is a 5Gi app disk on node-a, whose volume group reports free left.
 func appDiskOnLVM(t *testing.T, free string, placed bool) (*Client, string) {
 	t.Helper()
 	yes := true
 	class := lvmClass(tenantClass, map[string]string{"volgroup": tenantGroup})
 	class.AllowVolumeExpansion = &yes
-	pvc := placedClaim(testNamespace, AppDiskClaimName("app-1", 0), tenantClass, "stg1", "5Gi", "5Gi", nil)
+	pvc := placedClaim(testNamespace, AppDiskClaimName("app-1", 0), tenantClass, "node-a", "5Gi", "5Gi", nil)
 	if !placed {
 		pvc.Annotations = nil
 	}
 	c, _, _ := lvmRoomClient(class, pvc)
-	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", free)))
+	seedLVMNodes(t, c, lvmNode("node-a", vgOf("100Gi", free)))
 	return c, AppDiskClaimName("app-1", 0)
 }
 

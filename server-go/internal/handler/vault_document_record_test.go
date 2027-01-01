@@ -215,6 +215,7 @@ func TestAnInstanceLookupFailureForTheEngineIsAnErrorNotAFallback(t *testing.T) 
 // EXC-1375: the engine's database login reads the project, and for DocumentDB one
 // more record, after the secret itself.
 func TestTheEnginesLoginEndsWhenALaterReadIsNotAnswered(t *testing.T) {
+	shortLookups(t)
 	for name, breakRead := range map[string]func(*testing.T, documentVault, chan struct{}){
 		"the project": func(_ *testing.T, d documentVault, release chan struct{}) {
 			d.h.instances = silentInstances{d.instances, new(atomic.Int32), release}

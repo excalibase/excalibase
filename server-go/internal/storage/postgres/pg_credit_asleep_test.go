@@ -174,7 +174,7 @@ func TestApplyAsleepDefersTheComputeOfADatabaseThatHasSlept(t *testing.T) {
 	mock.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`FROM serverless_state_log`).WithArgs("org-1").WillReturnRows(sqlmock.NewRows([]string{"project_id"}).AddRow("proj-serverless"))
 	mock.ExpectExec(`RELEASE SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
-	got := applyAsleep(context.Background(), db, "org-1", services())
+	got, _ := applyAsleep(context.Background(), db, "org-1", services())
 	if got[0].Size != diskOnly || got[1].Size != asleepFull {
 		t.Fatalf("got %+v and %+v", got[0].Size, got[1].Size)
 	}
@@ -202,7 +202,8 @@ func TestAnUnreadableStateBillsTheOpenSlotAtFullSize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db, mock := asleepDB(t)
 			arrange(mock)
-			for _, service := range applyAsleep(context.Background(), db, "org-1", services()) {
+			billed, _ := applyAsleep(context.Background(), db, "org-1", services())
+			for _, service := range billed {
 				if service.Size != asleepFull || service.Full != nil {
 					t.Fatalf("%s bills %+v", service.ProjectID, service.Size)
 				}

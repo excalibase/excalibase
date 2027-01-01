@@ -1,6 +1,6 @@
 import type { ProjectServices } from '../useProjectServices';
 import { isAddingDatabase } from '../../../../utils/engine';
-import { APPS_STAGE, FUNCTIONS_STAGE, type StageNote } from '../../../../utils/stage';
+import { APPS_STAGE, FUNCTIONS_STAGE, MYSQL_STAGE, STAGE_WORDS, type StageNote } from '../../../../utils/stage';
 
 // 'sibling' is another database beside the one the project has.
 export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage' | 'sibling';
@@ -16,7 +16,7 @@ export interface AddChoice {
 }
 
 const ALL: readonly AddChoice[] = [
-  { kind: 'database', label: 'Database', detail: 'Postgres, MySQL (Beta) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
+  { kind: 'database', label: 'Database', detail: `Postgres, MySQL (${STAGE_WORDS[MYSQL_STAGE.stage]}) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.`, cta: 'Create database' },
   { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue', mark: APPS_STAGE },
   { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
   { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue', mark: FUNCTIONS_STAGE },
@@ -24,8 +24,12 @@ const ALL: readonly AddChoice[] = [
   { kind: 'sibling', label: 'Another database', detail: 'A second database in this project, with its own data and login. Next: engine and name.', cta: 'Continue' },
 ];
 
+// The server refuses every new service of a project waiting to be deleted.
+export const isScheduledForDeletion = (services: ProjectServices): boolean => services.project?.status === 'PENDING_DELETION';
+
 // Only what this install offers and this caller may create.
 export function addChoices(services: ProjectServices): AddChoice[] {
+  if (isScheduledForDeletion(services)) return [];
   const offered: Record<AddKind, boolean> = {
     database: services.canAdmin && services.project?.noDatabase === true && services.project.canAddDatabase === true,
     app: services.canDevelop && services.appHosting,
@@ -82,6 +86,9 @@ export interface Unavailable {
 // Why an old create link cannot open its dialog; null when it can.
 export function unavailableReason(kind: AddKind, services: ProjectServices): Unavailable | null {
   if (addChoices(services).some((choice) => choice.kind === kind)) return null;
+  if (isScheduledForDeletion(services)) {
+    return { testId: 'add-service-leaving', text: 'This project is scheduled for deletion, so nothing can be added to it. Cancel the deletion first.' };
+  }
   if (kind === 'database' && isAddingDatabase(services.project)) {
     return { testId: 'add-database-being-added', text: 'A database is already being added to this project.' };
   }

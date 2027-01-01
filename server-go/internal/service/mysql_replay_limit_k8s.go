@@ -92,6 +92,8 @@ type mysqlHistory struct {
 	// safetyRunToCome is an in-place restore's: its safety backup saves the base run's binlogs before anything is
 	// replayed, so MOCO replays them, and sends the whole file.
 	safetyRunToCome bool
+	// running is when each backup began that still runs.
+	running []time.Time
 }
 
 func (h mysqlHistory) replayOf(inst *domain.DatabaseInstance, wanted time.Time) (replayRange, error) {
@@ -113,7 +115,11 @@ func momentBefore(change time.Time, offered func(time.Time) offeredTime) offered
 // offerAt is moment when that, asked for as a customer would, can really be restored.
 func (a *MySQLBackupAdapter) offerAt(ctx context.Context, objects replayStore, bucket string, inst *domain.DatabaseInstance,
 	history mysqlHistory, moment time.Time, limit int64) offeredTime {
-	point, err := resolveMySQLRestorePoint(history.backups, history.marks, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: moment}})
+	req := domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: moment}}
+	if history.safetyRunToCome {
+		req.Mode = domain.RestoreModeInPlace
+	}
+	point, err := resolveMySQLRestorePoint(history.backups, history.marks, req, history.running...)
 	if err != nil {
 		return ""
 	}

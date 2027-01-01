@@ -79,6 +79,8 @@ type SuspensionState struct {
 	SuspendedAt *time.Time `json:"suspendedAt,omitempty"`
 	// AppsGivenUp counts the apps the last release tried to start and that still do not run: a click on release tries again.
 	AppsGivenUp int `json:"appsGivenUp,omitempty"`
+	// Unfinished is true while the server still closes the suspended account's services, or opens the released one's.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // SignInMethod is a way the account can sign in: a password, or a linked provider.

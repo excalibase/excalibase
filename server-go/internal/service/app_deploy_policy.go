@@ -293,6 +293,24 @@ func (s *AppDeployService) saveReport(deploy *apphost.Deploy, report *apphost.De
 	}
 }
 
+// notingImageRetries has the waits of a deploy say on it when its image is being fetched again.
+func (s *AppDeployService) notingImageRetries(ctx context.Context, deploy *apphost.Deploy) context.Context {
+	return k8s.OnImageRetry(ctx, func(why string) { s.noteImageRetry(deploy, why != "") })
+}
+
+// noteImageRetry says on a running deploy that its image is being fetched again, and takes that back.
+func (s *AppDeployService) noteImageRetry(deploy *apphost.Deploy, again bool) {
+	report := apphost.DeployReport{}
+	if deploy.Spec.Report != nil {
+		report = *deploy.Spec.Report
+	}
+	if report.ImageRetry == again {
+		return
+	}
+	report.ImageRetry = again
+	s.saveReport(deploy, &report)
+}
+
 // failRollout ends a deploy that did not become healthy: it reads why from the
 // copies it started, puts the previous deploy back, records both, and fails.
 func (s *AppDeployService) failRollout(ctx context.Context, deploy *apphost.Deploy, cause error, namespace, name string) {

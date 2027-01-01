@@ -156,6 +156,9 @@ func (s *AppDeployService) waitMeasured(ctx context.Context, deploy *apphost.Dep
 	meter := s.takeGapMeter(deploy.ID)
 	err := s.runtime.WaitForAppRollout(ctx, namespace, name, deploy.ID, timeout)
 	meter.end()
+	if ctx.Err() == nil {
+		s.noteImageRetry(deploy, false)
+	}
 	if err != nil || meter == nil {
 		return err
 	}

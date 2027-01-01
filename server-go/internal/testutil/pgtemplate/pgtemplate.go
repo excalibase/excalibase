@@ -26,6 +26,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
+	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -111,6 +112,8 @@ func (tmpl *Template) start() error {
 			postgres.WithDatabase(templateName),
 			postgres.WithUsername(user),
 			postgres.WithPassword(password),
+			// Tests that start several servers of their own share this one; at 100 a refused connection looks like a fault of theirs.
+			testcontainers.WithCmdArgs("-c", "max_connections=500"),
 			pgready.Wait(),
 		)
 	}, containerstart.Terminate)

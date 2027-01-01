@@ -56,8 +56,8 @@ func moversOf(file *ast.File) []string {
 // movers is everybody who stops, starts, pauses, opens or closes an app, a site, a function or a port, and what a
 // suspension and its release make of it.
 var movers = map[string]string{
-	"cmd/server/wire_credits_zero.go Pause PauseAppForCredit":                              "credit: stopped for it stays, credit starts it",
-	"cmd/server/wire_credits_zero.go Resume ResumeApp":                                     "credit: stopped for it stays, credit starts it",
+	"cmd/server/wire_credits_zero.go pause PauseAppForCredit":                              "credit: stopped for it stays, credit starts it",
+	"cmd/server/wire_credits_zero.go resume ResumeApp":                                     "credit: stopped for it stays, credit starts it",
 	"internal/adminconsole/suspension_limit.go stopApp StopApp":                            "the suspension and its release",
 	"internal/adminconsole/suspension_release.go resume ResumeApp":                         "the suspension and its release",
 	"internal/adminconsole/suspension_release.go resume StopApp":                           "the suspension and its release",
@@ -95,8 +95,8 @@ var movers = map[string]string{
 	"internal/service/app_project_stop.go stopServing WithdrawProjectWorkloads":            "named by its caller: suspension or deletion",
 	"internal/service/code_load_reconcile.go stop StopAppLoadingCode":                      "the check for outside code: stays stopped",
 	"internal/service/crash_guard.go sweepApp SuspendForCrashLoop":                         "the crash guard: the release starts it again",
-	"internal/service/db_isolation.go converge Publish":                                    "staff moves a running port to another address",
-	"internal/service/db_isolation.go putBack Publish":                                     "staff moves a running port to another address",
+	"internal/service/db_endpoint_standing.go publishUnlessSuspended Publish":              "a resume or a staff move: brings back the port of a running database, as the release does",
+	"internal/service/db_endpoint_standing.go publishUnlessSuspended Withdraw":             "a resume or a staff move while suspended: stays closed, the release opens it, or the resume of a paused one",
 	"internal/service/db_read_address.go Publish Publish":                                  "passes on what the port does",
 	"internal/service/db_read_address.go Withdraw Withdraw":                                "passes on what the port does",
 	"internal/service/deletion_goes_on.go leaveStoppedApps LeaveAppsToTheirOwner":          "a scheduled deletion: left to its owner, no release starts it",
@@ -109,7 +109,6 @@ var movers = map[string]string{
 	"internal/service/deletion_grace.go stopWorkloads UnrouteProjectSites":                 "a deletion: the project's status refuses, given up it is started",
 	"internal/service/deletion_grace.go takeBackFailedCancel StopProjectWorkloads":         "a deletion: the project's status refuses, given up it is started",
 	"internal/service/deletion_grace.go takeBackFailedCancel UnrouteProjectSites":          "a deletion: the project's status refuses, given up it is started",
-	"internal/service/pause.go runResume Publish":                                          "the database's pause: the release says later (ErrProjectNotYet) or leaves a paused one",
 	"internal/service/pause.go stopServing Withdraw":                                       "the database's pause: the release says later (ErrProjectNotYet) or leaves a paused one",
 	"internal/service/policy_change_publisher.go PublishConfirmed Publish":                 "a message, no port",
 	"internal/service/policy_change_publisher.go PublishPolicyChange Publish":              "a message, no port",

@@ -91,6 +91,20 @@ describe('PublicPortCard', () => {
     expect(screen.queryByTestId('public-port-just-opened')).toBeNull();
   });
 
+  test.each([
+    [403, 'This organisation is suspended. Contact support.'],
+    [503, "the organisation's standing could not be checked; try again"],
+    [503, "the project's database is being restored; open the public port again when the restore has finished"],
+  ])('a port the service refuses (%i) shows what to do', async (status, sentence) => {
+    vi.mocked(api.put).mockRejectedValue({ response: { status, data: { error: sentence } } });
+    renderCard(closed);
+    await userEvent.click(await screen.findByTestId('public-port-toggle'));
+    await userEvent.click(screen.getByTestId('public-port-confirm'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(sentence);
+    expect(alert).not.toHaveTextContent(/server hit an error/);
+  });
+
   test('says so when the installation offers no public ports', async () => {
     renderCard(
       Object.assign(new Error('503'), {

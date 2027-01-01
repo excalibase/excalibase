@@ -13,7 +13,7 @@ import { appCardDetail, appCardStatus, bucketCardDetail, databaseCardDetail, fun
 import { GuardedLink } from './GuardedLink';
 import { BetaMark } from '../../ui/v2/BetaMark';
 import { isMySQLProject } from '../../../utils/engine';
-import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../../../utils/stage';
+import { APPS_STAGE, FUNCTIONS_STAGE, MYSQL_STAGE, type Stage } from '../../../utils/stage';
 import { serviceKey, type ServiceRef } from './panelState';
 import type { ProjectServices } from './useProjectServices';
 
@@ -57,7 +57,7 @@ function cardClass(variant: CardVariant, selected: boolean): string {
   return cn(CARD_BASE, 'h-24 w-60 rounded-xl p-3.5', selected ? 'border-purple-500 ring-1 ring-purple-500/50' : 'border-border-secondary');
 }
 
-// The narrow rail lets the Beta mark take its own line rather than cut the version and size short.
+// The narrow rail lets the stage mark take its own line rather than cut the version and size short.
 const detailClass = (variant: CardVariant) => cn('flex min-w-0 items-center gap-1.5 text-xs text-text-tertiary', variant === 'rail' && 'flex-wrap');
 
 function ServiceCard({ icon: Icon, name, detail, mark, status, service, selected, to, variant }: CardProps) {
@@ -86,7 +86,7 @@ function ServiceCard({ icon: Icon, name, detail, mark, status, service, selected
 function DatabaseCard({ project, ...rest }: { readonly project: DatabaseInstance } & ItemProps) {
   const { data: tiers } = useTiers();
   const cpu = tiers?.find((tier) => tier.tier === project.tier)?.cpu;
-  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} mark={isMySQLProject(project) ? 'beta' : undefined} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
+  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} mark={isMySQLProject(project) ? MYSQL_STAGE.stage : undefined} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
 }
 
 function AppCard({ app, projectId, ...rest }: { readonly app: App; readonly projectId: string } & ItemProps) {

@@ -236,6 +236,7 @@ func (f *accountFixture) confirmed(t *testing.T) (session, revertToken string) {
 }
 
 func TestEmailChange_NeedsThePasswordAndTheCode(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	if w := f.call(http.MethodPost, accountEmailChangePath, f.session, `{"newEmail":"`+accountMovedTo+`","password":"wrong-password"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("wrong password: %d %s", w.Code, w.Body.String())
@@ -257,6 +258,7 @@ func TestEmailChange_NeedsThePasswordAndTheCode(t *testing.T) {
 // A free address and one another account holds get the same answer and the
 // same pending state; only the mailbox of the taken one learns why nothing came.
 func TestEmailChange_ATakenAddressLooksTheSame(t *testing.T) {
+	cheapPasswords(t)
 	free, taken := newAccountFixture(t), newAccountFixture(t)
 	freeAnswer := free.call(http.MethodPost, accountEmailChangePath, free.session, free.emailChangeBody(accountMovedTo, ""))
 	takenAnswer := taken.call(http.MethodPost, accountEmailChangePath, taken.session, taken.emailChangeBody("BOSS@example.test", ""))
@@ -314,6 +316,7 @@ func TestEmailChange_NeedsOutgoingMail(t *testing.T) {
 // The link works only for the account that asked: opened by another account
 // or signed out, it moves nothing and stays unspent.
 func TestEmailChange_ConfirmIsBoundToTheAskingAccount(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	token := f.requestChange(t, accountMovedTo)
 	stranger := f.signIn(t, "boss")
@@ -332,6 +335,7 @@ func TestEmailChange_ConfirmIsBoundToTheAskingAccount(t *testing.T) {
 }
 
 func TestEmailChange_ConfirmMovesTheAddressAndEndsOtherSessions(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	logs := recordLogs(t)
 	other := f.signIn(t, "mfauser")
@@ -367,6 +371,7 @@ func TestEmailChange_ConfirmMovesTheAddressAndEndsOtherSessions(t *testing.T) {
 }
 
 func TestEmailChange_ExpiredOrCancelledLinksDoNothing(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	token := f.requestChange(t, accountMovedTo)
 	f.clock = f.clock.Add(domain.StudioEmailChangeTTL + time.Minute)
@@ -395,6 +400,7 @@ func TestEmailChange_NoSecondChangeWhileTheUndoIsOpen(t *testing.T) {
 }
 
 func TestEmailChange_RevertTakesTheAccountBackAndEndsEverything(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	session, revert := f.confirmed(t)
 	key := f.accessKey(t, mfaUserID)
@@ -421,6 +427,7 @@ func TestEmailChange_RevertTakesTheAccountBackAndEndsEverything(t *testing.T) {
 }
 
 func TestEmailChange_RevertAfterTheWindowDoesNothing(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	f.clock = f.clock.Add(domain.StudioEmailRevertTTL + time.Minute)
@@ -435,6 +442,7 @@ func TestEmailChange_RevertAfterTheWindowDoesNothing(t *testing.T) {
 // The undo's mail says what it took, and a second step it removed loses its
 // sealed secret too, so the owner enrols afresh after "Forgot password".
 func TestEmailChange_RevertForgetsTheMoversSecondStep(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	f.changes.took = domain.StudioEmailRevert{SSHKeysRevoked: 1, SecondStepRemoved: true}
@@ -456,6 +464,7 @@ func TestEmailChange_RevertForgetsTheMoversSecondStep(t *testing.T) {
 }
 
 func TestEmailChange_RevertKeepsAnOlderSecondStep(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	f.vault.data[studioMFAVaultPath(mfaUserID)] = map[string]string{"secret": "the-owners"}
@@ -491,6 +500,7 @@ func TestEmailChange_RevertCountsWhatItTook(t *testing.T) {
 }
 
 func TestEmailChange_RevertNamesNothingItDidNotTake(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
@@ -507,6 +517,7 @@ func TestEmailChange_RevertNamesNothingItDidNotTake(t *testing.T) {
 // The SDK keys the account made live in excalibase-auth, so the undo revokes
 // each there once its commit is in, and the mail names them.
 func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	keys := &fakeSDKKeys{}
 	ledger := &fakeRevokeLedger{}
@@ -542,6 +553,7 @@ func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
 // the owner, the audit row counts and names it, and it stays on the ledger for
 // the sweep to retry.
 func TestEmailChange_RevertNamesSDKKeysItCouldNotRevoke(t *testing.T) {
+	cheapPasswords(t)
 	for name, keys := range map[string]SDKKeyRevoker{"auth refused": &fakeSDKKeys{revokeErr: errors.New("auth down")}, "no auth service": nil} {
 		t.Run(name, func(t *testing.T) {
 			f := newAccountFixture(t)
