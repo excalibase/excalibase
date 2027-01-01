@@ -116,7 +116,12 @@ func (s *MigrationService) reap(ctx context.Context, listed domain.MigrationReco
 	if err != nil || record == nil || record.Status != migrationStatusRunning {
 		return false, err
 	}
-	return s.history.SettleRead(ctx, s.interrupted(ctx, inst, *record, ended), record.TransactionID)
+	final := s.interrupted(ctx, inst, *record, ended)
+	settled, err := s.history.SettleRead(ctx, final, record.TransactionID)
+	if settled {
+		s.announceReaped(final)
+	}
+	return settled, err
 }
 
 const interruptedByRestart = "The migration was interrupted when the service restarted. "

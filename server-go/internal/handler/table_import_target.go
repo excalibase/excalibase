@@ -75,7 +75,7 @@ func (t *projectImportTarget) EndSessions(ctx context.Context, projectID, tag st
 	return importrun.EndSessions(ctx, db, tag)
 }
 
-// AnnounceImported tells the data API a finished import changed the schema.
+// AnnounceImported tells the data API a finished import or migration changed the schema.
 func (h *SchemaHandler) AnnounceImported(ctx context.Context, projectID string) {
 	if h.publisher == nil {
 		return

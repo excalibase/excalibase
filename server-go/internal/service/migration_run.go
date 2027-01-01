@@ -179,7 +179,14 @@ func (r *migrationRun) execute(ctx context.Context) {
 		scriptReturned = true
 	}
 	execErr = r.explain(capped, runCtx, execErr)
-	if r.abandoned.Load() || errors.Is(context.Cause(runCtx), errSettledElsewhere) {
+	if r.abandoned.Load() {
+		return
+	}
+	// Before the record is settled: a pod that dies in between leaves the run to the reaper, which tells it again.
+	if scriptReturned && r.mayHaveChangedSchema(execErr) {
+		s.announceSchemaChange(r.projectID)
+	}
+	if errors.Is(context.Cause(runCtx), errSettledElsewhere) {
 		return
 	}
 	r.settle(runCtx, execErr, time.Since(start))
@@ -340,6 +347,9 @@ func (r *migrationRun) crashed(ctx context.Context, cause any, scriptReturned bo
 		final.OutcomeUnknown = true
 		final.TransactionID, final.TransactionDatabase = r.commitOf.ID, r.commitOf.Database
 		final.ErrorMessage, final.Output = stoppedByOurFault+commitUnanswered, stoppedByOurFault+commitUnanswered
+	}
+	if final.OutcomeUnknown || outcome == interruptedPartial {
+		r.svc.announceSchemaChange(r.projectID)
 	}
 	// A store that panics again leaves the row RUNNING for the reaper.
 	defer func() {

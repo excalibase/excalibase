@@ -329,7 +329,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
 			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).
-			r.With(admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
+			r.With(admin, db, d.schemaHandler.AnnounceSchemaChange).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
 			r.With(db).Route("/documentdb/collections", func(c chi.Router) {
 				d.provHandler.SplitDocumentCollectionRoutes(c, c.With(admin))

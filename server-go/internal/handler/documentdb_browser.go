@@ -43,12 +43,14 @@ func NewDocumentBrowserHandler(api DocumentBrowserAPI) *DocumentBrowserHandler {
 	return &DocumentBrowserHandler{api: api}
 }
 
-func (h *DocumentBrowserHandler) Routes(r chi.Router) {
+// Routes mounts the browser. schemaChange runs around making and dropping a collection, never around a
+// write of documents.
+func (h *DocumentBrowserHandler) Routes(r chi.Router, schemaChange func(http.Handler) http.Handler) {
 	r.Get("/databases", h.listDatabases)
 	r.Get("/databases/{database}/collections", h.listCollections)
-	r.Post("/databases/{database}/collections", h.createCollection)
+	r.With(schemaChange).Post("/databases/{database}/collections", h.createCollection)
 	r.Route("/databases/{database}/collections/{collection}", func(r chi.Router) {
-		r.Delete("/", h.dropCollection)
+		r.With(schemaChange).Delete("/", h.dropCollection)
 		r.Get("/documents", h.find)
 		r.Post("/documents", h.insert)
 		r.Put("/documents", h.replace)
