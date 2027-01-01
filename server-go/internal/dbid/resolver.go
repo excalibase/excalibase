@@ -100,6 +100,43 @@ func (r *Resolver) Resolve(ctx context.Context, alias string) (string, bool, err
 	return key, found, nil
 }
 
+// Held reports whether alias has an answer here that needs no new lookup to be trusted:
+// a found id at any age (a refresh of it is not limited), or an unknown id not yet expired.
+func (r *Resolver) Held(alias string) bool {
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cached, ok := r.entries[alias]
+	return ok && (cached.found || now.Before(cached.expires))
+}
+
+// Alias is one public database id and the key it names.
+type Alias struct {
+	ID  string
+	Key string
+}
+
+// Warm fills the cache with found ids from list before the first request, up to half
+// the cache so unknown ids keep room. A failed list leaves the cache as it was.
+func (r *Resolver) Warm(ctx context.Context, list func(ctx context.Context, limit int) ([]Alias, error)) error {
+	limit := r.max / 2
+	aliases, err := list(ctx, limit)
+	if err != nil {
+		return err
+	}
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, alias := range aliases {
+		if i >= limit {
+			break
+		}
+		r.makeRoom(alias.ID)
+		r.store(alias.ID, entry{key: alias.Key, found: true, expires: now.Add(r.hit)})
+	}
+	return nil
+}
+
 func (r *Resolver) size() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

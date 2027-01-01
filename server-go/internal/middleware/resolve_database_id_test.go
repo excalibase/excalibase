@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/lookuplimit"
 )
 
 type fakeKeys struct {
@@ -27,6 +29,9 @@ func (f *fakeKeys) Resolve(_ context.Context, alias string) (string, bool, error
 	return key, found, nil
 }
 
+// Held is false: every id is looked up, as on a server that just started.
+func (f *fakeKeys) Held(string) bool { return false }
+
 func legacyKeys() *fakeKeys {
 	return &fakeKeys{keys: map[string]string{"db-abc": "proj-abc", "proj-abc": "proj-abc", "db-new1": "db-new1"}}
 }
@@ -35,7 +40,7 @@ func legacyKeys() *fakeKeys {
 // first, and answers what the route handler saw.
 func serveResolved(keys KeyResolver, target string) (code int, seen string) {
 	router := chi.NewRouter()
-	router.Use(ResolveDatabaseID(keys))
+	router.Use(ResolveDatabaseID(keys, lookuplimit.New(nil)))
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		seen = chi.URLParam(r, "projectId")
 		w.WriteHeader(http.StatusOK)
@@ -126,7 +131,7 @@ func TestAnEncodedPathIsRefusedNotGuessed(t *testing.T) {
 
 func TestOnlyTheProjectSegmentIsRewritten(t *testing.T) {
 	router := chi.NewRouter()
-	router.Use(ResolveDatabaseID(legacyKeys()))
+	router.Use(ResolveDatabaseID(legacyKeys(), lookuplimit.New(nil)))
 	var tail string
 	router.Get("/api/projects/{projectId}/tables/{table}", func(w http.ResponseWriter, r *http.Request) {
 		tail = chi.URLParam(r, "table")
@@ -142,7 +147,7 @@ func TestMetricsKeyBoundToProjMatchesDbPath(t *testing.T) {
 	for _, target := range []string{"/api/projects/db-abc/metrics", "/api/projects/proj-abc/metrics"} {
 		reached := false
 		router := chi.NewRouter()
-		router.Use(ResolveDatabaseID(legacyKeys()))
+		router.Use(ResolveDatabaseID(legacyKeys(), lookuplimit.New(nil)))
 		router.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !metricsKeyMayCall(r, "proj-abc") {
@@ -190,7 +195,7 @@ func TestPublicPathsKeepProjIDsAndAnswerUnknownDbIDLikeUnknownProjID(t *testing.
 
 func TestPublicPathsRewriteOnlyTheIDSegment(t *testing.T) {
 	router := chi.NewRouter()
-	router.Use(ResolveDatabaseID(legacyKeys()))
+	router.Use(ResolveDatabaseID(legacyKeys(), lookuplimit.New(nil)))
 	var fn string
 	router.HandleFunc("/functions/v1/{projectId}/{fnId}", func(w http.ResponseWriter, r *http.Request) {
 		fn = chi.URLParam(r, "fnId")
@@ -221,7 +226,7 @@ func TestEscapedTailsAreKeptWhileTheIDIsRewritten(t *testing.T) {
 	} {
 		var seen, splat string
 		router := chi.NewRouter()
-		router.Use(ResolveDatabaseID(legacyKeys()))
+		router.Use(ResolveDatabaseID(legacyKeys(), lookuplimit.New(nil)))
 		handler := func(w http.ResponseWriter, r *http.Request) {
 			seen = chi.URLParam(r, "projectId")
 			splat = chi.URLParam(r, "*")
