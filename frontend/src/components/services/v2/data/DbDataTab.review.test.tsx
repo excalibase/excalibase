@@ -101,6 +101,7 @@ describe('a MySQL-shaped project: the schema is the database name', () => {
     expect(await screen.findByRole('checkbox', { name: 'orders user read' })).toBeChecked();
     await userEvent.click(screen.getByRole('checkbox', { name: 'orders anon read' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow all rows' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/provision/p1/permissions/tables/app.orders/roles/anon/select', { filter: {}, columns: '*' }));
   });
 });

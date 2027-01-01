@@ -67,3 +67,19 @@ func (s *AppDeployService) liveWorkloadName(ctx context.Context, app *apphost.Ap
 	}
 	return k8s.AppSlotDeploymentName(app.Name, state.Live), nil
 }
+
+// AppServedName is the name the app is served under: its present one, or after a rename the earlier one until the next
+// deploy. The runtime is asked only when the deploys on record leave that open, so an app never renamed waits for nothing.
+func (s *AppDeployService) AppServedName(ctx context.Context, projectID, appID, appName string) (string, error) {
+	if other, err := s.deploys.RanUnderOtherName(projectID, appID, appName); err != nil || !other {
+		return appName, err
+	}
+	namespace, err := s.namespaceFor(projectID)
+	if errors.Is(err, errNoAppNamespace) {
+		return appName, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.runtime.AppWorkloadName(ctx, namespace, appID, appName)
+}

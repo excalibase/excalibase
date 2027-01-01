@@ -275,11 +275,12 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err != nil {
 		return nil, s.noWorkload(err)
 	}
-	serving, err := s.deployToResume(ctx, namespace, app)
+	stored := app
+	app, serving, err := s.deployToResume(ctx, namespace, stored)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.refuseProxyOnResume(ctx, namespace, app, actor); err != nil {
+	if err := s.refuseProxyOnResume(ctx, namespace, stored, app.Name, actor); err != nil {
 		return nil, err
 	}
 	if _, err := s.apps.Transition(projectID, appID,
@@ -291,11 +292,12 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 		return nil, s.putBack(projectID, appID, apphost.StatusResuming, app.Status, err, resumeRefusals...)
 	}
 	// A disk above the plan is lowered before the app comes back, or the resume is refused.
-	fitted, err := s.fitDiskToPlan(ctx, namespace, app)
+	// It writes the whole app, so it gets the stored one: the name its copies carry must not undo a rename.
+	fitted, err := s.fitDiskToPlan(ctx, namespace, stored)
 	if err != nil {
 		return nil, s.putBack(projectID, appID, apphost.StatusResuming, app.Status, err, diskRefusals...)
 	}
-	app = fitted
+	app.Disk = fitted.Disk
 	if app.Disk != nil {
 		if err := s.runtime.RepointAppDisk(ctx, namespace, appID, k8s.AppDiskClaimName(appID, app.Disk.Generation)); err != nil {
 			return nil, err

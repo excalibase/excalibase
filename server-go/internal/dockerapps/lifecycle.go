@@ -71,6 +71,43 @@ func (r *Runtime) WaitForAppPodsGone(ctx context.Context, _ string, appID string
 	}
 }
 
+// AppWorkloadName is the name the app is served under. A rename reaches it only with the next deploy, so until then it
+// is the name its route was made for, or the one its containers carry where the route does not say.
+func (r *Runtime) AppWorkloadName(ctx context.Context, _, appID, appName string) (string, error) {
+	all, err := r.listApps(ctx, labelApp, appID)
+	if err != nil || len(all) == 0 {
+		return appName, err
+	}
+	record, err := r.loadRecord(all[0].Labels[labelProject], appID)
+	if err != nil {
+		return "", err
+	}
+	if record != nil && record.Host != "" {
+		if host, err := r.opts.Route.Hostname(record.AppName, record.Project); err == nil && host == record.Host {
+			return record.AppName, nil
+		}
+	}
+	deploy, err := r.lastApplied(all)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range all {
+		if c.Labels[labelDeploy] == deploy {
+			return c.Labels[labelAppName], nil
+		}
+	}
+	return appName, nil
+}
+
+// carrying is the containers under the app's name, or all of them when none is: a deploy under a new name that failed
+// leaves the copies that serve under the earlier one, and the deploy on record then says which they are.
+func carrying(all []container.Summary, appName string) []container.Summary {
+	if named := where(all, func(c container.Summary) bool { return c.Labels[labelAppName] == appName }); len(named) > 0 {
+		return named
+	}
+	return all
+}
+
 // newestDeploy is the containers of the app's latest deploy under its current
 // name, as Kubernetes resumes a Deployment's current template.
 func (r *Runtime) newestDeploy(ctx context.Context, appID, appName string) (all, newest []container.Summary, err error) {
@@ -78,7 +115,7 @@ func (r *Runtime) newestDeploy(ctx context.Context, appID, appName string) (all,
 	if err != nil {
 		return nil, nil, err
 	}
-	named := where(all, func(c container.Summary) bool { return c.Labels[labelAppName] == appName })
+	named := carrying(all, appName)
 	if len(named) == 0 {
 		return all, nil, k8s.ErrAppNotDeployed
 	}
@@ -387,11 +424,11 @@ func (r *Runtime) RestoreAppRoute(ctx context.Context, namespace string, app *ap
 			return err
 		}
 	}
-	list, err := r.listApps(ctx, labelApp, app.ID, labelAppName, app.Name)
+	list, err := r.listApps(ctx, labelApp, app.ID)
 	if err != nil {
 		return err
 	}
-	running := containerNames(where(list, func(c container.Summary) bool { return c.State == container.StateRunning }))
+	running := containerNames(where(carrying(list, app.Name), func(c container.Summary) bool { return c.State == container.StateRunning }))
 	return r.updateRecord(app.ProjectID, app.ID, func(record *appRecord) error {
 		record.AppName, record.Host, record.Port, record.Withdrawn = app.Name, host, port, false
 		record.Serving = running

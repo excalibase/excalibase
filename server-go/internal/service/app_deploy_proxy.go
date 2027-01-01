@@ -46,8 +46,8 @@ func appSubjectWithCommand(app *apphost.App, image string, env []apphost.EnvVar,
 // now, the config of the deploy that last ran, and the images the paused
 // workload itself holds, which are what actually run. The last is read from the
 // runtime and a resume that cannot read it is refused, never allowed. The app
-// is left stopped when any of them is refused.
-func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace string, app *apphost.App, actor string) error {
+// is left stopped when any of them is refused. The copies carry the name running.
+func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace string, app *apphost.App, running, actor string) error {
 	if s.proxyGuard == nil {
 		return nil
 	}
@@ -72,11 +72,11 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 			return err
 		}
 	}
-	return s.refusePausedImages(ctx, namespace, app, actor)
+	return s.refusePausedImages(ctx, namespace, app, running, actor)
 }
 
-func (s *AppDeployService) refusePausedImages(ctx context.Context, namespace string, app *apphost.App, actor string) error {
-	images, err := s.runtime.PausedAppImages(ctx, namespace, app.ID, app.Name)
+func (s *AppDeployService) refusePausedImages(ctx context.Context, namespace string, app *apphost.App, running, actor string) error {
+	images, err := s.runtime.PausedAppImages(ctx, namespace, app.ID, running)
 	if errors.Is(err, k8s.ErrAppNotPaused) {
 		return s.notPaused(app) // the customer's answer, without our step in front of it
 	}

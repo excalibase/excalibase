@@ -564,6 +564,18 @@ func (s *PostgresDeployStore) HasDeployedURL(projectID, appID, url string) (bool
 	return found, nil
 }
 
+func (s *PostgresDeployStore) RanUnderOtherName(projectID, appID, name string) (bool, error) {
+	var found bool
+	err := s.db.QueryRow(`
+SELECT EXISTS (SELECT 1 FROM app_deploys WHERE project_id = $1 AND app_id = $2 AND COALESCE(spec->>'appName', '') <> $3
+	AND revision >= COALESCE((SELECT max(revision) FROM app_deploys WHERE project_id = $1 AND app_id = $2 AND status = $4), 0))`,
+		projectID, appID, name, DeployStatusSucceeded).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look up the names the app was deployed under: %w", err)
+	}
+	return found, nil
+}
+
 func (s *PostgresDeployStore) GetLatest(projectID, appID string) (*Deploy, error) {
 	deploys, err := s.ListByApp(projectID, appID, 1)
 	if err != nil {

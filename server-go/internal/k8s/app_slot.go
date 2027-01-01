@@ -30,10 +30,11 @@ const (
 	appGreenObjectPrefix = "appg-"
 	// liveSlotAnnotation, on the app's Service, names the slot that serves. A Service
 	// without it belongs to an app that was never switched, which serves from blue.
-	liveSlotAnnotation   = "excalibase.io/live-slot"
-	errSlotForeignOwner  = "%w: %s belongs to something other than this app"
-	errReadAppDeployment = "read app deployment: %w"
-	errReadAppService    = "read the app's service: %w"
+	liveSlotAnnotation    = "excalibase.io/live-slot"
+	errSlotForeignOwner   = "%w: %s belongs to something other than this app"
+	errReadAppDeployment  = "read app deployment: %w"
+	errListAppDeployments = "list app deployments: %w"
+	errReadAppService     = "read the app's service: %w"
 )
 
 // validSlot is true for the two slots; anything else must never reach a name or a delete.

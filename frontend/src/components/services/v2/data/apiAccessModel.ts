@@ -7,6 +7,15 @@ import { permissionFor } from '../../../../utils/permissionModel';
 // a row filter or a column list is not replaced by full access. Tables are
 // named by their qualified key (schema.table), as the permission document does.
 
+export const LABEL: Record<Operation, string> = { select: 'Read', insert: 'Insert', update: 'Update', delete: 'Delete' };
+
+export const operationWord = (operation: Operation) => (operation === 'select' ? 'read' : operation);
+
+export interface AccessTable {
+  readonly name: string;
+  readonly schema: string;
+}
+
 export const ruleKey = (table: string, role: string, operation: Operation) => `${table}|${role}|${operation}`;
 
 export type Draft = Readonly<Record<string, boolean>>;

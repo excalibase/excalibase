@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 func TestSweep_ServesEveryIssuedAppHostCertificate(t *testing.T) {
@@ -79,5 +81,32 @@ func TestHostCertificate_ARealFailureIsAnError(t *testing.T) {
 	}
 	if _, err := f.svc.HostCertificate(context.Background(), f.app.ProjectID, "nope"); !errors.Is(err, apphost.ErrAppNotFound) {
 		t.Fatalf("missing app: %v", err)
+	}
+}
+
+// Until the next deploy a renamed app is served under its earlier name, and that address has the certificate.
+func TestHostCertificate_ARenamedAppReportsTheAddressThatAnswers(t *testing.T) {
+	f := newDomainFixture(t)
+	f.deploys.runtime = carriesEarlierName{f.kube, "earlier"}
+	f.deploys.deploys = &fakeDeployStore{deploys: []*apphost.Deploy{{ID: "d1", ProjectID: f.app.ProjectID, AppID: f.app.ID,
+		Status: apphost.DeployStatusSucceeded, Spec: apphost.DeploySpec{AppName: "earlier"}}}}
+	f.kube.HostCerts[testDeployNamespace+"/earlier"] = k8s.CertificateState{Ready: true}
+	view, err := f.svc.HostCertificate(context.Background(), f.app.ProjectID, f.app.ID)
+	if err != nil || view.Status != apphost.DomainActive || !strings.HasPrefix(view.Hostname, "earlier-") {
+		t.Fatalf("view = %+v, %v", view, err)
+	}
+}
+
+func TestAppServedName_AnAppThatNeverRanHasItsOwn(t *testing.T) {
+	f := newDomainFixture(t)
+	f.deploys.deploys = &fakeDeployStore{deploys: []*apphost.Deploy{{ID: "d1", ProjectID: f.app.ProjectID, AppID: f.app.ID}}}
+	projects := f.deploys.instances.(*fakestore.Instances)
+	projects.Items[f.app.ProjectID].Namespace = ""
+	if name, err := f.deploys.AppServedName(context.Background(), f.app.ProjectID, f.app.ID, "web"); err != nil || name != "web" {
+		t.Errorf("%q, %v", name, err)
+	}
+	f.deploys.instances = failingInstances{projects}
+	if name, err := f.deploys.AppServedName(context.Background(), f.app.ProjectID, f.app.ID, "web"); err == nil {
+		t.Errorf("a project that cannot be read has the name %q", name)
 	}
 }

@@ -647,6 +647,19 @@ func (f *fakeDeployStore) HasDeployedURL(projectID, appID, url string) (bool, er
 	}), f.listErr
 }
 
+func (f *fakeDeployStore) RanUnderOtherName(projectID, appID, name string) (bool, error) {
+	deploys, err := f.ListByApp(projectID, appID, 0)
+	for _, deploy := range deploys {
+		if deploy.Spec.AppName != name {
+			return true, err
+		}
+		if deploy.Status == apphost.DeployStatusSucceeded {
+			break
+		}
+	}
+	return false, err
+}
+
 func (f *fakeDeployStore) GetLastSucceeded(projectID, appID string) (*apphost.Deploy, error) {
 	deploys, err := f.ListByApp(projectID, appID, 0)
 	if err != nil {

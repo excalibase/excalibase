@@ -41,3 +41,9 @@ export function fullAccess<O extends Operation>(operation: O): PermissionByOpera
   };
   return byOperation[operation];
 }
+
+// Who a built-in role is, for somebody who does not know its name; empty for a project's own role.
+export function roleInWords(role: string): string {
+  if (role === 'user') return 'every signed-in user';
+  return role === 'anon' ? 'anyone, without signing in' : '';
+}

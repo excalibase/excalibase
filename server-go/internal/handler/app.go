@@ -102,7 +102,7 @@ func NewAppHandler(store apphost.Store, project apphost.ProjectFacts, route apph
 	return &AppHandler{store: store, project: project, route: route}
 }
 
-// appResponse adds the URL, derived rather than stored so a renamed app or a new domain never shows a stale one.
+// appResponse adds the URL the app answers at, derived rather than stored so a deploy or a new domain never leaves a stale one.
 type appResponse struct {
 	*apphost.App
 	URL string `json:"url,omitempty"`
@@ -130,16 +130,8 @@ func (h *AppHandler) withRestarts(ctx context.Context, response appResponse) app
 }
 
 // present leaves the URL out when the app has no hostname; its deploy is what reports why.
-func (h *AppHandler) present(app *apphost.App) appResponse {
-	app = app.WithoutSecretPaths()
-	if app.Internal {
-		return appResponse{App: app}
-	}
-	url, err := h.route.URL(app.Name, app.ProjectID)
-	if err != nil {
-		return appResponse{App: app}
-	}
-	return appResponse{App: app, URL: url}
+func (h *AppHandler) present(ctx context.Context, app *apphost.App) appResponse {
+	return appResponse{App: app.WithoutSecretPaths(), URL: h.address(ctx, app)}
 }
 
 // projectSources answers what a project exposes to a reference variable. The
@@ -234,7 +226,7 @@ func (h *AppHandler) List(w http.ResponseWriter, r *http.Request) {
 	mayReadValues := callerMayReadAppValues(r)
 	out := make([]appResponse, 0, len(apps))
 	for _, app := range apps {
-		out = append(out, h.withRestarts(r.Context(), h.present(withoutValuesUnless(mayReadValues, app))))
+		out = append(out, h.withRestarts(r.Context(), h.present(r.Context(), withoutValuesUnless(mayReadValues, app))))
 	}
 	writeJSON(w, out)
 }
@@ -348,7 +340,7 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", strconv.Itoa(app.Version))
 	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, h.present(app))
+	writeJSON(w, h.present(r.Context(), app))
 }
 
 // Update applies a partial change onto the stored app. The body is read into

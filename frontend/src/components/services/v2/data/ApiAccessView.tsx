@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { OPERATIONS, apiErrorMessage, type Operation } from '../../../../api/permissions';
@@ -11,15 +11,9 @@ import { PermissionEditor } from '../../../permissions/PermissionEditor';
 import { SidePanel } from '../../../ui/SidePanel';
 import { Skeleton } from '../../../ui/Skeleton';
 import { ErrorState } from '../../../ui/v2/ErrorState';
-import { cellOn, filterSummary, pendingChanges, ruleKey, type Draft } from './apiAccessModel';
+import { AllRowsQuestion } from './AllRowsQuestion';
+import { LABEL, cellOn, filterSummary, operationWord, pendingChanges, ruleKey, type AccessTable, type Draft, type RuleChange } from './apiAccessModel';
 import { dataSearch } from './dataModel';
-
-const LABEL: Record<Operation, string> = { select: 'Read', insert: 'Insert', update: 'Update', delete: 'Delete' };
-
-export interface AccessTable {
-  readonly name: string;
-  readonly schema: string;
-}
 
 interface Editing {
   readonly table: AccessTable;
@@ -71,6 +65,9 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
   const [editing, setEditing] = useState<Editing | null>(null);
   const [file, setFile] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [asked, setAsked] = useState<readonly RuleChange[] | null>(null);
+  // Counts the closed questions, so a read that ends after Cancel sends nothing.
+  const question = useRef(0);
   const [failure, setFailure] = useState<string | null>(null);
 
   if (roleLoading || (canDevelop && doc.isPending)) return <div className="space-y-2 p-4"><Skeleton className="h-6 w-1/3" /><Skeleton className="h-4 w-full" /></div>;
@@ -82,11 +79,46 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
   const shown = only ? tables.filter((t) => t.name === only) : tables;
   const changes = pendingChanges(doc.data, draft);
 
+  // What is still to change by the rules as they are now: a rule another person saved meanwhile is not written over.
+  // Null when they cannot be read.
+  const readAgain = async () => {
+    setSaving(true);
+    const fresh = await doc.refetch();
+    setSaving(false);
+    return fresh.isError ? null : pendingChanges(fresh.data, draft);
+  };
+  const closeQuestion = () => {
+    question.current += 1;
+    setAsked(null);
+  };
   const saveRules = async () => {
+    const now = await readAgain();
+    if (now?.some((change) => change.action === 'put')) setAsked(now);
+    else if (now) await write(now);
+  };
+  const allowAllRows = async () => {
+    const mine = question.current;
+    const named = new Set(asked?.map((change) => ruleKey(change.table, change.role, change.operation)));
+    const now = await readAgain();
+    if (mine !== question.current) return;
+    if (now?.some((change) => change.action === 'put' && !named.has(ruleKey(change.table, change.role, change.operation)))) {
+      setAsked(now);
+      return;
+    }
+    closeQuestion();
+    if (now) await write(now);
+  };
+
+  const write = async (due: readonly RuleChange[]) => {
+    if (due.length === 0) {
+      setDraft({});
+      toast.info('Nothing was saved: somebody else changed these rules in the meantime. The table shows them as they are now.');
+      return;
+    }
     setSaving(true);
     setFailure(null);
     try {
-      for (const change of changes) {
+      for (const change of due) {
         if (change.action === 'put') await save.mutateAsync({ table: change.table, role: change.role, operation: change.operation, permission: fullAccess(change.operation) });
         else await remove.mutateAsync({ table: change.table, role: change.role, operation: change.operation });
       }
@@ -129,20 +161,17 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
                     <td className="px-3 py-[9px]"><span className="rounded-full border border-border-secondary px-2 py-0.5 text-xs text-text-secondary">{role}</span></td>
                     {OPERATIONS.map((operation) => (
                       <td key={operation} className="px-3 py-[9px]">
-                        <input type="checkbox" aria-label={`${t.name} ${role} ${operation === 'select' ? 'read' : operation}`} checked={cellOn(doc.data, draft, key, role, operation)}
+                        <input type="checkbox" aria-label={`${t.name} ${role} ${operationWord(operation)}`} checked={cellOn(doc.data, draft, key, role, operation)}
                           onChange={(event) => setDraft((current) => ({ ...current, [ruleKey(key, role, operation)]: event.target.checked }))} />
                       </td>
                     ))}
                     <td className="px-3 py-[9px]">
                       <code className={filterSummary(doc.data, key, role) === 'all rows' ? 'text-text-tertiary' : ''}>{filterSummary(doc.data, key, role)}</code>
                       <span className="mt-1 flex flex-wrap gap-1">
-                        {existing.map((operation) => {
-                          const word = operation === 'select' ? 'read' : operation;
-                          return (
-                            <button key={operation} type="button" className="rounded border border-border-secondary px-1.5 py-0.5 text-xs text-purple-400 hover:bg-surface-hover" aria-label={`Edit ${word} rule of ${role} on ${t.name}`}
-                              onClick={() => setEditing({ table: t, role, operation })}>{LABEL[operation]}</button>
-                          );
-                        })}
+                        {existing.map((operation) => (
+                          <button key={operation} type="button" className="rounded border border-border-secondary px-1.5 py-0.5 text-xs text-purple-400 hover:bg-surface-hover" aria-label={`Edit ${operationWord(operation)} rule of ${role} on ${t.name}`}
+                            onClick={() => setEditing({ table: t, role, operation })}>{LABEL[operation]}</button>
+                        ))}
                       </span>
                     </td>
                   </tr>
@@ -157,6 +186,8 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
         <span><b className="text-text-primary">anon</b> = anyone: a request with no sign-in, with or without a key. <b className="text-text-primary">user</b> = signed-in end users of your app; <code>jwt.sub</code> is their id.</span>
         <span>A role&apos;s rules that exist are listed in the last column: pick Read, Insert, Update or Delete there to edit its row filter, columns or check. View as file shows every rule, read-only. Changes apply on save, no restart.</span>
       </div>
+      <AllRowsQuestion asked={asked} tables={tables} onClose={closeQuestion} onConfirm={allowAllRows}
+        onLimit={(table, role, operation) => { closeQuestion(); setEditing({ table, role, operation }); }} />
       {editing && <RuleEditor key={`${editing.table.schema}.${editing.table.name}|${editing.role}|${editing.operation}`} projectId={projectId} editing={editing} onClose={() => setEditing(null)} />}
       <SidePanel open={file} onClose={() => setFile(false)} title="Access rules" width="w-[32rem]">
         <pre className="overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs" data-testid="rules-file">{JSON.stringify(doc.data, null, 2)}</pre>

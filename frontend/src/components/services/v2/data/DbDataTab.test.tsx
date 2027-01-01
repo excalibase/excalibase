@@ -201,6 +201,7 @@ describe('data tab: the other views', () => {
     expect(save).toBeDisabled();
     await userEvent.click(box);
     await userEvent.click(save);
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow all rows' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/provision/p1/permissions/tables/public.orders/roles/anon/select', { filter: {}, columns: '*' }));
     expect(api.put).toHaveBeenCalledTimes(1);
     expect(api.delete).not.toHaveBeenCalled();

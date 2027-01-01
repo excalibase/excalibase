@@ -205,6 +205,7 @@ type keptDeploys struct {
 	listErr    error
 }
 
+func (k *keptDeploys) RanUnderOtherName(string, string, string) (bool, error) { return false, nil }
 func (k *keptDeploys) HasDeployedURL(string, string, string) (bool, error) {
 	return false, nil
 }

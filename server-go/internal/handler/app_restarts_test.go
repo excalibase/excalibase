@@ -26,13 +26,18 @@ func (f fakeRestarts) AppRestarts(_ context.Context, _, appID string) (k8s.AppRe
 func restartsRouter(t *testing.T, restarts AppRestartReader) (chi.Router, *fakeAppStore) {
 	t.Helper()
 	store := newFakeAppStore()
+	return appRoutesOver(store, restarts), store
+}
+
+// appRoutesOver serves the app routes over a store and a runtime reader.
+func appRoutesOver(store *fakeAppStore, restarts AppRestartReader) chi.Router {
 	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
 	h.SetFeatures(features.NewStatic(features.All()...))
 	h.SetAppLimits(fakeAppLimits{limit: testAppLimit})
 	h.SetRestarts(restarts)
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/apps", func(r chi.Router) { h.Routes(r) })
-	return r, store
+	return r
 }
 
 type restartsView struct {

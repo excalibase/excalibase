@@ -57,6 +57,7 @@ describe('API access grid', () => {
     vi.mocked(api.put).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 403, data: { error: 'Not allowed to change rules' } } }));
     await userEvent.click(await screen.findByRole('checkbox', { name: 'customers anon read' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow all rows' }));
     expect(await screen.findByTestId('api-access-error')).toHaveTextContent('Not allowed to change rules');
     expect(screen.getByRole('checkbox', { name: 'customers anon read' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Save rules' })).toBeEnabled();

@@ -62,6 +62,12 @@ func newFakeCluster() *fakeCluster {
 		return false, nil, nil
 	}
 	api.PrependReactor("create", "deployments", settle)
+	made := 0
+	api.PrependReactor("create", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		made++
+		action.(k8stesting.CreateAction).GetObject().(*appsv1.Deployment).CreationTimestamp = metav1.Unix(int64(made), 0)
+		return false, nil, nil
+	})
 	api.PrependReactor("update", "deployments", settle)
 	kinds := map[schema.GroupVersionResource]string{
 		k8s.CiliumNetworkPolicyGVR: "CiliumNetworkPolicyList", k8s.CertificateGVR: "CertificateList",
@@ -103,7 +109,13 @@ func newFixtureBeforeItsFirstDeploy() *servingFixture {
 	app := sampleDeployApp()
 	f := &servingFixture{app: app, apps: newFakeAppStoreForDeploy(app), deploys: newFakeDeployStore(), cluster: newFakeCluster()}
 	f.apps.deploys, f.deploys.appStore = f.deploys, f.apps
-	instances := fakestore.NewInstances()
+	f.startServer()
+	return f
+}
+
+// startServer is a server with nothing in memory on what the platform and the cluster hold.
+func (f *servingFixture) startServer() {
+	app, instances := f.app, fakestore.NewInstances()
 	instances.Items[app.ProjectID] = &domain.DatabaseInstance{ProjectID: app.ProjectID, Namespace: testDeployNamespace}
 	f.svc = NewAppDeployService(f.apps, f.deploys, f.cluster, instances, nil, testDeployRender)
 	f.svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
@@ -113,7 +125,6 @@ func newFixtureBeforeItsFirstDeploy() *servingFixture {
 	f.svc.SetDomainSync(func(_ context.Context, _ string, app *apphost.App) error { f.routed = app; return nil })
 	f.svc.async = func(run func()) { run() }
 	f.svc.timeout = 50 * time.Millisecond
-	return f
 }
 
 // deploy edits the stored app, deploys it and expects how that ends. An empty image keeps the app's.
