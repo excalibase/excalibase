@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { serverErrorMessage, serverErrorStatus } from '../utils/serverError';
 
 interface ResetSendResponse {
   expiresInMinutes?: number;
 }
 
 function sendFailure(err: unknown): string {
-  const status = (err as { response?: { status?: number } }).response?.status;
-  if (status === 429) return 'Too many reset requests. Wait a while and try again.';
-  return 'Could not send the reset link. Try again later.';
+  if (serverErrorStatus(err) === 429) return 'Too many reset requests. Wait a while and try again.';
+  return serverErrorMessage(err, 'Could not send the reset link. Try again later.');
 }
 
 // Asks for a reset link. The server answers the same for every address, so

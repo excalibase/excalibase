@@ -3,6 +3,7 @@ import { Globe, Loader2, Lock } from 'lucide-react';
 import { useProjectEndpoint, useSetProjectEndpointPublic } from '../api/projectEndpoint';
 import { useAllowedSources } from '../api/allowedSources';
 import { refusalMessage } from '../api/clusterSettings';
+import { serverErrorMessage, serverErrorStatus } from '../utils/serverError';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useJustOpened } from '../hooks/useJustOpened';
 import { DatabaseAllowList } from './DatabaseAllowList';
@@ -22,8 +23,9 @@ const PRIVATE_DEFAULT =
   'Private by default: the database answers only inside this project, which is where the API and anything you host beside it connect. ' +
   'It is a raw, password-protected port with no application in front of it, so a public port is opt-in.';
 
+// Any other 503 is a break that passes, never an install without public ports.
 const notOffered = (error: unknown): boolean =>
-  (error as { response?: { status?: number } } | null)?.response?.status === 503;
+  serverErrorStatus(error) === 503 && serverErrorMessage(error, '').includes('not configured');
 
 // PublicPortCard opens or closes the database's public port (EXC-410). The
 // control plane decides everything; the card shows its answer or its refusal.
@@ -87,7 +89,7 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
         <p className="text-xs text-text-tertiary" data-testid="public-port-unavailable">
           {!offered || notOffered(endpoint.error)
             ? 'Public database ports are not offered here.'
-            : `The public port could not be read: ${refusalMessage(endpoint.error)}`}
+            : serverErrorMessage(endpoint.error, 'The public port could not be read')}
         </p>
       )}
       {current && (

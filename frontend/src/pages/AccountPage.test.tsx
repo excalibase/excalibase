@@ -92,6 +92,15 @@ describe('AccountPage', () => {
     expect(await screen.findByText(/too many/i)).toBeInTheDocument();
   });
 
+  test('a verification mail that met a break says what the server says, not that it was not sent', async () => {
+    const words = 'the connection to the database was lost; check whether the change was applied before repeating it';
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 503, data: { error: words } } });
+    renderPage({ emailVerifiedAt: undefined });
+    await userEvent.click(await screen.findByRole('button', { name: /send verification email/i }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(/could not send/i)).not.toBeInTheDocument();
+  });
+
   test('a forgotten password still goes through the emailed reset link', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { expiresInMinutes: 30 } });
     renderPage();

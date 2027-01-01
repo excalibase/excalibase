@@ -52,13 +52,28 @@ func siteBuildTools() []entry {
 	}
 }
 
+// gitBuildsNotOffered gives the reason an install has no git builds. Any other 503 is a break that passes,
+// so its own words stand alone.
+func gitBuildsNotOffered(err error) (string, bool) {
+	var routeErr *RouteError
+	if !errors.As(err, &routeErr) || routeErr.Status != http.StatusServiceUnavailable {
+		return "", false
+	}
+	for _, reason := range []error{sitebuilds.ErrUnavailable, sitebuilds.ErrSingleHost, sitebuilds.ErrAppBuildsOff} {
+		if routeErr.Message == reason.Error() {
+			return routeErr.Message, true
+		}
+	}
+	return "", false
+}
+
 // siteBuildFailure says plainly when the install offers no git builds (single-host answers 503 with its reason).
 func siteBuildFailure(err error) error {
-	var routeErr *RouteError
+	reason, notOffered := gitBuildsNotOffered(err)
 	switch {
-	case isStatus(err, http.StatusServiceUnavailable) && errors.As(err, &routeErr) && routeErr.Message != "":
+	case notOffered:
 		// get_ci_snippet defaults to an app, so the site kind is named here.
-		return errors.New(routeErr.Message + ". For a site, call get_ci_snippet with kind site")
+		return errors.New(reason + ". For a site, call get_ci_snippet with kind site")
 	case isStatus(err, http.StatusNotFound):
 		return errors.New("not found: the site or build does not exist, or " + siteBuildsUnavailableMessage)
 	}

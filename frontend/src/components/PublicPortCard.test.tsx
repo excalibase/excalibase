@@ -39,11 +39,12 @@ function renderCard(endpoint: Record<string, unknown> | Error, status = 'ACTIVE'
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <PublicPortCard projectId="p-1" status={status} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 describe('PublicPortCard', () => {
@@ -98,6 +99,24 @@ describe('PublicPortCard', () => {
     );
     expect(await screen.findByTestId('public-port-unavailable')).toBeInTheDocument();
     expect(screen.queryByTestId('public-port-toggle')).toBeNull();
+  });
+
+  test('a break is said in the server words, not as "not offered", and the card is right again after it', async () => {
+    const words = 'the connection to the database was lost; try again';
+    const client = renderCard(Object.assign(new Error('503'), { response: { status: 503, data: { error: words } } }));
+    expect(await screen.findByTestId('public-port-unavailable')).toHaveTextContent(words);
+    expect(screen.queryByText(/not offered/)).toBeNull();
+
+    vi.mocked(api.get).mockImplementation((url) => url === '/projects/p-1/db-endpoint' ? Promise.resolve({ data: closed }) as never : Promise.reject(new Error(url)));
+    await client.invalidateQueries();
+
+    expect(await screen.findByTestId('public-port-state')).toHaveTextContent(/private/i);
+    expect(screen.queryByTestId('public-port-unavailable')).toBeNull();
+  });
+
+  test('a 503 without words is a failed read too', async () => {
+    renderCard(Object.assign(new Error('503'), { response: { status: 503 } }));
+    expect(await screen.findByTestId('public-port-unavailable')).toHaveTextContent('The public port could not be read: the server hit an error. Try again in a moment.');
   });
 
   test('says so, with no control, when the endpoint reports public ports are not offered', async () => {
