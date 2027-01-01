@@ -177,7 +177,7 @@ func (h *SharedVariablesHandler) fail(w http.ResponseWriter, projectID string, e
 	case errors.Is(err, sharedvars.ErrNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, edgefn.ErrSecretsBusy):
-		httpError(w, "another change to this project's variables is running; retry in a moment", http.StatusServiceUnavailable)
+		writeSecretsBusy(w, "another change to this project's variables is running; retry in a moment")
 	case errors.Is(err, sharedvars.ErrLimitReached):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:

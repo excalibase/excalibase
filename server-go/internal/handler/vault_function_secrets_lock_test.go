@@ -93,7 +93,7 @@ func TestSecretsLockFailureAnswers(t *testing.T) {
 		err  error
 		want int
 	}{
-		"busy":       {edgefn.ErrSecretsBusy, http.StatusConflict},
+		"busy":       {edgefn.ErrSecretsBusy, http.StatusServiceUnavailable},
 		"unreadable": {errors.New("connection refused"), http.StatusServiceUnavailable},
 	} {
 		rec := httptest.NewRecorder()

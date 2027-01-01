@@ -766,7 +766,7 @@ func lockFunctionSecrets(ctx context.Context, path string) (func(), error) {
 // the project's secrets, and that the service is down when the lock cannot be asked.
 func answerSecretsLockFailure(w http.ResponseWriter, err error) {
 	if errors.Is(err, edgefn.ErrSecretsBusy) {
-		httpError(w, err.Error(), http.StatusConflict)
+		writeSecretsBusy(w, edgefn.ErrSecretsBusy.Error())
 		return
 	}
 	log.Printf("ERROR: function secrets lock: %v", err)
