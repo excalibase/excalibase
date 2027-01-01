@@ -30,50 +30,19 @@ kubectl apply -f \
 
 ## ServiceAccount and RBAC
 
-The platform needs cluster-wide permissions to manage namespaces, CRDs,
-Secrets, Pods, and Helm releases.
+The Helm chart below creates the ServiceAccount (`serviceAccount.name`, default
+`provisioning-sa`) and its rights; you do not write them by hand. They are kept
+small on purpose:
 
-```yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: excalibase-provisioning
-  namespace: excalibase-platform
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: excalibase-provisioning
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces", "secrets", "pods", "pods/exec", "pods/log", "services", "configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["postgresql.cnpg.io"]
-    resources: ["clusters", "scheduledbackups", "backups", "poolers"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["metrics.k8s.io"]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses", "networkpolicies"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: excalibase-provisioning
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: excalibase-provisioning
-subjects:
-  - kind: ServiceAccount
-    name: excalibase-provisioning
-    namespace: excalibase-platform
-```
+- `charts/provisioning/templates/clusterrole.yaml`: cluster-wide, only what
+  cannot be limited to one project: create namespaces, read nodes and storage
+  classes for capacity, and bind the per-project role.
+- `charts/provisioning/templates/tenant-role.yaml`: everything inside one
+  project's namespace (its database, secrets, pods, apps). It is bound only by
+  a RoleBinding the platform creates in each project namespace, never
+  cluster-wide.
+- `charts/provisioning/templates/release-role.yaml`: read its own pod and
+  ReplicaSet.
 
 ## Helm install
 
@@ -85,18 +54,29 @@ self-hosted:
 namespace: excalibase-platform
 image:
   repository: excalibase/provisioning
-  tag: "0.1.0"
+  tag: "<release>"   # a released version
 
 env:
   DEPLOYMENT_MODE: "selfhosted"
   CORS_ORIGINS: "https://your-studio.example.com"
-  PUBLIC_BASE_URL: "https://api.your-domain.example.com"
-  STUDIO_URL: "https://studio.your-domain.example.com"
-  DENO_RUNTIME_SECRET: "" # generate with: openssl rand -hex 32
 
-# The ingress controller's pod CIDR: the only peers whose X-Forwarded-For
+# Required: the Studio origin that emailed links open.
+studioUrl: "https://studio.your-domain.example.com"
+
+# Required: a Secret with the one-time first-admin token
+# (kubectl create secret generic first-admin-token --from-literal=token="$(openssl rand -hex 32)").
+setupToken:
+  existingSecret: first-admin-token
+
+# Required: the ingress controller's pod CIDR: the only peers whose X-Forwarded-For
 # provisioning's public listener (service.publicPort) believes.
 trustedProxyCIDRs: "10.42.0.0/16"
+
+# The platform store (Postgres): a Secret holding PLATFORM_DB_URL.
+platformDB:
+  enabled: true
+  existingSecret: platform-db-credentials
+  existingSecretKey: PLATFORM_DB_URL
 
 ingress:
   enabled: true
@@ -118,11 +98,6 @@ adminConsole:
 adminAccess:
   teamDomain: yourteam.cloudflareaccess.com
   audience: "<the Access application's AUD tag>"
-
-platformDB:
-  enabled: true
-  existingSecret: platform-db-credentials
-  existingSecretKey: PLATFORM_DB_URL
 ```
 
 Then:
@@ -156,11 +131,11 @@ kubectl get pods -n excalibase-platform
 kubectl port-forward -n excalibase-platform svc/provisioning 24005:24005 &
 curl http://localhost:24005/healthz
 
-# Create a project (self-hosted uses the default org)
-curl -X POST http://localhost:24005/api/provision \
-  -H "Content-Type: application/json" \
-  -d '{"projectName":"test","orgId":"default","databaseType":"POSTGRESQL"}'
 ```
+
+Then register the first admin with the token from `setupToken`, sign in to
+Studio and create a project; a self-hosted install uses the default
+organisation. `POST /api/provision` needs a signed-in caller.
 
 ## Troubleshooting
 

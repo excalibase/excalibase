@@ -14,8 +14,16 @@ Use this when:
 ## Target cluster setup
 
 On the **target cluster**, create a ServiceAccount + ClusterRoleBinding
-(same RBAC as matrix 1 — see [k8s-in-cluster.md](./k8s-in-cluster.md)), then
-generate a long-lived token.
+with the same rights as matrix 1: the ClusterRole and the per-project role in
+`charts/provisioning/templates/clusterrole.yaml` and `tenant-role.yaml`, bound
+to the ServiceAccount as `clusterrolebinding.yaml` does (see
+[k8s-in-cluster.md](./k8s-in-cluster.md)). Then generate a long-lived token.
+Creating the ServiceAccount itself is left to you:
+
+```bash
+kubectl create namespace excalibase-platform
+kubectl create serviceaccount excalibase-provisioning -n excalibase-platform
+```
 
 ```yaml
 # sa-token-secret.yaml
@@ -54,6 +62,10 @@ export CORS_ORIGINS="https://studio.example.com"
 export PUBLIC_BASE_URL="https://api.example.com"
 export STUDIO_URL="https://studio.example.com"
 export STORAGE_PATH=/var/lib/excalibase
+# No proxy in front: clients reach PORT directly. The public listener is
+# required but unused here; it must use a port other than PORT.
+export PUBLIC_PORT=24006
+export TRUSTED_PROXY_CIDRS=127.0.0.1
 # Platform store — Postgres required in both modes (no SQLite). Point at a
 # Postgres reachable from this host (local container or managed PG).
 export PLATFORM_DB_URL="postgres://platform:CHANGEME@platform-db:5432/platform?sslmode=disable"
@@ -69,12 +81,14 @@ export KUBE_CA_CERT="$CA_CERT"
 # Option B: disable TLS verification (DEV ONLY — do not use in production)
 # export KUBE_INSECURE_SKIP_VERIFY=true
 
-./excalibase-server
+./excalibase-provisioning
 ```
+
+`excalibase-provisioning` is the binary built from `server-go/cmd/server`.
 
 ## How client-go resolves the target
 
-From `internal/k8s/client.go`, the priority order is:
+From `server-go/internal/k8s/client.go`, the priority order is:
 
 1. **`KUBE_API_URL` + `KUBE_BEARER_TOKEN`** ← this matrix
 2. `KUBECONFIG_PATH`
@@ -87,7 +101,7 @@ If both `KUBE_API_URL` and `KUBE_BEARER_TOKEN` are set, the client builds a
 
 - TLS: if `KUBE_CA_CERT` is set, it's used as the CA bundle. Otherwise the
   system trust store is used. `KUBE_INSECURE_SKIP_VERIFY=true` disables
-  verification entirely.
+  verification entirely, whatever `KUBE_CA_CERT` says.
 - The target cluster must be network-reachable from wherever the platform
   runs. For clouds, this usually means a public API endpoint or a VPN/
   PrivateLink to a private one.
@@ -104,7 +118,7 @@ After=network.target
 Type=simple
 User=excalibase
 EnvironmentFile=/etc/excalibase/provisioning.env
-ExecStart=/usr/local/bin/excalibase-server
+ExecStart=/usr/local/bin/excalibase-provisioning
 Restart=on-failure
 RestartSec=5s
 
@@ -133,16 +147,17 @@ KUBE_CA_CERT=<pem with \n escaped>
 ## Verification
 
 ```bash
-./excalibase-server &
-curl http://localhost:24005/healthz
+./excalibase-provisioning &
+curl http://localhost:24005/healthz      # answers: ok
+curl http://localhost:24005/readyz
+```
 
-# Should successfully create a project on the remote cluster
-curl -X POST http://localhost:24005/api/provision \
-  -H "Content-Type: application/json" \
-  -d '{"projectName":"remote-test","orgId":"default","databaseType":"POSTGRESQL"}'
+Sign in to Studio (`STUDIO_URL`) and create a project. `POST /api/provision`
+needs a signed-in caller, so it is not a one-line `curl`. On the target
+cluster, the project's namespace carries the label `excalibase.io/type=project`:
 
-# On the target cluster, verify the namespace was created
-kubectl --context=target get ns | grep default-remote-test
+```bash
+kubectl --context=target get ns -l excalibase.io/type=project
 ```
 
 ## Troubleshooting
@@ -155,4 +170,4 @@ kubectl --context=target get ns | grep default-remote-test
 - **Timeouts** — platform host can't reach the cluster API. Check firewall
   rules, security groups, or VPN.
 - **`forbidden`** — RBAC on target cluster insufficient. Re-apply the
-  ClusterRole from matrix 1 on the target.
+  ClusterRole and the per-project role of matrix 1 on the target.

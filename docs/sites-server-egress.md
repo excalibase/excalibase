@@ -26,7 +26,7 @@ certificate bindings. A site Worker can hold only text bindings and
 match the outbound Worker's `API_HOST`; otherwise the site's API calls get 403.
 The SDK rejects a `/functions/v1` URL, so a site's value is the host root.
 
-## Preconditions before turning on server sites in prod
+## Preconditions before turning on server sites in production
 
 The fence matches names and IP literals. It cannot see what a name resolves
 to, so a customer domain that points at our origin IP gets through. The
