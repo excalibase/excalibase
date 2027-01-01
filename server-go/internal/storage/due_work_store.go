@@ -27,6 +27,8 @@ type DueWork struct {
 	Attempts int
 	// Owner is who holds the row; the name is used for one claim only.
 	Owner string
+	// Job is set for a route of steps.
+	Job *RouteJob
 }
 
 // DueWorkStore is the shared due-work table. Every method is safe from any
