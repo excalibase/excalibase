@@ -156,12 +156,17 @@ func spareJob(namespace string, workload *AppWorkload, node string, owner *appsv
 	return job, pull
 }
 
-// awaitSparePull waits until the image is on the node. An image the registry refuses is an error; a
-// spare that never gets that far is given up on quietly.
+// awaitSparePull waits until the image is on the node. An image the registry refuses or that
+// could not be fetched so far is an error; a spare that never gets that far is given up on quietly.
 func (c *Client) awaitSparePull(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var refused error
+	fetchFailed := ""
+	waitCtx = OnImageRetry(waitCtx, func(why string) { fetchFailed = why })
+	cannotPull := func(why string) error {
+		return fmt.Errorf("%w: %s cannot pull its image on the node: %s", ErrPrepareSwitch, name, why)
+	}
 	err := wait.PollUntilContextCancel(waitCtx, preparePollInterval, true, func(pollCtx context.Context) (bool, error) {
 		spares, err := c.clientset.CoreV1().Pods(namespace).List(pollCtx, metav1.ListOptions{LabelSelector: prepareLabel + "=" + deployID})
 		if err != nil {
@@ -172,9 +177,9 @@ func (c *Client) awaitSparePull(ctx context.Context, namespace, name, deployID s
 		if len(spares.Items) == 0 {
 			return false, nil // the Job has not made its pod yet
 		}
-		done, reason := sparePulled(&spares.Items[0])
+		done, reason := sparePulled(&c.settledPods(pollCtx, namespace, spares.Items)[0])
 		if reason != "" {
-			refused = fmt.Errorf("%w: %s cannot pull its image on the node: %s", ErrPrepareSwitch, name, reason)
+			refused = cannotPull(reason)
 		}
 		return done || reason != "", nil
 	})
@@ -183,6 +188,9 @@ func (c *Client) awaitSparePull(ctx context.Context, namespace, name, deployID s
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err != nil && fetchFailed != "" {
+		return cannotPull(fetchFailed) // going on would stop the old copy for an image that may never come
 	}
 	if err != nil {
 		log.Printf("prepare %s/%s: the image was not on the node within %s; the switch goes on without it", namespace, name, timeout)

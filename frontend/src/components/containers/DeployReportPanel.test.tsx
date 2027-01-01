@@ -30,6 +30,14 @@ describe('DeployReportPanel', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  test('says that the image is being fetched again, only while the deploy runs', () => {
+    const { rerender } = render(<DeployReportPanel deploy={deploy('rolling', { stage: 'rollout', imageRetry: true })} />);
+    expect(screen.getByTestId('image-retry')).toHaveTextContent('It is being fetched again.');
+    expect(screen.queryByText(/failed/i)).toBeNull();
+    rerender(<DeployReportPanel deploy={deploy('failed', { stage: 'rollout', imageRetry: true })} />);
+    expect(screen.queryByTestId('image-retry')).toBeNull();
+  });
+
   test('says the pre-deploy command is running while the deploy waits on it', () => {
     render(
       <DeployReportPanel

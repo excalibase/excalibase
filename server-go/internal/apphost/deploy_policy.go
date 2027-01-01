@@ -100,10 +100,12 @@ const (
 // it stopped, what the pre-deploy command printed, the last log lines of the
 // copies that never became healthy, and what became of the previous deploy.
 type DeployReport struct {
-	Stage     string          `json:"stage,omitempty"`
-	PreDeploy *PreDeployRun   `json:"preDeploy,omitempty"`
-	LogTail   string          `json:"logTail,omitempty"`
-	Rollback  *RollbackReport `json:"rollback,omitempty"`
+	Stage     string        `json:"stage,omitempty"`
+	PreDeploy *PreDeployRun `json:"preDeploy,omitempty"`
+	LogTail   string        `json:"logTail,omitempty"`
+	// ImageRetry is set while the image, which could not be fetched at first, is being fetched again (EXC-1549).
+	ImageRetry bool            `json:"imageRetry,omitempty"`
+	Rollback   *RollbackReport `json:"rollback,omitempty"`
 	// Switch is how long an app with a disk served nothing while its one writer was swapped (EXC-917).
 	Switch *SwitchReport `json:"switch,omitempty"`
 	// Strategy is how a blue-green deploy went, or why it ran as a rolling update (EXC-918).

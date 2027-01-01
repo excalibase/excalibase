@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,13 +12,13 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 )
 
 const (
@@ -64,32 +63,12 @@ func (r *Runtime) pullImage(ctx context.Context, ref string, auth *registryAuth)
 	return nil
 }
 
-// pullToEnd reads the pull's progress stream to its end and reports the first error in it.
+// pullToEnd pulls ref to its end, with a second try for a registry that did not answer.
 func pullToEnd(ctx context.Context, engine Engine, ref, registryAuth string) error {
-	stream, err := engine.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: registryAuth})
-	if err != nil {
+	if err := imagepull.Twice(ctx, engine, ref, registryAuth); err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
 	}
-	defer stream.Close()
-	decoder := json.NewDecoder(stream)
-	for {
-		var message struct {
-			Error       string `json:"error"`
-			ErrorDetail struct {
-				Message string `json:"message"`
-			} `json:"errorDetail"`
-		}
-		err := decoder.Decode(&message)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("pull %s: %w", ref, err)
-		}
-		if message.Error != "" || message.ErrorDetail.Message != "" {
-			return fmt.Errorf("pull %s: %s", ref, strings.TrimSpace(message.Error+" "+message.ErrorDetail.Message))
-		}
-	}
+	return nil
 }
 
 func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {

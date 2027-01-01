@@ -1,15 +1,12 @@
 package k8s
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"math"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // probeRejectionWindow is how long an app must keep refusing its health check
@@ -20,25 +17,13 @@ import (
 const probeRejectionWindow = 2 * time.Minute
 
 const (
+	eventUnhealthy      = "Unhealthy"
 	probeRejectedReason = "HealthCheckRejected"
 	readinessFailed     = "Readiness probe failed: "
 	httpStatusFailure   = "HTTP probe failed with statuscode: "
 	// minEventFreshness keeps a probe event current even on a long period.
 	minEventFreshness = 30 * time.Second
 )
-
-// probeEvents lists the Unhealthy events of one pod. A cluster that refuses
-// the read leaves the rollout to its deadline rather than failing it.
-func (c *Client) probeEvents(ctx context.Context, namespace, pod string) []corev1.Event {
-	list, err := c.clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "involvedObject.kind=Pod,involvedObject.name=" + pod + ",reason=Unhealthy",
-	})
-	if err != nil {
-		log.Printf("app rollout: probe events of %s/%s: %v", namespace, pod, err)
-		return nil
-	}
-	return list.Items
-}
 
 // awaitingProbe is true when some container has run past its probe's
 // initial delay plus the window without becoming ready; only then is it worth

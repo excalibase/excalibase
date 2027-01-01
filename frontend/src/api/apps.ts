@@ -202,6 +202,8 @@ export interface DeployReport {
   stage?: 'pre-deploy' | 'prepare' | 'rollout';
   preDeploy?: PreDeployRun;
   logTail?: string;
+  // The image could not be fetched at first and is being fetched again (EXC-1549).
+  imageRetry?: boolean;
   rollback?: { outcome: RollbackOutcome; detail?: string };
   // How long an app with a disk served nothing while its one writer was swapped (EXC-917).
   switch?: { gapMillis: number };
