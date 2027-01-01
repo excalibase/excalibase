@@ -24,6 +24,10 @@ const (
 	creditZeroInterval       = time.Minute
 	// creditZeroActor is who a credit resume is recorded as.
 	creditZeroActor = "system:credits"
+	// creditResumeWait bounds what a credit resume waits for before it begins; one that began runs to its end.
+	creditResumeWait = 2 * time.Second
+	// maxCreditTurns is how many orgs credit pauses or resumes side by side at most.
+	maxCreditTurns = 3
 )
 
 // creditZeroApps and creditZeroDatabases are the lifecycle a person's own pause and resume use.
@@ -55,7 +59,19 @@ func notCreditsWhenRefused(err, refusal error) error {
 	return err
 }
 
+// noPlaceWhenBusy tells a platform with no room to begin from a service that failed.
+func noPlaceWhenBusy(err error) error {
+	if errors.Is(err, storage.ErrPoolBusy) {
+		return fmt.Errorf("%w: %v", creditzero.ErrNoPlace, err)
+	}
+	return err
+}
+
 func (w creditZeroWorkloads) Pause(ctx context.Context, row creditzero.Paused, admitted func() error) error {
+	return noPlaceWhenBusy(w.pause(ctx, row, admitted))
+}
+
+func (w creditZeroWorkloads) pause(ctx context.Context, row creditzero.Paused, admitted func() error) error {
 	switch row.Kind {
 	case creditzero.KindApp:
 		if w.apps == nil {
@@ -74,6 +90,10 @@ func (w creditZeroWorkloads) Pause(ctx context.Context, row creditzero.Paused, a
 }
 
 func (w creditZeroWorkloads) Resume(ctx context.Context, row creditzero.Paused) error {
+	return noPlaceWhenBusy(w.resume(ctx, row))
+}
+
+func (w creditZeroWorkloads) resume(ctx context.Context, row creditzero.Paused) error {
 	switch row.Kind {
 	case creditzero.KindApp:
 		if w.apps == nil {
@@ -85,6 +105,8 @@ func (w creditZeroWorkloads) Resume(ctx context.Context, row creditzero.Paused) 
 		if w.databases == nil {
 			return errNoCreditPause
 		}
+		ctx, cancel := context.WithTimeout(ctx, creditResumeWait)
+		defer cancel()
 		return w.databases.Resume(ctx, row.ProjectID)
 	}
 	return fmt.Errorf("%w: %s", errNoCreditPause, row.Kind)
@@ -97,6 +119,12 @@ func creditZeroAllowance(cfg config.AppConfig) creditzero.Allowance {
 		size, ok := allowance(tier)
 		return size.CPUMilli, size.MemoryBytes, ok
 	}
+}
+
+// creditTurns leaves at least half of the places for pauses and resumes (two fewer than the lease connections) to the
+// customers' own, where there is more than one place.
+func creditTurns(leaseConns int) int {
+	return min(maxCreditTurns, max(1, (leaseConns-2)/2))
 }
 
 func creditTransitionAge(cfg config.AppConfig) time.Duration {
@@ -180,7 +208,7 @@ func startCreditZero(cfg config.AppConfig, sqlStore storage.PlatformStore, deps 
 	if pauseSvc != nil {
 		work.databases = databasePauser{pauseSvc}
 	}
-	enforcer := creditzero.New(zero, work, creditZeroAllowance(cfg), creditGrace(cfg))
+	enforcer := creditzero.New(zero, work, creditZeroAllowance(cfg), creditGrace(cfg)).WithTurns(creditTurns(pgstore.LifecycleLockConns(cfg.PlatformDBMaxConns)))
 	lock := leaderLock(sqlStore, creditZeroLockID)
 	log.Printf("credit zero rules: grace %d days, checked every %s while creditburn is on", cfg.CreditMeter.GraceDays, creditZeroInterval)
 	return enforcer.Start(context.Background(), service.NewLeadership(lock), creditZeroInterval, func(context.Context) bool { return creditRulesOn(cfg) })

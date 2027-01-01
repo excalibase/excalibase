@@ -283,7 +283,7 @@ export interface UserDetail {
     tempMail?: boolean; emailVerified: boolean; emailVerifiedAt?: string; signedUpAt?: string;
     lastLoginAt?: string; lastLoginIp?: string; trust?: UserTrust;
   };
-  suspension: { suspended: boolean; reason?: string; reasonCode?: string; suspendedAt?: string; appsGivenUp?: number };
+  suspension: { suspended: boolean; reason?: string; reasonCode?: string; suspendedAt?: string; appsGivenUp?: number; unfinished?: boolean };
   suspensions: SuspensionEvent[];
   trustHistory: TrustChange[];
   orgs: { id: string; name: string; slug: string; tier: string; role: string; owner: boolean }[];

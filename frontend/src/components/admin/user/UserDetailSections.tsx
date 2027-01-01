@@ -136,6 +136,11 @@ export function SuspensionCard({ detail, actions }: { readonly detail: UserDetai
           {suspension.suspended && (
             <p className="text-text-secondary">{suspension.reason || 'No reason recorded.'} <span className="text-text-tertiary">{suspension.reasonCode && `(${suspension.reasonCode}) `}{when(suspension.suspendedAt)}</span></p>
           )}
+          {suspension.unfinished && (
+            <p role="status" className="text-warn-text">
+              {suspension.suspended ? `Not confirmed yet that all its apps and services are closed, since ${when(suspension.suspendedAt)}.` : 'Not confirmed yet that its apps and services are open again.'} The server goes on by itself.
+            </p>
+          )}
         </div>
         {actions}
       </div>
