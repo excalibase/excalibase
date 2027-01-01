@@ -26,6 +26,9 @@ import (
 // recordExt ends the file an app's record is kept in.
 const recordExt = ".json"
 
+// routeExt ends the file an app's route is kept in.
+const routeExt = ".caddy"
+
 // errAppFailure names the app a failure belongs to.
 const errAppFailure = "app %s: %w"
 
