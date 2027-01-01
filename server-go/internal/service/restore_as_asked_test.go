@@ -19,20 +19,31 @@ type askedRestore func(t *testing.T, req domain.RestoreRequest, running bool) er
 
 const askedSegment = "000000010000000000000006"
 
+var askedPostgresNow = time.Date(2026, 9, 28, 3, 0, 0, 0, time.UTC)
+
+// askedSource is a Postgres whose clock has passed the time req asks for, unless that is still to come.
+func askedSource(req domain.RestoreRequest, now time.Time, running bool) *sourceDatabase {
+	db := &sourceDatabase{MockClient: k8s.NewMockClient(), targetPassed: "t", segment: askedSegment, archived: []string{askedSegment}}
+	asleep := map[string]string{}
+	if !running {
+		asleep["cnpg.io/hibernation"] = "on"
+	}
+	runningSource(db.MockClient, "src-postgres-1", asleep)
+	db.PodReady["org-src/src-postgres-1"] = true
+	withSourceBackup(db.MockClient, cnpgBackup(sourceBackupName, "src-postgres", "completed", "20260928T000000"))
+	if req.TargetTime != nil && req.TargetTime.After(now) {
+		db.targetPassed = "f"
+	}
+	return db
+}
+
 func askedOfPostgres(documentDB bool) askedRestore {
 	return func(t *testing.T, req domain.RestoreRequest, running bool) error {
 		t.Helper()
-		db := &sourceDatabase{MockClient: k8s.NewMockClient(), targetPassed: "t", segment: askedSegment, archived: []string{askedSegment}}
-		asleep := map[string]string{}
-		if !running {
-			asleep["cnpg.io/hibernation"] = "on"
-		}
-		runningSource(db.MockClient, "src-postgres-1", asleep)
-		db.PodReady["org-src/src-postgres-1"] = true
-		withSourceBackup(db.MockClient, cnpgBackup(sourceBackupName, "src-postgres", "completed", "20260928T000000"))
+		db := askedSource(req, askedPostgresNow, running)
 		guard := newTestArchiveGuard(db, time.Minute)
-		if req.TargetTime != nil && req.TargetTime.After(guard.now()) {
-			db.targetPassed = "f"
+		if !guard.now().Equal(askedPostgresNow) {
+			t.Fatalf("the guard's clock says %s", guard.now())
 		}
 		adapter := newRestoreReadyAdapter(t, db.MockClient, &fakeRegistrar{})
 		adapter.SetRestoreTargetGuard(guard)
@@ -45,18 +56,23 @@ func askedOfPostgres(documentDB bool) askedRestore {
 			}
 			return err
 		}
-		var err error
-		if req.InPlace() {
-			_, err = adapter.InPlaceRecoveryTarget(t.Context(), source, req)
-		} else {
-			_, err = adapter.Restore(t.Context(), source, req)
-		}
+		err := resolveAsked(t, adapter, source, req)
 		switched := strings.Contains(strings.Join(db.commands, " "), "pg_switch_wal()")
 		if wanted := running && req.TargetTime != nil && db.targetPassed == "t"; switched != wanted {
 			t.Errorf("the log was closed: %v, want %v", switched, wanted)
 		}
 		return err
 	}
+}
+
+func resolveAsked(t *testing.T, adapter *K8sBackupAdapter, source *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	t.Helper()
+	if req.InPlace() {
+		_, err := adapter.InPlaceRecoveryTarget(t.Context(), source, req)
+		return err
+	}
+	_, err := adapter.Restore(t.Context(), source, req)
+	return err
 }
 
 // askedOfMySQL has its changes saved until 13:00, which is now.
@@ -71,48 +87,60 @@ func askedOfMySQL(t *testing.T, req domain.RestoreRequest, _ bool) error {
 	return err
 }
 
+// askedEngine is how one engine answers.
+type askedEngine struct {
+	ask askedRestore
+	now time.Time
+	// hourAhead and secondsAhead are what a refused time that far ahead is answered with.
+	hourAhead, secondsAhead string
+	// secondsAheadInJob is the error of the job where the check leaves the seconds to the database's clock.
+	secondsAheadInJob error
+}
+
 func TestEveryRestoreIsDoneAsAskedOrRefused(t *testing.T) {
 	const notYet, latest = "has not come yet", "2026-10-11T13:00:00Z"
-	postgresNow := time.Date(2026, 9, 28, 3, 0, 0, 0, time.UTC)
-	for engine, e := range map[string]struct {
-		ask askedRestore
-		now time.Time
-		// refused is what a time that is not saved is answered with, hour and seconds ahead.
-		hourAhead, secondsAhead string
-		// early is an error of the job, not of the check.
-		secondsAheadInJob error
-	}{
-		"postgres":   {askedOfPostgres(false), postgresNow, notYet, "", ErrRestoreTargetInFuture},
-		"documentdb": {askedOfPostgres(true), postgresNow, notYet, "", ErrRestoreTargetInFuture},
+	for name, engine := range map[string]askedEngine{
+		"postgres":   {askedOfPostgres(false), askedPostgresNow, notYet, "", ErrRestoreTargetInFuture},
+		"documentdb": {askedOfPostgres(true), askedPostgresNow, notYet, "", ErrRestoreTargetInFuture},
 		"mysql":      {askedOfMySQL, at(13, 0), latest, latest, nil},
 	} {
 		for _, mode := range []string{domain.RestoreModeInPlace, domain.RestoreModeNewProject} {
-			t.Run(engine+" "+mode, func(t *testing.T) {
+			t.Run(name+" "+mode, func(t *testing.T) {
 				request := func(from time.Duration) domain.RestoreRequest {
-					return domain.RestoreRequest{Mode: mode, NewProjectName: "dst", TargetProjectID: "dst", TargetTime: zoned(e.now.Add(from))}
+					return domain.RestoreRequest{Mode: mode, NewProjectName: "dst", TargetProjectID: "dst", TargetTime: zoned(engine.now.Add(from))}
 				}
-				newest := request(0)
-				newest.TargetTime = nil
-				for name, done := range map[string]domain.RestoreRequest{
-					"the newest backup": newest, "one minute ago": request(-time.Minute), "half an hour ago": request(-30 * time.Minute),
-				} {
-					if err := e.ask(t, done, true); err != nil {
-						t.Errorf("%s: %v", name, err)
-					}
-				}
-				requireRefusedPosition(t, "in an hour", e.ask(t, request(time.Hour), true), e.hourAhead)
-				requireRefusedPosition(t, "in an hour, stopped", e.ask(t, request(time.Hour), false), e.hourAhead)
-				if err := e.ask(t, request(-30*time.Minute), false); err != nil {
-					t.Errorf("half an hour ago, stopped: %v", err)
-				}
-				soon := e.ask(t, request(30*time.Second), true)
-				if e.secondsAheadInJob == nil {
-					requireRefusedPosition(t, "in 30 seconds", soon, e.secondsAhead)
-				} else if !errors.Is(soon, e.secondsAheadInJob) {
-					t.Errorf("in 30 seconds: %v, want the database's own clock to decide", soon)
-				}
+				engine.requireDone(t, request)
+				engine.requireRefused(t, request)
 			})
 		}
+	}
+}
+
+func (e askedEngine) requireDone(t *testing.T, request func(from time.Duration) domain.RestoreRequest) {
+	t.Helper()
+	newest := request(0)
+	newest.TargetTime = nil
+	for name, done := range map[string]domain.RestoreRequest{
+		"the newest backup": newest, "one minute ago": request(-time.Minute), "half an hour ago": request(-30 * time.Minute),
+	} {
+		if err := e.ask(t, done, true); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := e.ask(t, request(-30*time.Minute), false); err != nil {
+		t.Errorf("half an hour ago, stopped: %v", err)
+	}
+}
+
+func (e askedEngine) requireRefused(t *testing.T, request func(from time.Duration) domain.RestoreRequest) {
+	t.Helper()
+	requireRefusedPosition(t, "in an hour", e.ask(t, request(time.Hour), true), e.hourAhead)
+	requireRefusedPosition(t, "in an hour, stopped", e.ask(t, request(time.Hour), false), e.hourAhead)
+	soon := e.ask(t, request(30*time.Second), true)
+	if e.secondsAheadInJob == nil {
+		requireRefusedPosition(t, "in 30 seconds", soon, e.secondsAhead)
+	} else if !errors.Is(soon, e.secondsAheadInJob) {
+		t.Errorf("in 30 seconds: %v, want the database's own clock to decide", soon)
 	}
 }
 
