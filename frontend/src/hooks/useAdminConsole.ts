@@ -60,7 +60,11 @@ export const useAuditLog = (filter: AuditFilter) =>
   });
 
 export const useUserDetail = (userId: string) =>
-  useQuery({ queryKey: ['admin', 'account', userId], queryFn: () => getUserDetail(userId), staleTime: 10_000 });
+  useQuery({
+    queryKey: ['admin', 'account', userId], queryFn: () => getUserDetail(userId), staleTime: 10_000,
+    // Asked again while the server still closes or opens the account's services, so the page says by itself when it is done.
+    refetchInterval: (query) => (query.state.data?.suspension.unfinished ? 10_000 : false),
+  });
 
 export const useBehaviourReviews = () =>
   useQuery({ queryKey: ['admin', 'console', 'behaviour'], queryFn: getBehaviourReviews, staleTime: 15_000 });

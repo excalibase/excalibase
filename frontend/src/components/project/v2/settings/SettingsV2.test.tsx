@@ -48,12 +48,12 @@ describe('project Settings page', () => {
     expect(screen.getByTestId('backup-config-card')).toHaveTextContent('7 days');
   });
 
-  test('the database type of a MySQL project is marked Beta, a Postgres one is not', async () => {
+  test('the database type of a MySQL project is marked Alpha, a Postgres one is not', async () => {
     await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
-    expect(within(screen.getByRole('region', { name: 'Project' })).getByText('Beta')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Project' })).getByText('Alpha')).toBeInTheDocument();
     cleanup();
     await open({});
-    expect(within(screen.getByRole('region', { name: 'Project' })).queryByText('Beta')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Project' })).queryByText(/^(Alpha|Beta)$/)).toBeNull();
   });
 
   const mysql = { databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' };

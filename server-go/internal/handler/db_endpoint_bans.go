@@ -186,7 +186,7 @@ func (h *DBBansHandler) record(r *http.Request, action, projectID string, detail
 }
 
 func writeDBBansError(w http.ResponseWriter, projectID string, err error) {
-	if writeIfPoolBusy(w, err) {
+	if writeIfPoolBusy(w, err) || writeIfPortRefusal(w, err) {
 		return
 	}
 	switch {

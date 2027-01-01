@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Clock, RotateCcw } from 'lucide-react';
 import {
   useRestoreFromBackup,
@@ -17,6 +17,7 @@ import { formatInstant, parseInstant, withLocalTimes } from '../../utils/instant
 import { useSdkKeys, type SdkKey } from '../../api/sdkKeys';
 import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
 import { shownBackupId } from '../../utils/backupName';
+import { NotRunningNote, notRunningSentence, type ProjectState } from './NotRunningNote';
 
 type RestoreTone = 'pending' | 'ok' | 'error';
 
@@ -108,9 +109,11 @@ interface ModeChoiceProps {
   readonly mode: RestoreMode;
   readonly room: ProjectRoom;
   readonly onChange: (mode: RestoreMode) => void;
+  // Said under "This project".
+  readonly inPlaceNote?: ReactNode;
 }
 
-function ModeChoice({ mode, room, onChange }: ModeChoiceProps) {
+function ModeChoice({ mode, room, onChange, inPlaceNote }: ModeChoiceProps) {
   const option = (value: RestoreMode, label: string, hint: string) => (
     <label className="flex items-start gap-2 text-sm text-text-primary cursor-pointer">
       <input type="radio" name="restore-mode" value={value} checked={mode === value} onChange={() => onChange(value)} className="mt-1" />
@@ -124,6 +127,7 @@ function ModeChoice({ mode, room, onChange }: ModeChoiceProps) {
     <fieldset className="space-y-2">
       <legend className="text-xs text-text-secondary mb-1">Restore into</legend>
       {option('in_place', 'This project', IN_PLACE_HINT)}
+      {inPlaceNote}
       {option('new_project', 'A new project', `${NEW_PROJECT_HINT} ${newProjectRoom(room)}`)}
     </fieldset>
   );
@@ -160,6 +164,8 @@ interface RestoreFormProps {
   readonly latestBackup?: LatestBackup | null;
   // The project's restore was interrupted: one started from this form is over, whatever its job still says.
   readonly interrupted?: boolean;
+  // How the project stands now: one that does not run cannot be replaced.
+  readonly project?: ProjectState;
 }
 
 // Says, before the click, which backup the restore goes back to.
@@ -278,7 +284,7 @@ function GoesBackNote({ projectId, restorePoint, during, realtime }: GoesBackPro
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, documentDb = false, restoreWindow, initialMode = 'new_project', confirmName, backupId, backupAt, latestBackup, interrupted = false }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, documentDb = false, restoreWindow, initialMode = 'new_project', confirmName, backupId, backupAt, latestBackup, interrupted = false, project }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
   const [mode, setMode] = useState<RestoreMode>(initialMode);
@@ -306,7 +312,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
   const nothingToGoBackTo = leftToLatest && latestBackup === null;
-  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.wrong;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.wrong && !(inPlace && notRunningSentence(project));
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -334,7 +340,8 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
       {!backupId && <TimeNote mysql={mysql} window={restoreWindow} />}
 
       <div className="space-y-4">
-        <ModeChoice mode={mode} room={room} onChange={chooseMode} />
+        <ModeChoice mode={mode} room={room} onChange={chooseMode}
+          inPlaceNote={project && notRunningSentence(project) && <NotRunningNote projectId={projectId} project={project} />} />
 
         {!inPlace && (
           <div>

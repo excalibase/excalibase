@@ -15,6 +15,7 @@ func (f *mfaFixture) regenerate(password, field, value string) *httptest.Respons
 }
 
 func TestStudioRecoveryCodesRegenerateReplacesTheOldOnes(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountSecurityFixture(t)
 	secret, old := f.enrol(t)
 	code, _ := totp.Code(secret, f.clock)
@@ -50,6 +51,7 @@ func TestStudioRecoveryCodesRegenerateReplacesTheOldOnes(t *testing.T) {
 }
 
 func TestStudioRecoveryCodesRegenerateNeedsThePasswordAndAnAppCode(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountSecurityFixture(t)
 	secret, old := f.enrol(t)
 	code, _ := totp.Code(secret, f.clock)
@@ -95,6 +97,7 @@ func TestStudioRecoveryCodesRegenerateNeedsTheSecondStepOn(t *testing.T) {
 }
 
 func TestStudioRecoveryCodesRegenerateRespectsTheLock(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountSecurityFixture(t)
 	secret, _ := f.enrol(t)
 	for range studioMFAMaxFailures {

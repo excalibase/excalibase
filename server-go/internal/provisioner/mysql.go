@@ -66,6 +66,8 @@ type MySQLProvisioner struct {
 	// for pods or the namespace to go.
 	readyPoller Poller
 	stopPoller  Poller
+	// goingPoller bounds a delete's wait for the servers of a cluster already gone.
+	goingPoller Poller
 	// backupPathStyle addresses the backup store path-style.
 	backupPathStyle bool
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
@@ -81,6 +83,7 @@ func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
 		client:      client,
 		readyPoller: NewPoller(defaultMySQLPoll, defaultMySQLReadyTimeout),
 		stopPoller:  NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
+		goingPoller: NewPoller(defaultDeletionPoll, mysqlServersGoLimit),
 
 		statementTimeout: defaultMySQLStatementTimeout,
 		probeTimeout:     defaultMySQLProbeTimeout,
@@ -90,7 +93,8 @@ func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
 // SetPollers overrides how long the provisioner waits for a cluster to serve
 // and for its pods or namespace to go.
 func (p *MySQLProvisioner) SetPollers(ready, stop Poller) {
-	p.readyPoller, p.stopPoller = ready, stop
+	p.readyPoller, p.stopPoller, p.goingPoller = ready, stop, stop
+	p.goingPoller.Timeout = min(stop.Timeout, mysqlServersGoLimit)
 }
 
 // SetStatementTimeout overrides how long a user statement is waited for.
@@ -630,12 +634,37 @@ func (p *MySQLProvisioner) Deprovision(ctx context.Context, namespace, projectID
 		if err := p.deleteClusterAndWait(ctx, namespace, projectID); err != nil {
 			return err
 		}
+		if err := p.awaitServersGone(ctx, namespace, projectID); err != nil {
+			return err
+		}
 		if err := p.client.DeleteNamespace(ctx, namespace); err != nil {
 			return fmt.Errorf("delete namespace %s: %w", namespace, err)
 		}
 	}
 	return p.stopPoller.WaitUntilClear(ctx, "namespace "+namespace,
 		func(ctx context.Context) ([]string, error) { return namespaceRemnants(ctx, p.client, namespace) })
+}
+
+// mysqlServersGoLimit is how long a delete waits for the servers before the namespace goes all the same.
+const mysqlServersGoLimit = 75 * time.Second
+
+// awaitServersGone waits for the servers of a cluster that is gone: they are still stopping then. Kubernetes looks at
+// a namespace again only after half the longest stop its pods may take, 300 seconds with MOCO, so one deleted around
+// a stopping server stands for minutes. Servers that stay, or cannot be listed, hold no delete up: only the caller's
+// own end is an error.
+func (p *MySQLProvisioner) awaitServersGone(ctx context.Context, namespace, projectID string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, p.goingPoller.Timeout)
+	defer cancel()
+	what := "MySQL servers in " + namespace
+	err := p.goingPoller.WaitUntilClear(waitCtx, what,
+		func(ctx context.Context) ([]string, error) { return p.runningPods(ctx, namespace, projectID) })
+	if ctx.Err() != nil {
+		return fmt.Errorf("the delete ended while it waited for %s: %w", what, ctx.Err())
+	}
+	if err != nil {
+		log.Printf("delete %s: the namespace goes before its servers: %v", projectID, err)
+	}
+	return nil
 }
 
 // RemoveDatabase deletes the database from a namespace it shares with the

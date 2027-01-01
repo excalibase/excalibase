@@ -147,7 +147,45 @@ func TestWorker_APileOnOneBadRecordDoesNotDelayTheOthers(t *testing.T) {
 		WHERE module_name = 'broken' AND status = 'pending' AND scheduled_for > now()`).Scan(&looked); err != nil {
 		t.Fatal(err)
 	}
-	if looked != 4 {
-		t.Errorf("%d waiting tasks were looked at beside it, want 4", looked)
+	if looked != 50 {
+		t.Errorf("%d waiting tasks were held beside it, want all 50 (EXC-1389)", looked)
+	}
+}
+
+// EXC-1389: hundreds of due tasks on one unreadable record wait together; a good task of the same project runs
+// within two rounds.
+func TestWorker_FiveHundredTasksOnABadRecordLeaveTheGoodOneWithinTwoRounds(t *testing.T) {
+	db, teardown := setupSchedulerPG(t)
+	defer teardown()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO excalibase.excalibase_scheduled_functions
+		  (id, project_id, module_name, export_name, args, scheduled_for, status, attempts)
+		SELECT 'bad-' || n, 'proj_a', 'broken', 'send', '{}'::jsonb, now() - interval '1 hour', 'pending', 0
+		  FROM generate_series(1, 500) n
+		UNION ALL SELECT 'good', 'proj_a', 'jobs', 'send', '{}'::jsonb, now(), 'pending', 0`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	var sent []string
+	w := NewWorker(WorkerConfig{DB: db, ProjectID: "proj_a", Functions: oneBadRecord{}, Batch: 32, Logger: quietLogger(),
+		Invoker: funcInvoker(func(_ context.Context, _, module, _ string, _ json.RawMessage) error {
+			sent = append(sent, module)
+			return nil
+		})})
+	for round := 1; round <= 2 && len(sent) == 0; round++ {
+		if err := w.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 1 || sent[0] != "jobs" {
+		t.Fatalf("after two rounds sent %q, want the good task", sent)
+	}
+	var waiting int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM excalibase.excalibase_scheduled_functions
+		WHERE module_name = 'broken' AND status = 'pending' AND attempts = 0`).Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 500 {
+		t.Fatalf("%d of 500 held tasks wait with their attempts untouched", waiting)
 	}
 }

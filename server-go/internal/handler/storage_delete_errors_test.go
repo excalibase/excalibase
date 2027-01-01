@@ -30,7 +30,7 @@ func newOfflineR2(t *testing.T) *storagesvc.R2Client {
 	t.Helper()
 	r2, err := storagesvc.NewR2Client(storagesvc.R2Config{
 		AccessKeyID: "k", SecretAccessKey: "s",
-		Endpoint: "http://127.0.0.1:1", Bucket: testPlatformBucket,
+		Endpoint: "http://127.0.0.1:1", Bucket: testPlatformBucket, Retryer: retryAtOnce,
 	})
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)

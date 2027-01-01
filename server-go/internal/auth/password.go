@@ -35,8 +35,8 @@ const (
 // currentHashPrefix starts every hash written with today's parameters.
 var currentHashPrefix = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, argon2Memory, argon2Time, argon2Threads)
 
-// deriveKey is argon2.IDKey; tests wrap it to see the work a check does.
-var deriveKey = argon2.IDKey //gitleaks:allow a function, not a key
+// deriveKey is what a check runs; tests wrap it to see the work a check does.
+var deriveKey = idKey
 
 // NoPasswordHash is a well-formed hash of today's cost that no password matches
 // (its key is all zero bytes), checked when there is no account so that answer
@@ -66,7 +66,7 @@ func hashArgon2id(password string) (string, error) {
 		return "", fmt.Errorf("generate salt: %w", err)
 	}
 
-	key := argon2.IDKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	key := idKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version,

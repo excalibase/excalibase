@@ -23,7 +23,7 @@ import { formatInstant, parseInstant } from '../../utils/instant';
 import { listedProjects } from '../../utils/deletionState';
 import { STILL_COUNTS_SENTENCE } from '../../utils/pausedSentence';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
-import { APPS_STAGE, type Stage } from '../../utils/stage';
+import { APPS_STAGE, MYSQL_STAGE, type Stage } from '../../utils/stage';
 
 interface ProjectRow {
   project: DatabaseInstance;
@@ -61,14 +61,14 @@ function containerColumn(containers: readonly ProjectContainer[]): Column<Projec
   };
 }
 
-// MySQL is in beta and Apps in alpha: the part of what a project contains that names one of them is marked.
+// MySQL and Apps have a stage: the part of what a project contains that names one of them is marked.
 const APPS_PART = /^\d+ apps?$/;
 
 function Contains({ row }: { readonly row: ProjectRow }) {
   const mysql = !row.project.noDatabase && isMySQLProject(row.project);
   const stageOf = (part: string, index: number): Stage | undefined => {
     // The database is named first, so a MySQL one is the first part.
-    if (mysql && index === 0) return 'beta';
+    if (mysql && index === 0) return MYSQL_STAGE.stage;
     return APPS_PART.test(part) ? APPS_STAGE.stage : undefined;
   };
   const parts = row.contains.split(' + ').map((part, index) => ({ part, stage: stageOf(part, index) }));

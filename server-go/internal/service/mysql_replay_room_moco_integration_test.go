@@ -50,7 +50,8 @@ func TestMOCOReplayOfATailBiggerThanTheFreeRoomFits(t *testing.T) {
 			lab.sql(ctx, t, lab.namespace, lab.project, fmt.Sprintf("UPDATE app.big SET version = version + 1, body = HEX(RANDOM_BYTES(500)) WHERE id > %d AND id <= %d", from, from+rows/10))
 		}
 	}
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	moment := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	if err := lab.adapter.ShipBinlogs(ctx, lab.inst); err != nil {

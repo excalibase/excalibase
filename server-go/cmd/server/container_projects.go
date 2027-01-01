@@ -60,8 +60,9 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	gate := append([]func(http.Handler) http.Handler{custommw.TenantContext, auth.RequireAuth}, projectAccess(store, sqlStore, d)...)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleViewer, store, sqlStore))...).Get("/api/projects/{projectId}/services", h.Services)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))...).Delete("/api/projects/{projectId}", h.Delete)
-	// A database spends the org's budget: never a project-bound token, as with creating a project.
-	add := append(gate, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
+	// A database spends the org's budget: a project-bound token may add only its own empty project's first
+	// database (the service decides), never a later one.
+	add := append(gate, custommw.LimitBody(custommw.DefaultBodyLimit), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
 	r.With(add...).Post("/api/projects/{projectId}/databases", h.AddDatabase)
 }
 

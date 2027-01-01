@@ -172,14 +172,14 @@ describe('AddServiceDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/provision/p1/database', { databaseType: 'POSTGRESQL', postgresVersion: '16', documentDb: false }, expect.anything());
   });
 
-  test('a MySQL choice is marked Beta and says so beside the field; a Postgres one does not', async () => {
+  test('a MySQL choice is marked Alpha and says so beside the field; a Postgres one does not', async () => {
     const { user } = setup();
-    await waitFor(() => expect(screen.getByRole('option', { name: 'MySQL 8.4 (Beta)' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('option', { name: 'MySQL 8.4 (Alpha)' })).toBeInTheDocument());
     const engine = screen.getByLabelText('Engine and version');
     await user.selectOptions(engine, 'mysql:8.4');
-    expect(engine).toHaveAccessibleDescription('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
+    expect(engine).toHaveAccessibleDescription('MySQL is in alpha, an early stage. Things can change, so do not keep important data in it yet. For production, we recommend Postgres. After one very large change, you can restore to a moment before it or to a backup taken after it.');
     await user.selectOptions(engine, 'pg:16');
-    expect(screen.queryByText('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.')).not.toBeInTheDocument();
+    expect(screen.queryByText('MySQL is in alpha, an early stage. Things can change, so do not keep important data in it yet. For production, we recommend Postgres. After one very large change, you can restore to a moment before it or to a backup taken after it.')).not.toBeInTheDocument();
   });
 
   test('the one-time password is shown before the dialog moves on', async () => {
@@ -339,7 +339,7 @@ describe('Apps are marked Alpha and Functions Beta in Add a service', () => {
     expect(card('app')).toHaveTextContent('Alpha');
     expect(card('app')).toHaveTextContent('Apps are in alpha, an early stage: things can change or stop working for a while, so do not run anything important on them yet.');
     expect(card('functions')).toHaveTextContent('Beta');
-    expect(card('functions')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+    expect(card('functions')).toHaveTextContent('Functions are in beta. They work, and we are still improving them. Test a change before you rely on it.');
     for (const other of ['database', 'site', 'storage']) expect(card(other)).not.toHaveTextContent(/are in (alpha|beta)/);
   });
 

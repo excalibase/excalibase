@@ -136,6 +136,26 @@ describe('AdminUserDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/console/users/u1/unsuspend', { reason: 'the image store is back' }));
   });
 
+  test.each([
+    [true, 'Not confirmed yet that all its apps and services are closed, since'],
+    [false, 'Not confirmed yet that its apps and services are open again'],
+  ])('unfinished work is still named after a reload, and goes away by itself once done (suspended %s)', async (suspended, text) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const standing = { suspended, reason: 'proxy node', suspendedAt: suspended ? WHEN : undefined };
+      renderPage(detail({ suspension: { ...standing, unfinished: true } }));
+      expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+      vi.mocked(api.get).mockResolvedValue({ data: detail({ suspension: standing }) } as never);
+      await vi.advanceTimersByTimeAsync(10_500);
+      await waitFor(() => expect(screen.queryByText(/Not confirmed yet/)).toBeNull());
+      const asked = vi.mocked(api.get).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(api.get).toHaveBeenCalledTimes(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('without such apps it does not', async () => {
     renderPage(detail());
     await screen.findByRole('button', { name: 'Suspend account' });

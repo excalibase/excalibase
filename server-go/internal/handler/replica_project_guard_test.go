@@ -99,6 +99,7 @@ func (s silentHolder) ContainerHoldsReplica(context.Context, string) (bool, erro
 
 // EXC-1368: a check nobody answers ends, and nothing is placed.
 func TestAReplicaCheckNobodyAnswersIsRefused(t *testing.T) {
+	shortLookups(t)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	r := httptest.NewRequest(http.MethodPost, "/", nil)

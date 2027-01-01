@@ -69,7 +69,8 @@ func TestMOCOPurgeWaitsForASlowBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(70))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	moment := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	write()

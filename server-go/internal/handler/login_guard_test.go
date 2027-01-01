@@ -56,6 +56,7 @@ func loginBody(username, password string) string {
 }
 
 func TestLoginLocksAnAccountAfterRepeatedFailures(t *testing.T) {
+	cheapPasswords(t)
 	r, user, password := guardedLoginRouter(t, 3)
 	for i := 0; i < 3; i++ {
 		if w := doRequest(r, "POST", routeLogin, loginBody(user, "wrong")); w.Code != http.StatusUnauthorized {
@@ -73,6 +74,7 @@ func TestLoginLocksAnAccountAfterRepeatedFailures(t *testing.T) {
 
 // The lock applies whether or not the name exists, so a 429 confirms nothing.
 func TestLoginLockDoesNotRevealWhetherAnAccountExists(t *testing.T) {
+	cheapPasswords(t)
 	r, _, _ := guardedLoginRouter(t, 2)
 	codes := make([]int, 0, 3)
 	for i := 0; i < 3; i++ {
@@ -84,6 +86,7 @@ func TestLoginLockDoesNotRevealWhetherAnAccountExists(t *testing.T) {
 }
 
 func TestLoginSuccessClearsEarlierFailures(t *testing.T) {
+	cheapPasswords(t)
 	r, user, password := guardedLoginRouter(t, 2)
 	doRequest(r, "POST", routeLogin, loginBody(user, "wrong"))
 	if w := doRequest(r, "POST", routeLogin, loginBody(user, password)); w.Code != http.StatusOK {
@@ -96,6 +99,7 @@ func TestLoginSuccessClearsEarlierFailures(t *testing.T) {
 }
 
 func TestLoginIsGuardedWithoutExplicitWiring(t *testing.T) {
+	cheapPasswords(t)
 	us := newMockUserStore()
 	r := chi.NewRouter()
 	r.Post(routeLogin, NewAuthHandler(us, newMockTokenStore()).Login)

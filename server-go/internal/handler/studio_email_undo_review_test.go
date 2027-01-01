@@ -19,6 +19,7 @@ func listedChange(kind, subject string) domain.AccessChangeListed {
 // The undo rolls back no role, policy or service-account change: its mail counts each
 // kind it listed and sends the owner to the list, and the audit row counts them too.
 func TestEmailChange_RevertListsWhatItDidNotRollBack(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	f.changes.took = domain.StudioEmailRevert{Listed: map[string]int{
@@ -40,6 +41,7 @@ func TestEmailChange_RevertListsWhatItDidNotRollBack(t *testing.T) {
 }
 
 func TestEmailChange_RevertListsNothingWhenNothingWasChanged(t *testing.T) {
+	cheapPasswords(t)
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
 	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {

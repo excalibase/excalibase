@@ -22,7 +22,7 @@ const (
 func hostCatalogObjects() []S3Object {
 	run := func(id, server string, size int64) []S3Object {
 		dir := hostRuns + id + "-" + server + "/"
-		return []S3Object{{Key: dir + hostMySQLDumpFile, SizeBytes: size}, {Key: dir + hostMySQLManifestFile, SizeBytes: 10}}
+		return []S3Object{{Key: dir + hostMySQLDumpFile, SizeBytes: size}, {Key: dir + hostMySQLManifestFile, SizeBytes: 10, LastModified: runOfKey(dir)}}
 	}
 	var objects []S3Object
 	objects = append(objects, run("20261011-000000", serverA, 100)...)

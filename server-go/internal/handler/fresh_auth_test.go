@@ -108,6 +108,7 @@ func (f *mfaFixture) code(t *testing.T, secret string) string {
 }
 
 func TestReauthenticate_WithoutTwoStepThePasswordIsEnough(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	if err := f.reauth(FreshAuthProof{Password: f.password}); err != nil {
 		t.Fatalf("right password: %v", err)
@@ -121,6 +122,7 @@ func TestReauthenticate_WithoutTwoStepThePasswordIsEnough(t *testing.T) {
 
 // A session alone is never enough, and a code alone is not either.
 func TestReauthenticate_WithTwoStepNeedsThePasswordAndACode(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
 	if err := f.reauth(FreshAuthProof{Password: f.password}); !errors.Is(err, errMFACode) {
@@ -144,6 +146,7 @@ func TestReauthenticate_WithTwoStepNeedsThePasswordAndACode(t *testing.T) {
 }
 
 func TestReauthenticate_ARecoveryCodeWorksOnce(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	_, recovery := f.enrol(t)
 	if err := f.reauth(FreshAuthProof{Password: f.password, RecoveryCode: recovery[0]}); err != nil {
@@ -155,6 +158,7 @@ func TestReauthenticate_ARecoveryCodeWorksOnce(t *testing.T) {
 }
 
 func TestReauthenticate_FailsClosed(t *testing.T) {
+	cheapPasswords(t)
 	t.Run("a sealed vault refuses before the password is counted", func(t *testing.T) {
 		f := newMFAFixture(t)
 		secret, _ := f.enrol(t)
@@ -184,6 +188,7 @@ func TestReauthenticate_FailsClosed(t *testing.T) {
 }
 
 func TestReauthenticate_WrongPasswordsLockLikeSignIn(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	var last error
 	for n := 0; n < defaultLoginAttempts+1; n++ {
@@ -200,6 +205,7 @@ func TestReauthenticate_WrongPasswordsLockLikeSignIn(t *testing.T) {
 // A stolen session that changes address for every guess gets no fresh budget:
 // the account's own cap, the one sign-in counts, stops it.
 func TestReauthenticate_WrongPasswordsFromManyAddressesHitTheAccountCap(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	const accountCap = 30
 	f.h.auth.SetAccountFailureCap(accountCap)
@@ -222,6 +228,7 @@ func TestReauthenticate_WrongPasswordsFromManyAddressesHitTheAccountCap(t *testi
 }
 
 func TestReauthenticate_TheRightPasswordClearsTheAccountCount(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	const accountCap = 30
 	f.h.auth.SetAccountFailureCap(accountCap)
@@ -265,6 +272,7 @@ func TestReauthenticate_ABusyGateSpendsNoGuess(t *testing.T) {
 // A request that leaves the password or the code out is refused without being
 // counted as a guess, so a client bug cannot lock the account.
 func TestReauthenticate_AMissingPasswordOrCodeSpendsNoGuess(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
 	for n := 0; n < defaultLoginAttempts+studioMFAMaxFailures+2; n++ {

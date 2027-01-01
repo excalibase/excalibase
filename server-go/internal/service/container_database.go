@@ -146,6 +146,9 @@ func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, con
 	if err != nil {
 		return containerAdd{}, err
 	}
+	if err := refuseBesideDatabase(ctx, container.ID, held); err != nil {
+		return containerAdd{}, err
+	}
 	if stub != "" {
 		if refuseStub {
 			return containerAdd{}, ErrHeldRestoreIntoStub
@@ -330,12 +333,53 @@ func newDatabaseRow(id, name, orgID, ownerID string, tier domain.TierType, mode 
 	}
 }
 
+type firstOnlyKey struct{}
+
+// WithFirstDatabaseOnly marks an add that may only be its project's first database: the store decides that under
+// its lock, and a project that already holds one refuses with storage.ErrProjectHasDatabase.
+func WithFirstDatabaseOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, firstOnlyKey{}, true)
+}
+
+func firstDatabaseOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(firstOnlyKey{}).(bool)
+	return only
+}
+
+// refuseBesideDatabase is the one check of an add that may only be its project's first database, whichever route it
+// came by: a project that already holds a database refuses it.
+func refuseBesideDatabase(ctx context.Context, containerID string, held int) error {
+	if held > 0 && firstDatabaseOnly(ctx) {
+		return fmt.Errorf("container %s: %w", containerID, storage.ErrProjectHasDatabase)
+	}
+	return nil
+}
+
+// refuseBesideDatabaseOf is refuseBesideDatabase for an add named by its database row: the row's project is counted.
+func (s *ProvisioningService) refuseBesideDatabaseOf(ctx context.Context, databaseID string) error {
+	if !firstDatabaseOnly(ctx) || s.containers == nil {
+		return nil
+	}
+	container, err := s.containers.ProjectForDatabase(ctx, databaseID)
+	if err != nil {
+		return withDetail(ErrProjectStoreUnavailable, "read the project of %s: %v", databaseID, err)
+	}
+	if container == nil {
+		return nil
+	}
+	_, held, err := s.databasesOf(ctx, container.ID)
+	if err != nil {
+		return err
+	}
+	return refuseBesideDatabase(ctx, container.ID, held)
+}
+
 // errStubAppeared is an add that found a stub in the container only inside the transaction: a stub is
 // filled through its own lease, so nothing is written and the caller tries again.
 var errStubAppeared = fmt.Errorf("%w: the project's first database is being set up", ErrProjectOperationRunning)
 
 func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string) error {
-	more := true
+	more := !firstDatabaseOnly(ctx)
 	err := s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
 		id, err := w.InsertContainerDatabase(ctx, inst, containerID, more)
 		if err != nil {

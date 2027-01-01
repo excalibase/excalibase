@@ -391,6 +391,7 @@ func TestStudioMFAOffByDefaultLoginIsUnchanged(t *testing.T) {
 }
 
 func TestStudioMFAHalfFinishedEnrolmentDoesNotChangeLogin(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword("")); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
@@ -546,6 +547,7 @@ func TestStudioMFAWrongCodeAnswersNothingUseful(t *testing.T) {
 }
 
 func TestStudioMFALocksAfterRepeatedFailuresAndRecovers(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
 	for i := 0; i < studioMFAMaxFailures; i++ {
@@ -740,6 +742,7 @@ func TestStudioMFAManagementNeedsASessionNotAnAccessToken(t *testing.T) {
 }
 
 func TestStudioMFAAdminResetClearsAnotherAccountAndIsAudited(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	f.enrol(t)
 	admin := f.signIn(t, "boss")

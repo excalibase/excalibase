@@ -10,6 +10,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -59,9 +63,10 @@ func TestHeldBackupsAreMountedWithTheFlagAndForAnOrgAdminOnly(t *testing.T) {
 	}
 }
 
-// TestBoundTokenCannotCreateDatabase: a database spends the org's budget, so a token bound to the project
-// is refused where the same org admin's unbound session is let through to the handler.
-func TestBoundTokenCannotCreateDatabase(t *testing.T) {
+// TestBoundTokenAddsOnlyTheFirstDatabaseOfItsOwnProject: a token bound to an empty project reaches the add handler
+// (the AI Tools page gives this token), a token bound to another project does not, and an unbound session is
+// unchanged.
+func TestBoundTokenAddsOnlyTheFirstDatabaseOfItsOwnProject(t *testing.T) {
 	const orgAdminID = "u-org-admin"
 	ctx := context.Background()
 	project := &domain.Project{OrgID: matrixOrgA, OwnerID: orgAdminID, Name: "Shop", Namespace: "ns", Status: domain.ProjectActive}
@@ -72,6 +77,9 @@ func TestBoundTokenCannotCreateDatabase(t *testing.T) {
 		if err := containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) }); err != nil {
 			t.Fatal(err)
 		}
+		svc := service.NewProvisioningService(fakestore.NewInstances(), provisioner.NewFactory(), k8s.NewMockClient())
+		svc.SetContainerStore(containers)
+		deps.provHandler = handler.NewProvisioningHandler(svc, nil)
 		platform.AddMember(matrixOrgA, orgAdminID, domain.OrgRoleAdmin)
 		platform.Users[orgAdminID] = &domain.User{ID: orgAdminID, Role: "user", Active: true}
 		issue := func(name string, token domain.AccessToken) string {
@@ -87,14 +95,17 @@ func TestBoundTokenCannotCreateDatabase(t *testing.T) {
 	if code := matrixRequest(router, http.MethodPost, add, unbound); gateRefusal(code) {
 		t.Fatalf("an org admin's own session: %d, want it past the gates", code)
 	}
+	if code := matrixRequest(router, http.MethodPost, add, bound); gateRefusal(code) {
+		t.Errorf("a token bound to the empty project: %d, want it past the gates", code)
+	}
 	for name, c := range map[string]struct {
 		token string
 		want  int
 	}{
-		"a token bound to the project": {bound, http.StatusForbidden},
-		"a developer of the org":       {who[callerDeveloper], http.StatusForbidden},
-		"another org":                  {who[callerOtherOrg], http.StatusNotFound},
-		"nobody signed in":             {who[callerAnonymous], http.StatusUnauthorized},
+		"a token bound to another project": {who[callerBoundElsewhere], http.StatusNotFound},
+		"a developer of the org":           {who[callerDeveloper], http.StatusForbidden},
+		"another org":                      {who[callerOtherOrg], http.StatusNotFound},
+		"nobody signed in":                 {who[callerAnonymous], http.StatusUnauthorized},
 	} {
 		if code := matrixRequest(router, http.MethodPost, add, c.token); code != c.want {
 			t.Errorf("%s: %d, want %d", name, code, c.want)

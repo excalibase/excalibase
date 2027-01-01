@@ -29,6 +29,7 @@ func loginFrom(r chi.Router, remoteAddr, username, password string) int {
 // Someone guessing from their own address must not be able to lock the owner
 // out from a different one.
 func TestLoginLockFromOneAddressDoesNotLockTheOwnerElsewhere(t *testing.T) {
+	cheapPasswords(t)
 	r, user, password := guardedLoginRouter(t, 3)
 	for i := 0; i < 5; i++ {
 		loginFrom(r, "203.0.113.9:4000", user, "wrong")
@@ -45,6 +46,7 @@ func TestLoginLockFromOneAddressDoesNotLockTheOwnerElsewhere(t *testing.T) {
 // the account slows down, and the right password from a fresh address still
 // signs in once the delay has passed.
 func TestLoginOwnerSignsInAfterTheDelayWhenManyAddressesGuess(t *testing.T) {
+	cheapPasswords(t)
 	r, h, user, password := slowedLoginRouter(t)
 	for a := 0; a < 20; a++ {
 		for g := 0; g < 5; g++ {
@@ -65,6 +67,7 @@ func TestLoginOwnerSignsInAfterTheDelayWhenManyAddressesGuess(t *testing.T) {
 
 // An IPv6 host owns a whole /64, so its addresses share one budget.
 func TestLoginCountsIPv6PerSlash64(t *testing.T) {
+	cheapPasswords(t)
 	r, _, user, password := slowedLoginRouter(t)
 	for i := 0; i < 5; i++ {
 		loginFrom(r, fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1), user, "wrong")
@@ -78,6 +81,7 @@ func TestLoginCountsIPv6PerSlash64(t *testing.T) {
 }
 
 func TestLoginSuccessOnlyClearsTheCallersAddress(t *testing.T) {
+	cheapPasswords(t)
 	r, user, password := guardedLoginRouter(t, 2)
 	loginFrom(r, "203.0.113.9:1", user, "wrong")
 	loginFrom(r, "203.0.113.9:1", user, "wrong")
@@ -121,11 +125,13 @@ func (r *recordingSleep) sleep(_ context.Context, d time.Duration) error {
 // Over the account-wide failure cap, guessing from fresh addresses is refused
 // outright, in parallel as well as in turn; under it, the owner still gets in.
 func TestLoginAccountFailureCapRefusesAParallelFlood(t *testing.T) {
+	// What is counted does not depend on what a check costs: 40 callers at once
+	// bound the overshoot, and a cap that does not hold lets all 200 through.
+	cheapPasswords(t)
 	r, h, _, user, password := slowedLoginHandler(t)
 	h.SetAccountFailureCap(100)
 	h.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
-	// A long wait, so nobody is shed: this pins the failure cap. Few places,
-	// because every refused check takes 83 MiB.
+	// A long wait, so nobody is shed: this pins the failure cap.
 	restoreGate := auth.ConfigurePasswordGate(8, time.Minute)
 	t.Cleanup(restoreGate)
 	var wg sync.WaitGroup
@@ -158,6 +164,7 @@ func TestLoginAccountFailureCapRefusesAParallelFlood(t *testing.T) {
 }
 
 func TestLoginOwnerStillGetsInUnderTheCap(t *testing.T) {
+	cheapPasswords(t)
 	r, _, user, password := slowedLoginRouter(t)
 	for a := 0; a < 20; a++ {
 		for g := 0; g < 5; g++ {

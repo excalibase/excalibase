@@ -70,6 +70,9 @@ type handOverWorld struct {
 	*cancelWorld
 	deps *handlerDeps
 	mail *handOverMail
+	// router is mounted once, as the server mounts its routes once at start: mounting wires the card's lists, so
+	// mounting per request would race when two requests come at once.
+	router chi.Router
 }
 
 func (w *handOverWorld) exec(query string, args ...any) {
@@ -111,6 +114,8 @@ func newHandOverWorld(t *testing.T) *handOverWorld {
 	// The sweeps run through the service as the server wires it.
 	cw.accounts = parts.service
 	w.deps = &handlerDeps{accountDelete: parts, adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(nil))}
+	w.router = chi.NewRouter()
+	w.router.Route("/api/admin/attention", func(r chi.Router) { mountAttention(r, w.deps) })
 	w.exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'owner')`, leaverOrg, leaver)
 	for _, id := range []string{colleague, viewer, outsider} {
 		w.person(id, "user")
@@ -145,16 +150,14 @@ func (w *handOverWorld) call(actor, role, scopes, method, path, body string) *ht
 		w.t.Fatalf("read %s: %v", actor, err)
 	}
 	user.Role = role
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-			ctx := auth.SetUser(req.Context(), user)
-			next.ServeHTTP(rw, req.WithContext(auth.SetToken(ctx, &domain.AccessToken{Scopes: scopes})))
-		})
-	})
-	r.Route("/api/admin/attention", func(r chi.Router) { mountAttention(r, w.deps) })
+	return w.serve(user, scopes, httptest.NewRequest(method, path, strings.NewReader(body)))
+}
+
+// serve sends the request as the user, through the routes mounted once for the world.
+func (w *handOverWorld) serve(user *domain.User, scopes string, req *http.Request) *httptest.ResponseRecorder {
+	ctx := auth.SetToken(auth.SetUser(req.Context(), user), &domain.AccessToken{Scopes: scopes})
 	res := httptest.NewRecorder()
-	r.ServeHTTP(res, httptest.NewRequest(method, path, strings.NewReader(body)))
+	w.router.ServeHTTP(res, req.WithContext(ctx))
 	return res
 }
 
@@ -428,16 +431,7 @@ func TestStaffHandOver_TheDatabaseIsAway(t *testing.T) {
 	if err := w.pg.DB().Close(); err != nil {
 		t.Fatal(err)
 	}
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-			ctx := auth.SetUser(req.Context(), user)
-			next.ServeHTTP(rw, req.WithContext(auth.SetToken(ctx, &domain.AccessToken{Scopes: auth.ScopeSession})))
-		})
-	})
-	r.Route("/api/admin/attention", func(r chi.Router) { mountAttention(r, w.deps) })
-	res := httptest.NewRecorder()
-	r.ServeHTTP(res, httptest.NewRequest(http.MethodPost, handOverPath(leaver, leaverOrg), strings.NewReader(`{"toUserId":"u-colleague"}`)))
+	res := w.serve(user, auth.ScopeSession, httptest.NewRequest(http.MethodPost, handOverPath(leaver, leaverOrg), strings.NewReader(`{"toUserId":"u-colleague"}`)))
 	if res.Code != http.StatusInternalServerError {
 		t.Fatalf("%d %s", res.Code, res.Body.String())
 	}
