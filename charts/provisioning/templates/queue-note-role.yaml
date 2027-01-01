@@ -1,0 +1,32 @@
+{{- /*
+The queue of projects' jobs keeps one number outside the platform database, in the ConfigMap excalibase-queue-note
+(EXC-1479). Without this right the server does not start: nothing could be deleted any more. Kubernetes cannot bind a
+create to a name.
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: excalibase-provisioning-queue-note
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["excalibase-queue-note"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: excalibase-provisioning-queue-note
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: excalibase-provisioning-queue-note
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccount.name }}
+    namespace: {{ .Release.Namespace }}
