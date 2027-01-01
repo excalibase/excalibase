@@ -25,10 +25,12 @@ const errEgressNotConfigured = "egress allowlist not configured"
 //	allowedHosts   — the project's own setting (what PUT writes)
 //	defaultHosts   — the operator default every project gets (read-only)
 //	effectiveHosts — the union actually rendered into the runtime
+//	builtInImports — what code may import without its host being allowed; left out where imports are not checked
 type egressResponse struct {
 	AllowedHosts   []string `json:"allowedHosts"`
 	DefaultHosts   []string `json:"defaultHosts"`
 	EffectiveHosts []string `json:"effectiveHosts"`
+	BuiltInImports []string `json:"builtInImports,omitempty"`
 	Warning        string   `json:"warning,omitempty"`
 }
 
@@ -183,7 +185,12 @@ func (h *FunctionHandler) PutEgress(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *FunctionHandler) egressResponseFor(projectHosts []string) egressResponse {
+	var builtIn []string
+	if h.host() != nil {
+		builtIn = edgefn.CarriedImports()
+	}
 	return egressResponse{
+		BuiltInImports: builtIn,
 		AllowedHosts:   edgefn.MergeEgressHosts(projectHosts),
 		DefaultHosts:   edgefn.MergeEgressHosts(h.egressDefaults),
 		EffectiveHosts: edgefn.MergeEgressHosts(h.egressDefaults, projectHosts, h.platformHosts()),

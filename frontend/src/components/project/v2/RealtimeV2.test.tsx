@@ -36,6 +36,13 @@ describe('Realtime page', () => {
     expect(screen.getByRole('switch', { name: 'public.users' })).not.toBeChecked();
   });
 
+  test('says that the address of a web page must be allowed, and where', async () => {
+    await open();
+    const note = screen.getByTestId('realtime-origins');
+    expect(note).toHaveTextContent('A web page receives events only when its address is listed under Allowed origins in Settings.');
+    expect(within(note).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/project/p1/settings');
+  });
+
   test('turning a table on or off calls that table only', async () => {
     await open();
     await userEvent.click(screen.getByRole('switch', { name: 'public.users' }));

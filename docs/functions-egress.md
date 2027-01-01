@@ -27,6 +27,8 @@ curl -sf -X PUT -H "Authorization: Bearer $PAT" -H "Content-Type: application/js
 * `defaultHosts` — the operator-level list every project gets
   (`EXCALIBASE_FN_EGRESS_DEFAULT_HOSTS`, read-only here).
 * `effectiveHosts` — the union actually rendered into the runtime.
+* `builtInImports` — the `npm:` imports a function may use without allowing their
+  host. Left out where a deploy does not check imports (one runtime shared by all projects).
 
 `GET` on the same path reads it back. The change takes effect on the next
 invocation: the platform re-renders the project's runtime and redeploys every

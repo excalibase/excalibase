@@ -5,6 +5,8 @@ import { serverErrorCode, serverErrorMessage } from '../../../utils/serverError'
 import { Alert } from '../../ui/v2/PageParts';
 import { canDeploy, deployProblem, draftOf, blankDraft, INDEX, type Draft } from './functionDraft';
 import { FilesEditor } from './FilesEditor';
+import { ImportsToAllow } from './ImportsToAllow';
+import { remoteImports } from '../../../utils/functionImports';
 import { RoleGate } from '../../shared/RoleGate';
 
 interface Props {
@@ -30,6 +32,7 @@ export function DeployForm({ projectId, editing, onNew, onDone, onOpen }: Props)
   const [error, setError] = useState<string | null>(null);
   // The id a new function asked for and another one has.
   const [taken, setTaken] = useState<string | null>(null);
+  const imports = remoteImports(draft.files);
   const redeploy = editing !== null;
   const verb = redeploy ? 'Redeploy' : 'Deploy';
 
@@ -84,6 +87,7 @@ export function DeployForm({ projectId, editing, onNew, onDone, onOpen }: Props)
           </div>
         </div>
         <FilesEditor draft={draft} active={active} onActive={setActive} onChange={setDraft} />
+        {imports.length > 0 && <ImportsToAllow projectId={projectId} imports={imports} />}
         {problem && <p id="deploy-problem" data-testid="files-problem" className="text-xs text-bad-text">{problem}</p>}
         <button type="button" className="pri" aria-describedby={problem ? 'deploy-problem' : undefined} disabled={create.isPending || problem !== null} onClick={() => { void deploy(); }} data-testid="submit-fn-btn">
           {create.isPending ? 'Deploying…' : verb}

@@ -45,13 +45,14 @@ export function RowEditor({ mode, title, columns, initial, saving, onSave, onDel
             <label key={column.name} className="flex flex-col gap-1.5 text-[13px]">
               {column.name}
               <span className="text-xs text-text-tertiary">{hint(column, mode)}</span>
-              <input className="inp" value={draft[column.name] ?? ''} disabled={fixed} readOnly={readOnly} placeholder={column.nullable ? 'NULL' : ''}
+              <input className="inp scroll-mb-24" value={draft[column.name] ?? ''} disabled={fixed} readOnly={readOnly} placeholder={column.nullable ? 'NULL' : ''}
                 onChange={(event) => setDraft((current) => ({ ...current, [column.name]: event.target.value }))} />
             </label>
           );
         })}
       </form>
-      <div className="mt-auto flex gap-2 border-t border-border-primary px-4 py-3.5">
+      {/* The panel can be taller than the window: its buttons stay at the lower edge, over the page's own padding. */}
+      <div className="sticky -bottom-4 mt-auto flex gap-2 border-t border-border-primary bg-surface-card px-4 py-3.5">
         {!readOnly && mode === 'edit' && onDelete && <button type="button" className="dng" onClick={onDelete}>Delete row</button>}
         <button type="button" className="btn ml-auto" onClick={onClose}>{readOnly ? 'Close' : 'Cancel'}</button>
         {!readOnly && <button type="submit" form={`${prefix}-form`} className="pri" disabled={saving}>{mode === 'insert' ? 'Insert' : 'Save'}</button>}
