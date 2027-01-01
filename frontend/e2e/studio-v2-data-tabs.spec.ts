@@ -92,6 +92,7 @@ async function mockWorld(page: Page): Promise<World> {
   });
   await at('**/api/provision/p1/permissions/', PERMISSIONS);
   await at('**/api/provision/p1/backup/list', BACKUPS);
+  await at('**/api/projects/p1/sdk-keys/', { keys: [] });
   await at('**/api/provision/p1/metrics/current', CURRENT);
   await at('**/api/provision/p1/metrics/history*', HISTORY);
   await at('**/api/provision/p1/slow-queries/**', SLOW);

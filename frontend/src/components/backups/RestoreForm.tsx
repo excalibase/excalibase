@@ -12,7 +12,8 @@ import {
 import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
-import { formatInstant } from '../../utils/instant';
+import { formatInstant, parseInstant } from '../../utils/instant';
+import { useSdkKeys, type SdkKey } from '../../api/sdkKeys';
 import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
 import { shownBackupId } from '../../utils/backupName';
 
@@ -144,6 +145,7 @@ interface RestoreFormProps {
   readonly projectId: string;
   // A MySQL project restores to a time inside its backup window only (ADR 0041).
   readonly engine?: 'mysql';
+  readonly documentDb?: boolean;
   readonly restoreWindow?: RestoreWindow;
   // Where the choice starts; a new project unless said otherwise.
   readonly initialMode?: RestoreMode;
@@ -151,6 +153,8 @@ interface RestoreFormProps {
   readonly confirmName?: string;
   // Restore from this backup rather than the latest or a time.
   readonly backupId?: string;
+  // When that backup was taken.
+  readonly backupAt?: string;
   // The newest completed backup; null when there is none, undefined while that is not known yet.
   readonly latestBackup?: LatestBackup | null;
   // The project's restore was interrupted: one started from this form is over, whatever its job still says.
@@ -225,11 +229,45 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
   );
 }
 
+// How many API keys go is said once the list is read and every time in it and the restore point are known. A
+// restore to `during`, a backup named by its start, brings back what came in until its end: some of them may stay.
+function keysSentence(keys: readonly SdkKey[] | undefined, restorePoint: string | undefined, during: boolean): string {
+  const point = parseInstant(restorePoint);
+  if (!keys || Number.isNaN(point) || keys.some((key) => Number.isNaN(parseInstant(key.createdAt)))) return 'API keys made after the restore point are gone.';
+  const lost = keys.filter((key) => parseInstant(key.createdAt) > point).length;
+  if (lost === 0) return 'No API key was made after the restore point, so none is lost.';
+  const upTo = during ? 'Up to ' : '';
+  return lost === 1 ? `${upTo}1 API key made after the restore point is gone.` : `${upTo}${lost} API keys made after the restore point are gone.`;
+}
+
+// The time a restore goes back to, read while the box is drawn. A browser can hand over a year of more than four
+// digits while somebody types; that is no time, so none is known and the box stays as it is.
+function restorePointOf(typed: string, latest: string | undefined): string | undefined {
+  try {
+    return toZonedInstant(typed) ?? latest;
+  } catch {
+    return undefined;
+  }
+}
+
+interface GoesBackProps {
+  readonly projectId: string;
+  readonly restorePoint?: string;
+  // The restore point is a backup's start, and what came in while it ran comes back too.
+  readonly during: boolean;
+  // The switches of realtime are in the database, so they go back with it. MySQL has none, and a DocumentDB
+  // project's live collections are kept outside the database: no restore changes them.
+  readonly realtime: boolean;
+}
+
 // What a restore of this project takes back to the restore point, and what it does not (EXC-1292).
-function GoesBackNote() {
+function GoesBackNote({ projectId, restorePoint, during, realtime }: GoesBackProps) {
+  const list = useSdkKeys(projectId, { anew: true });
+  // A list from before this box opened may miss a key made since, so it claims nothing.
+  const keys = list.isSuccess && list.isFetchedAfterMount ? list.data : undefined;
   return (
     <div data-testid="restore-goes-back" className="text-sm text-text-secondary space-y-1">
-      <p>API keys made after the restore point are gone.</p>
+      <p className="text-text-primary">{keysSentence(keys, restorePoint, during)}{realtime && ' Realtime is on for the tables it was on for then.'}</p>
       <p>Everyone using your app signs in again, and users deleted or passwords changed since the restore point come back as they were.</p>
       <p>Whether a user can sign in, and database logins you made with SQL, are as they were then too.</p>
       <p>API keys you revoked stay revoked.</p>
@@ -240,7 +278,7 @@ function GoesBackNote() {
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup, interrupted = false }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, documentDb = false, restoreWindow, initialMode = 'new_project', confirmName, backupId, backupAt, latestBackup, interrupted = false }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
   const [mode, setMode] = useState<RestoreMode>(initialMode);
@@ -335,7 +373,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
         )}
       </div>
 
-      {inPlace && <GoesBackNote />}
+      {inPlace && <GoesBackNote projectId={projectId} realtime={!mysql && !documentDb} during={!mysql && Boolean(backupId)} restorePoint={backupId ? backupAt : restorePointOf(targetTime, latestBackup?.at)} />}
 
       {inPlace && (
         <p className="text-sm text-text-secondary">
