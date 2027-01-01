@@ -218,7 +218,7 @@ func (c *Client) awaitPreDeploy(ctx context.Context, namespace, name, runtimeCla
 	if ctx.Err() != nil {
 		return PreDeployResult{}, ctx.Err()
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || ranOut(ctx, waitCtx, err) {
 		result.TimedOut = true
 	} else if err != nil {
 		return PreDeployResult{}, err

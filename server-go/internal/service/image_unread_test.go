@@ -90,10 +90,10 @@ type readOnce struct {
 	then error
 }
 
-func (r *readOnce) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) ([]string, string, error) {
-	volumes, digest, err := r.fakeVolumeReader.Volumes(ctx, image, cred)
+func (r *readOnce) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) (imagedigest.Declared, string, error) {
+	declared, digest, err := r.fakeVolumeReader.Volumes(ctx, image, cred)
 	r.fakeVolumeReader.err = r.then
-	return volumes, digest, err
+	return declared, digest, err
 }
 
 // EXC-1386: an automatic restore whose image read fails gives the same plain reason.

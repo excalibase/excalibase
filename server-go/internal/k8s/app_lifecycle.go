@@ -231,7 +231,7 @@ func waitUntilNoneLeft(ctx context.Context, timeout time.Duration, list func(con
 	if err == nil {
 		return nil
 	}
-	if ctx.Err() != nil || !errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+	if !ranOut(ctx, waitCtx, err) {
 		return err
 	}
 	return fmt.Errorf("%w after %s: %s", ErrAppPodsRemain, timeout, strings.Join(remaining, ", "))

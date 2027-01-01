@@ -2,7 +2,6 @@ package k8s
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -378,6 +377,8 @@ func (c *Client) waitForApp(ctx context.Context, namespace, name, deployID strin
 	defer cancel()
 	applied, fetchFailed := false, ""
 	waitCtx = OnImageRetry(waitCtx, func(why string) { fetchFailed = why })
+	port := NewPortWatch(ctx)
+	waitCtx = context.WithValue(waitCtx, portWatchKey{}, port)
 	err := wait.PollUntilContextCancel(waitCtx, appRolloutPollInterval, true, func(pollCtx context.Context) (bool, error) {
 		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(pollCtx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -395,9 +396,7 @@ func (c *Client) waitForApp(ctx context.Context, namespace, name, deployID strin
 	if err == nil {
 		return nil
 	}
-	// The client's rate limiter reports the deadline in its own words, so ask
-	// the context rather than the error.
-	if ctx.Err() != nil || !errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+	if !ranOut(ctx, waitCtx, err) {
 		return err
 	}
 	if !applied {
@@ -406,7 +405,7 @@ func (c *Client) waitForApp(ctx context.Context, namespace, name, deployID strin
 	if fetchFailed != "" {
 		return fmt.Errorf("%w: %s %s", ErrAppRollout, name, fetchFailed)
 	}
-	return fmt.Errorf("%w: %s did not become ready within %s", ErrAppRollout, name, timeout)
+	return port.Explain(fmt.Errorf("%w: %s did not become ready within %s", ErrAppRollout, name, timeout))
 }
 
 // AppAvailableReplicas counts the app's serving pods of any revision, so a
@@ -484,6 +483,7 @@ func (c *Client) badPod(ctx context.Context, namespace string, dep *appsv1.Deplo
 	}
 	now := time.Now()
 	own := slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return !hasOwner(pod.OwnerReferences, rs.UID) })
+	c.watchPort(ctx, namespace, own, now)
 	for _, pod := range c.settledPods(ctx, namespace, own) {
 		if reason, message, bad := podProblem(pod, runtimeClass, now); bad {
 			return reason, message, true

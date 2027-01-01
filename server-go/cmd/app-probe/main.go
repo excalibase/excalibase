@@ -5,7 +5,7 @@
 //	app-probe http <port> <path>   passes on a 2xx or 3xx answer
 //	app-probe tcp <port>           passes when the port accepts a connection
 //
-// Exit 0 is ready; anything else is not.
+// Exit 0 is ready; anything else is not, and 3 says that nothing listens on the port.
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,8 +25,15 @@ const probeTimeout = 3 * time.Second
 func main() {
 	if err := probe(os.Args[1:], ownAddress(), probeTimeout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+func exitCode(err error) int {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return 3
+	}
+	return 1
 }
 
 func probe(args []string, host string, timeout time.Duration) error {

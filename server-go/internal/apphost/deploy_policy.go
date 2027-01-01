@@ -104,7 +104,9 @@ type DeployReport struct {
 	PreDeploy *PreDeployRun `json:"preDeploy,omitempty"`
 	LogTail   string        `json:"logTail,omitempty"`
 	// ImageRetry is set while the image, which could not be fetched at first, is being fetched again (EXC-1549).
-	ImageRetry bool            `json:"imageRetry,omitempty"`
+	ImageRetry bool `json:"imageRetry,omitempty"`
+	// PortNotice is set while the app runs and nothing answers on its port.
+	PortNotice *PortNotice     `json:"portNotice,omitempty"`
 	Rollback   *RollbackReport `json:"rollback,omitempty"`
 	// Switch is how long an app with a disk served nothing while its one writer was swapped (EXC-917).
 	Switch *SwitchReport `json:"switch,omitempty"`

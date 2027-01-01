@@ -49,7 +49,7 @@ func TestVolumesReadsThePlatformsInternalRegistry(t *testing.T) {
 	resolver := NewResolverWithRoutes(nil, []RegistryRoute{{Name: "registry.internal.test", Endpoint: address, PlainHTTP: true}})
 
 	got, _, err := resolver.Volumes(context.Background(), "registry.internal.test/acme/web:v1", nil)
-	if err != nil || !slices.Equal(got, []string{"/var/lib/app"}) {
+	if err != nil || !slices.Equal(got.Volumes, []string{"/var/lib/app"}) {
 		t.Fatalf("volumes %v (%v), want /var/lib/app", got, err)
 	}
 	if dialled.Load() == 0 {
@@ -62,7 +62,7 @@ func TestVolumesReadsAnOperatorsLocalRegistry(t *testing.T) {
 	resolver := NewResolverWithRoutes(nil, []RegistryRoute{{Name: address, Endpoint: address, PlainHTTP: true}})
 
 	got, _, err := resolver.Volumes(context.Background(), address+"/acme/web:v1", nil)
-	if err != nil || !slices.Equal(got, []string{"/var/lib/app"}) {
+	if err != nil || !slices.Equal(got.Volumes, []string{"/var/lib/app"}) {
 		t.Fatalf("volumes %v (%v), want /var/lib/app", got, err)
 	}
 }

@@ -86,3 +86,14 @@ func TestDeployStatusTellsAnAgentHowLongADiskAppStoodStill(t *testing.T) {
 		t.Fatalf("out = %v", out)
 	}
 }
+
+func TestDeployStatus_SaysWhenNothingAnswersOnThePort(t *testing.T) {
+	for _, status := range []string{"rolling", "succeeded"} {
+		out := statusSession(t, `{"id":"web","status":"ACTIVE"}`,
+			`[{"id":"d3","status":"`+status+`","spec":{"report":{"portNotice":{"port":8080,"imagePorts":[80],"message":"Nothing answers on port 8080."}}}}]`, nil)
+		notice, _ := out["portNotice"].(map[string]any)
+		if shown := notice["message"] == "Nothing answers on port 8080."; shown != (status == "rolling") {
+			t.Errorf("%s: port notice %v", status, out["portNotice"])
+		}
+	}
+}

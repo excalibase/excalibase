@@ -120,7 +120,8 @@ func volumesAndDigestOf(t *testing.T, registry *blobRegistry) ([]string, string,
 	server := httptest.NewServer(registry)
 	t.Cleanup(server.Close)
 	resolver := newResolver(server.Client(), true)
-	return resolver.Volumes(context.Background(), strings.TrimPrefix(server.URL, "http://")+"/acme/web:v1", nil)
+	declared, digest, err := resolver.Volumes(context.Background(), strings.TrimPrefix(server.URL, "http://")+"/acme/web:v1", nil)
+	return declared.Volumes, digest, err
 }
 
 // EXC-732: the node picks its own architecture, so a VOLUME declared by any Linux image counts.

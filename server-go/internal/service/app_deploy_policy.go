@@ -529,11 +529,11 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		return nil, err
 	}
-	volumes, readDigest, err := s.imageVolumes(ctx, app.ProjectID, cfg.Image)
+	declared, readDigest, err := s.imageVolumes(ctx, app.ProjectID, cfg.Image)
 	if err != nil {
 		return nil, err
 	}
-	render.ImageVolumes = volumes
+	render.ImageVolumes = declared.Volumes
 	if readDigest != "" && !strings.Contains(cfg.Image, "@") {
 		target.Image = apphost.PinImage(cfg.Image, readDigest)
 	}

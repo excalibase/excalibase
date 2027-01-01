@@ -137,7 +137,7 @@ func TestVolumesAreReadFromOurRegistryWhoseTokenAddressIsPrivate(t *testing.T) {
 	resolver := ownResolver(t, func(k ed25519.PublicKey) http.Handler { zot = newTokenRegistry(k); return zot })
 
 	got, digest, err := resolver.Volumes(context.Background(), ownHost+"/proj-a/web@"+zot.top, projectCred("proj-a"))
-	if err != nil || !slices.Equal(got, []string{"/data"}) || digest != zot.top {
+	if err != nil || !slices.Equal(got.Volumes, []string{"/data"}) || digest != zot.top {
 		t.Fatalf("volumes %v digest %q (%v), want /data of %s", got, digest, err, zot.top)
 	}
 }

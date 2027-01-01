@@ -184,7 +184,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	watch := newReadiness(r)
+	watch := newReadiness(ctx, r)
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
 		if err != nil {
@@ -198,7 +198,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		}
 		select {
 		case <-waitCtx.Done():
-			return rolloutTimedOut(ctx, name, record != nil, timeout)
+			return watch.port.Explain(rolloutTimedOut(ctx, name, record != nil, timeout))
 		case <-time.After(r.opts.PollInterval):
 		}
 	}

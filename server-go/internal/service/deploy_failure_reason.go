@@ -83,6 +83,10 @@ func customerReason(ref string, err error, ownImage bool, namespaces ...string) 
 	if errors.Is(err, k8s.ErrPrepareSwitch) || errors.Is(err, k8s.ErrAppImagePull) {
 		return imageSentence(ownImage)
 	}
+	var silent *k8s.PortSilentError
+	if errors.As(err, &silent) {
+		return apphost.PortFailure(silent.Port, silent.ImagePorts)
+	}
 	if errors.Is(err, k8s.ErrAppRollout) {
 		return rolloutReason(ref, err.Error(), ownImage, namespaces)
 	}

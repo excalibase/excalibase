@@ -15,11 +15,11 @@ import (
 // goneAfterTheDeploy answers the deploy's own lookup and not the one the restore makes.
 type goneAfterTheDeploy struct{ asked atomic.Int32 }
 
-func (g *goneAfterTheDeploy) Volumes(context.Context, string, *apphost.RegistryCredential) ([]string, string, error) {
+func (g *goneAfterTheDeploy) Volumes(context.Context, string, *apphost.RegistryCredential) (imagedigest.Declared, string, error) {
 	if g.asked.Add(1) > 1 {
-		return nil, "", imagedigest.ErrUnavailable
+		return imagedigest.Declared{}, "", imagedigest.ErrUnavailable
 	}
-	return nil, "", nil
+	return imagedigest.Declared{}, "", nil
 }
 
 // EXC-1468: the restore of the previous version asks the registry too.

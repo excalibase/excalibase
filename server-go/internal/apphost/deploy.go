@@ -236,6 +236,8 @@ type Deploy struct {
 	// Claimed says some replica has claimed this deploy's watch (set by ListUnfinished only):
 	// a deploy never claimed was left by a replica from before claims, which keeps the old time-based grace.
 	Claimed bool `json:"-"`
+	// ImagePorts are the ports the deploy's image names, known only to the process that read the image for this deploy.
+	ImagePorts []int32 `json:"-"`
 	// Fenced, set on the copy a watch works on, says that watch lost its claim: it must write nothing more.
 	Fenced func() bool `json:"-"`
 }

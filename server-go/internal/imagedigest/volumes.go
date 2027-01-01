@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -18,15 +19,21 @@ const maxImageDocument = 4 << 20
 // maxIndexEntries bounds the Linux images one index may make a deploy read.
 const maxIndexEntries = 16
 
-// Volumes are the VOLUME paths an image declares, sorted, and the digest of the image they were
+// Declared is what an image says of itself that a deploy uses: its VOLUME paths and the TCP ports it EXPOSEs, sorted.
+type Declared struct {
+	Volumes []string
+	Ports   []int32
+}
+
+// Volumes reads the VOLUME paths and the ports an image declares, and the digest of the image they were
 // read from, so the deploy can run exactly that. A Kubernetes pod mounts them as directories on
 // the node's disk whatever the root is, so a deploy caps each (EXC-732). An index may declare
 // different volumes per architecture and the node picks its own, so the answer is the union over
 // every Linux image in it; an index with more than maxIndexEntries of them is refused.
-func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) ([]string, string, error) {
+func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) (Declared, string, error) {
 	repo, reference, err := r.repositoryVia(image, cred, true)
 	if err != nil {
-		return nil, "", err
+		return Declared{}, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.patience.total)
 	defer cancel()
@@ -42,36 +49,43 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 	}
 	top, err := repo.Resolve(ctx, reference)
 	if err != nil {
-		return nil, "", classify(image, err)
+		return Declared{}, "", classify(image, err)
 	}
 	manifests, err := linuxManifests(top, fetch, image)
 	if err != nil {
-		return nil, "", err
+		return Declared{}, "", err
 	}
-	union := map[string]bool{}
+	union, ports := map[string]bool{}, map[string]bool{}
 	for _, manifest := range manifests {
 		raw, err := fetch(manifest.Config)
 		if err != nil {
-			return nil, "", err
+			return Declared{}, "", err
 		}
-		var config struct {
-			Config struct {
-				Volumes map[string]json.RawMessage `json:"Volumes"`
-			} `json:"config"`
-		}
-		if err := json.Unmarshal(raw, &config); err != nil {
-			return nil, "", fmt.Errorf("%w: %s has a config that cannot be read", ErrUnusable, image)
-		}
-		for path := range config.Config.Volumes {
-			union[path] = true
+		if err := addDeclared(raw, union, ports); err != nil {
+			return Declared{}, "", fmt.Errorf("%w: %s has a config that cannot be read", ErrUnusable, image)
 		}
 	}
-	paths := make([]string, 0, len(union))
-	for path := range union {
-		paths = append(paths, path)
+	return Declared{Volumes: slices.Sorted(maps.Keys(union)), Ports: apphost.ExposedPorts(ports)}, top.Digest.String(), nil
+}
+
+// addDeclared adds what one image's config declares.
+func addDeclared(raw []byte, volumes, ports map[string]bool) error {
+	var config struct {
+		Config struct {
+			Volumes      map[string]json.RawMessage `json:"Volumes"`
+			ExposedPorts map[string]json.RawMessage `json:"ExposedPorts"`
+		} `json:"config"`
 	}
-	slices.Sort(paths)
-	return paths, top.Digest.String(), nil
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return err
+	}
+	for path := range config.Config.Volumes {
+		volumes[path] = true
+	}
+	for port := range config.Config.ExposedPorts {
+		ports[port] = true
+	}
+	return nil
 }
 
 func isIndex(mediaType string) bool {

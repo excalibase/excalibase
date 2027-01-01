@@ -485,12 +485,12 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	volumes, readDigest, err := s.imageVolumes(ctx, app.ProjectID, cfg.Image)
+	declared, readDigest, err := s.imageVolumes(ctx, app.ProjectID, cfg.Image)
 	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	render.ImageVolumes = volumes
+	render.ImageVolumes, deploy.ImagePorts = declared.Volumes, declared.Ports
 	if readDigest != "" && !strings.Contains(cfg.Image, "@") {
 		target.Image = apphost.PinImage(cfg.Image, readDigest)
 	}

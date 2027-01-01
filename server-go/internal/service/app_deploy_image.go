@@ -19,9 +19,9 @@ type ImageResolver interface {
 	Resolve(ctx context.Context, image string, cred *apphost.RegistryCredential) (string, error)
 }
 
-// ImageVolumeReader answers the VOLUME paths an image declares, asking with the credential when one is given.
+// ImageVolumeReader answers the VOLUME paths and ports an image declares, asking with the credential when one is given.
 type ImageVolumeReader interface {
-	Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) (volumes []string, digest string, err error)
+	Volumes(ctx context.Context, image string, cred *apphost.RegistryCredential) (declared imagedigest.Declared, digest string, err error)
 }
 
 func (s *AppDeployService) SetImageVolumes(volumes ImageVolumeReader) {
@@ -32,19 +32,19 @@ func (s *AppDeployService) SetImageVolumes(volumes ImageVolumeReader) {
 // as a directory on the node's disk, so each is capped by the render (EXC-732). An image whose
 // volumes cannot be read is not run. It also answers the digest it read, which a tag deploy then
 // runs, so the tag cannot move between this check and the node's pull.
-func (s *AppDeployService) imageVolumes(ctx context.Context, projectID, image string) ([]string, string, error) {
+func (s *AppDeployService) imageVolumes(ctx context.Context, projectID, image string) (imagedigest.Declared, string, error) {
 	if s.volumes == nil {
-		return nil, "", nil
+		return imagedigest.Declared{}, "", nil
 	}
 	cred, err := s.registryCredential(projectID, image)
 	if err != nil {
-		return nil, "", err
+		return imagedigest.Declared{}, "", err
 	}
-	volumes, digest, err := s.volumes.Volumes(ctx, image, cred)
+	declared, digest, err := s.volumes.Volumes(ctx, image, cred)
 	if err != nil {
-		return nil, "", &imageUnreadError{err: fmt.Errorf("read the volumes %s declares: %w", image, err), own: s.internal.Names(image)}
+		return imagedigest.Declared{}, "", &imageUnreadError{err: fmt.Errorf("read the volumes %s declares: %w", image, err), own: s.internal.Names(image)}
 	}
-	return volumes, digest, nil
+	return declared, digest, nil
 }
 
 var errNoImageResolver = errors.New("deploying a named image needs a registry resolver, and none is configured")

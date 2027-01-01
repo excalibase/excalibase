@@ -175,6 +175,9 @@ func describeDeploy(ctx context.Context, c *call, path string, app appView, depl
 	switch {
 	case rollingOut(state):
 		out["state"] = stateRollingOut
+		if report := state.Spec.Report; report != nil && report.PortNotice != nil {
+			out["portNotice"] = report.PortNotice
+		}
 	case state.Status == apphost.DeployStatusFailed:
 		out["state"] = "failed"
 		if ciliumMissing(state.FailureReason) {
