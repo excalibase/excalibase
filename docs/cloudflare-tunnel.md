@@ -6,7 +6,6 @@ Cloudflare Tunnel and Access are Cloudflare's products under your account: their
 
 ## Availability
 
-- Behind the flag `tunneltemplate` (off by default) and the catalog flag `templatecatalog`. Off, the template answers as an unknown template (404) and Studio does not list it.
 - Every plan, Free included. The connector is one app: it counts toward the plan's apps and runs at the plan's app size (there is no smaller per-app size yet).
 - Its traffic counts toward the plan's outbound bandwidth: on Free, the per-app cap and the monthly allowance in [egress-cap.md](egress-cap.md) apply to everything your database sends through the tunnel.
 - It needs a vault: the token is stored as the app's secret.

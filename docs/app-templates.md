@@ -15,15 +15,15 @@ Only the built-in templates exist for now. They ship inside the server binary (r
 | `web-postgres` | `web`: a public web app with `DATABASE_URL` pointing at the project's database | the project's database, ready |
 | `storefront-demo` | `redis` as above, plus `storefront`: the demo store (`excalibase/storefront-demo` on 8080, health check `/healthz`) with `REDIS_URL`. Its setup script (excalibase-sdk-js `examples/storefront`, also `node setup/setup.mjs` in the image) then creates the tables, permissions, tracked function, realtime, demo accounts and publishable key through the platform's APIs, sets the store's `EXCALIBASE_*` variables and redeploys it | private network; a Postgres database for the setup |
 
-## Service catalog (flag `templatecatalog`, EXC-669)
+## Service catalog (EXC-669)
 
-With the flag on, the Templates page lists self-managed services after the starters. Off, they answer as unknown templates (404).
+The Templates page lists self-managed services after the starters.
 
 | id | What it creates | Needs |
 |----|-----------------|-------|
 | `valkey` | `valkey`: Valkey 9.0 (BSD-3-Clause, Redis-compatible) on `valkey:6379`, 1Gi disk, password generated; `VALKEY_URL` shown once | private network |
 | `rabbitmq` | `rabbitmq`: RabbitMQ 4.2 (MPL-2.0) on `rabbitmq:5672`, 1Gi disk, password generated; `RABBITMQ_URL` shown once | private network; 1Gi memory per app (STANDARD and up) |
-| `cloudflare-tunnel` | `cloudflared`: your own Cloudflare Tunnel connector (Apache-2.0), dials out only; the tunnel token is typed in on deploy. Also needs the flag `tunneltemplate`. Guide: [cloudflare-tunnel.md](cloudflare-tunnel.md) | a vault; no private network |
+| `cloudflare-tunnel` | `cloudflared`: your own Cloudflare Tunnel connector (Apache-2.0), dials out only; the tunnel token is typed in on deploy. Guide: [cloudflare-tunnel.md](cloudflare-tunnel.md) | a vault; no private network |
 
 You run these services: Excalibase does not back them up, upgrade them or watch them. A disk is kept across deploys, pause and resume, and is deleted with its app. It has no backup and lives on one server: if that server is lost, its files are gone, so keep a copy of important files in your database or file storage. To upgrade, change the app's image and redeploy. For a MongoDB-compatible database use a DocumentDB project; real MongoDB is an image you deploy and manage yourself.
 
@@ -39,7 +39,6 @@ summary: One line.               # 1-200 characters
 category: starter                # starter, database, cache, queue, search, monitoring, analytics or network
 license: BSD-3-Clause            # optional, up to 80 characters; built-ins must set both
 description: Longer text.        # optional, up to 4000 characters
-feature: tunneltemplate          # optional: shown only while this flag is on too
 inputs:                          # optional, at most 5: values the deployer types in on deploy
   - name: TUNNEL_TOKEN           # upper-case letters, digits, underscores
     label: Tunnel token          # 1-80 characters
