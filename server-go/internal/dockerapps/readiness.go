@@ -18,9 +18,11 @@ type readiness struct {
 	runtime  *Runtime
 	since    map[string]time.Time
 	restarts map[string]int
-	// port tells when nothing answers on the app's port, and silent is that port in the check under way.
+	// port tells when nothing answers on the app's port. Of the check under way, silent is that port, and unread is
+	// that the engine did not say how a copy's port answers.
 	port   *k8s.PortWatch
 	silent int32
+	unread bool
 	named  bool
 	// routed is set once an early-routed deploy has had its route moved.
 	routed bool
@@ -34,7 +36,7 @@ func newReadiness(ctx context.Context, r *Runtime) *readiness {
 // crashing, or is removed under the watch, fails it.
 func (w *readiness) check(ctx context.Context, ids []string) (bool, error) {
 	all := true
-	w.silent = 0
+	w.silent, w.unread = 0, false
 	for _, id := range ids {
 		ready, err := w.ready(ctx, id)
 		if err != nil {
@@ -42,11 +44,19 @@ func (w *readiness) check(ctx context.Context, ids []string) (bool, error) {
 		}
 		all = all && ready
 	}
-	if len(w.since) > 0 {
-		w.silent = 0 // a copy is reached, so the port is right
-	}
-	w.port.Settle(w.silent)
+	w.settlePort()
 	return all, nil
+}
+
+// settlePort tells what the check saw of the port. Without a new reading, as when the wait's time ends in the middle
+// of a check, what was seen before stands.
+func (w *readiness) settlePort() {
+	switch {
+	case len(w.since) > 0:
+		w.port.Settle(0) // a copy is reached, so the port is right
+	case w.silent != 0 || !w.unread:
+		w.port.Settle(w.silent)
+	}
 }
 
 func (w *readiness) ready(ctx context.Context, id string) (bool, error) {
@@ -55,6 +65,7 @@ func (w *readiness) ready(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("container %s was removed during the rollout", id)
 	}
 	if err != nil || inspect.ContainerJSONBase == nil || inspect.State == nil || inspect.Config == nil {
+		w.unread = true
 		return false, nil
 	}
 	running := inspect.State.Running && !inspect.State.Restarting
@@ -83,10 +94,11 @@ func (w *readiness) ready(ctx context.Context, id string) (bool, error) {
 func (w *readiness) passes(ctx context.Context, id string, probe probeSpec, inspect container.InspectResponse) bool {
 	code, ran := w.runtime.runProbe(ctx, id, probe)
 	if !ran || code != probeRefused {
+		w.unread = w.unread || !ran
 		return ran && code == 0
 	}
 	if !w.named {
-		w.named, w.port.ImagePorts = true, w.runtime.imagePorts(ctx, inspect.Image)
+		w.nameImagePorts(ctx, inspect.Image)
 	}
 	port := int32(probe.Port)
 	started, err := time.Parse(time.RFC3339Nano, inspect.State.StartedAt)
@@ -94,6 +106,13 @@ func (w *readiness) passes(ctx context.Context, id string, probe probeSpec, insp
 		w.silent = port
 	}
 	return false
+}
+
+// nameImagePorts reads the ports the image names; an image the engine cannot describe now is asked again.
+func (w *readiness) nameImagePorts(ctx context.Context, image string) {
+	if ports, err := w.runtime.imagePorts(ctx, image); err == nil {
+		w.named, w.port.ImagePorts = true, ports
+	}
 }
 
 // answered is true when every container passed its latest readiness check (and every one since it

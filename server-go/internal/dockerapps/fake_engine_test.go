@@ -462,7 +462,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 		mounts = append(mounts, container.MountPoint{Type: m.Type, Name: m.Source, Destination: m.Target})
 	}
 	return container.InspectResponse{
-		ContainerJSONBase: &container.ContainerJSONBase{ID: c.id, Name: "/" + c.name, RestartCount: c.restarts, HostConfig: &host,
+		ContainerJSONBase: &container.ContainerJSONBase{ID: c.id, Image: fakeImageID(c.config.Image), Name: "/" + c.name, RestartCount: c.restarts, HostConfig: &host,
 			State: &container.State{Status: c.state, Running: c.state == "running", Restarting: c.state == "restarting",
 				OOMKilled: c.oomKilled, ExitCode: c.exitCode, FinishedAt: c.finishedAt, StartedAt: c.startedAt()}},
 		Mounts: mounts, Config: &config, NetworkSettings: &container.NetworkSettings{Networks: networks},

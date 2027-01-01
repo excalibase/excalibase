@@ -197,28 +197,31 @@ func splitReference(image string) (string, string) {
 	return image[:colon], image[colon+1:]
 }
 
+// errorAbout is a cause and the image or registry it is about.
+const errorAbout = "%w: %s"
+
 func (r *Resolver) classify(image string, err error) error {
 	var response *errcode.ErrorResponse
 	_, ours := r.routes[apphost.ImageRegistry(image)]
 	switch {
 	case unknownHost(err) && !ours:
-		return fmt.Errorf("%w: %s", ErrNoSuchRegistry, apphost.ImageRegistry(image))
+		return fmt.Errorf(errorAbout, ErrNoSuchRegistry, apphost.ImageRegistry(image))
 	case errors.Is(err, publicaddr.ErrInternalAddress):
-		return fmt.Errorf("%w: %s", ErrNotPublic, apphost.ImageRegistry(image))
+		return fmt.Errorf(errorAbout, ErrNotPublic, apphost.ImageRegistry(image))
 	case errors.Is(err, errdef.ErrNotFound):
-		return fmt.Errorf("%w: %s", ErrNotFound, image)
+		return fmt.Errorf(errorAbout, ErrNotFound, image)
 	case errors.As(err, &response):
 		return classifyStatus(image, response.StatusCode)
 	default:
 		log.Printf("resolve %s: %v", image, err)
-		return fmt.Errorf("%w: %s", ErrUnavailable, apphost.ImageRegistry(image))
+		return fmt.Errorf(errorAbout, ErrUnavailable, apphost.ImageRegistry(image))
 	}
 }
 
 func classifyStatus(image string, status int) error {
 	switch {
 	case status == http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, image)
+		return fmt.Errorf(errorAbout, ErrNotFound, image)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return fmt.Errorf("%w (%s)", ErrDenied, apphost.ImageRegistry(image))
 	case status == http.StatusTooManyRequests:
