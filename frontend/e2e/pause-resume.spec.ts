@@ -126,6 +126,9 @@ test.describe('Project Pause / Resume', () => {
     await page.setViewportSize({ width: 844, height: 390 });
     await mockProjectStatus(page, { status: 'ACTIVE' });
     await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', appHosting: true, features: {} } }));
+    await page.route('**/api/projects', (route) => route.fulfill({
+      json: [{ id: PROJECT, orgId: 'org-1', name: PROJECT, status: 'ACTIVE', services: [{ kind: 'database', id: PROJECT, name: 'app', status: 'ACTIVE' }] }],
+    }));
     await page.route(`**/api/projects/${PROJECT}/apps/`, (route) => route.fulfill({
       json: Array.from({ length: 12 }, (_, i) => ({
         id: `app-${i}`, projectId: PROJECT, name: `app-${i}`, image: 'x', port: 80, replicas: 1, tier: 'FREE', status: 'ACTIVE', version: 1,
