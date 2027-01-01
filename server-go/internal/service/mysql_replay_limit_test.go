@@ -44,11 +44,20 @@ func binlogWithChange(when time.Time, size int) []byte {
 	return bytes.Join([][]byte{{0xfe, 'b', 'i', 'n'}, event(33, gtid), event(31, rows)}, nil)
 }
 
-// mocoBinlogs is a run's binlog.tar.zst holding logs.
+// packedLog is a shipped binlog. It is only stored, not made smaller: the race detector slows packing down a lot.
+func packedLog(log string) []byte {
+	var out bytes.Buffer
+	packed, _ := gzip.NewWriterLevel(&out, gzip.NoCompression)
+	_, _ = packed.Write([]byte(log))
+	_ = packed.Close()
+	return out.Bytes()
+}
+
+// mocoBinlogs is a run's binlog.tar.zst holding logs. It packs for speed, not size.
 func mocoBinlogs(t *testing.T, logs ...[]byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	packed, err := zstd.NewWriter(&out)
+	packed, err := zstd.NewWriter(&out, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(128<<10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +78,10 @@ func mocoBinlogs(t *testing.T, logs ...[]byte) []byte {
 func emptyMOCOBinlogs(t *testing.T, keys []string) map[string][]byte {
 	t.Helper()
 	data := map[string][]byte{}
+	empty := mocoBinlogs(t, []byte(binlogContent("binlog.000001")))
 	for _, key := range keys {
 		if strings.HasSuffix(key, k8s.MOCOBinlogFile) {
-			data[key] = mocoBinlogs(t, []byte(binlogContent("binlog.000001")))
+			data[key] = empty
 		}
 		// Every completed run holds its dump; this one has no events (EXC-1394).
 		if strings.HasSuffix(key, k8s.MOCODumpFile) {
@@ -291,7 +301,7 @@ func TestHostMySQLRestoreRefusesAChangeTooLargeToReplay(t *testing.T) {
 // storeBinlog replaces what the store holds of a shipped binlog.
 func (f *hostBackupFixture) storeBinlog(t *testing.T, file string, content []byte) {
 	t.Helper()
-	packed := bytes.NewBuffer(gzipped(string(content)))
+	packed := bytes.NewBuffer(packedLog(string(content)))
 	for _, key := range f.keys("backups/p1/mysql/binlogs/") {
 		if strings.HasSuffix(key, "/"+file+".gz") {
 			if _, err := f.store.Upload(context.Background(), hostBucket, key, packed); err != nil {
@@ -376,7 +386,7 @@ func TestMySQLReplayIgnoresWhatTheBaseBackupHoldsOnlyWhereItIsNotSent(t *testing
 		lab := newMySQLShipLab(t)
 		lab.restoreReady(t)
 		lab.ship(t)
-		lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(binlogWithChange(tc.made, 25*mib))))
+		lab.files.put(lab.shipped()+"binlog.000004.gz", packedLog(string(binlogWithChange(tc.made, 25*mib))))
 
 		_, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(12, 30))}))
 

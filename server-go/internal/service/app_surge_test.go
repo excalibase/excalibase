@@ -242,6 +242,7 @@ func TestSurge_AFlipWhoseRouteWasNotWrittenStillBillsTheWarmCopies(t *testing.T)
 // The next deploy closes the app's window while holding the lease, so the window must be written before the lease goes.
 func TestSurge_TheWindowIsWrittenWhileTheLeaseIsHeld(t *testing.T) {
 	svc, _, _, app, recorder := surgeService(t, true)
+	svc.deployLeaseWait = 0
 	var leaseFree error
 	recorder.onOpen = func() {
 		release, err := svc.holdAppForDeploy(context.Background(), app.ProjectID, app.ID)

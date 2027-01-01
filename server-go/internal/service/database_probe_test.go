@@ -44,6 +44,7 @@ func TestProbeReadsTheProjectsAppCredentials(t *testing.T) {
 	vault := &probeVault{creds: closedPortCreds()}
 	probe := NewVaultDatabaseProbe(vault)
 	probe.timeout = time.Second
+	askOnce(probe)
 
 	if err := probe.Probe(context.Background(), "dst"); err == nil {
 		t.Fatal("a database that refuses connections must fail the probe")
@@ -67,11 +68,17 @@ func TestProbeFailsWhenCredentialsCannotBeRead(t *testing.T) {
 func TestProbeReportsAQueryThatDoesNotAnswer(t *testing.T) {
 	probe := NewVaultDatabaseProbe(&probeVault{creds: closedPortCreds()})
 	probe.timeout = time.Second
+	askOnce(probe)
 
 	err := probe.Probe(context.Background(), "dst")
 	if err == nil || !strings.Contains(err.Error(), "query restored database") {
 		t.Fatalf("err: got %v, want a query failure", err)
 	}
+}
+
+// askOnce has the probe not wait for a database that will never answer.
+func askOnce(probe *VaultDatabaseProbe) {
+	probe.settle, probe.interval = time.Millisecond, time.Millisecond
 }
 
 // closedPortCreds point at a port nothing listens on, so the probe fails the
@@ -98,6 +105,7 @@ func TestProbeOfASingleHostProjectDoesNotDemandACertificate(t *testing.T) {
 		}
 		probe := NewVaultDatabaseProbe(&probeVault{creds: creds}).WithInstances(store)
 		probe.timeout = time.Second
+		askOnce(probe)
 
 		err := probe.Probe(context.Background(), "dst")
 		if got := errors.Is(err, tenantcert.ErrNoClientCertificate); got != wantCertError {

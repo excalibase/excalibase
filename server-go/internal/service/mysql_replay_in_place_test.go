@@ -29,7 +29,7 @@ func (lab *mysqlShipLab) requireUntouched(t *testing.T) {
 func TestMySQLInPlaceRefusesWhatMOCOWillReplayAfterTheSafetyBackup(t *testing.T) {
 	lab := newMySQLShipLab(t)
 	lab.ship(t)
-	lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(binlogWithChange(at(11, 0), 40*mib))))
+	lab.files.put(lab.shipped()+"binlog.000004.gz", packedLog(string(binlogWithChange(at(11, 0), 40*mib))))
 
 	_, err := lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, halfPastTwelve())
 
