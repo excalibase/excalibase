@@ -160,7 +160,7 @@ func (h *DBAllowListHandler) record(r *http.Request, projectID string, asked dom
 }
 
 func writeDBAllowListError(w http.ResponseWriter, projectID string, err error) {
-	if writeIfPoolBusy(w, err) {
+	if writeIfPoolBusy(w, err) || writeIfPortRefusal(w, err) {
 		return
 	}
 	switch {

@@ -148,10 +148,17 @@ func (w *Worker) Tick(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	launched := 0
+	held := map[string]error{} // functions whose record could not be read in this round
 	for i, r := range rows {
+		if cause, ok := held[r.ModuleName]; ok {
+			w.putBack(ctx, r, cause)
+			continue
+		}
 		reason, err := w.reject(r)
 		if errors.Is(err, ErrRecordUnreadable) {
+			held[r.ModuleName] = err
 			w.putBack(ctx, r, err)
+			w.holdFunction(ctx, r.ModuleName)
 			continue
 		}
 		if err != nil {
