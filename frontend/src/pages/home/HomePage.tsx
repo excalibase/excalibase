@@ -25,6 +25,7 @@ import { describeVisit, loadVisits, type Visit } from './recentlyVisited';
 import { useOpenDatabases, useProjectServices } from './useHomeData';
 import { useHiddenWidgets } from './widgetVisibility';
 import type { DatabaseInstance } from '../../types';
+import { listedProjects } from '../../utils/deletionState';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
 
 const VISIBLE_VISITS = 5;
@@ -84,12 +85,14 @@ export function HomePage() {
   const orgAccess = useOrgAccess(org?.id);
   const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
   const mayDelete = platformAdmin || orgAccess.can('project:Delete');
+  const mayCancelDeletion = platformAdmin || holds(org?.role ?? null, 'owner');
   const { data, isLoading, error } = useMyProjects();
-  const projects = org ? data.filter((p) => p.orgId === org.id) : data;
+  const inOrg = org ? data.filter((p) => p.orgId === org.id) : data;
+  const projects = listedProjects(inOrg);
   const tiers = useTiers();
   const usageOptions = useUsageOptions();
   const containers = useOrgContainers(org?.id);
-  const plan = org ? orgUsage(projects, tiers.data?.find((t) => t.tier === org.tier), new Map(), { ...usageOptions, containers }) : undefined;
+  const plan = org ? orgUsage(inOrg, tiers.data?.find((t) => t.tier === org.tier), new Map(), { ...usageOptions, containers }) : undefined;
   const creditsOn = useFeatureEnabled('credits').enabled;
   const credits = useOrgCredits(org?.id, creditsOn);
   const budget = useOrgPlanBudget(org?.id);
@@ -109,7 +112,7 @@ export function HomePage() {
     .filter(([, loaded]) => loaded.apps?.some(isAppRunning) || loaded.sites?.some((site) => site.liveDeployId))
     .map(([projectId]) => projectId));
   const tokenList = tokens.data ?? [];
-  const attention = attentionItems({ projects, tokens: tokenList, apps, now, mayDelete });
+  const attention = attentionItems({ projects, tokens: tokenList, apps, now, mayDelete, mayCancelDeletion });
   const shown = (id: string) => !hidden.includes(id);
 
   return (

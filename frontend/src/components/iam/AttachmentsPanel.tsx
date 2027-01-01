@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serverErrorMessage } from '../../utils/serverError';
 import type { Attachment, AttachmentChange, Policy } from '../../api/iam';
 import { useProjectContainers } from '../../api/projectContainers';
+import { listedContainers } from '../../utils/deletionState';
 
 const FIELD = 'inp text-xs';
 const ALL_SCOPE = '*';
@@ -48,12 +49,16 @@ interface PickerProps {
 // The organization's projects, picked by name; the value is the project's id.
 function ProjectPicker({ orgId, value, onChange, className }: PickerProps) {
   const { containers, loaded, error } = useProjectContainers();
+  const offered = listedContainers(containers).filter((one) => one.orgId === orgId);
+  const gone = loaded && value !== '' && !offered.some((one) => one.id === value);
+  // A chosen project that left the list is no longer the choice, as the field shows.
+  useEffect(() => { if (gone) onChange(''); }, [gone, onChange]);
   if (!loaded && error) return <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(error, 'The projects could not be loaded')}</p>;
   return (
     <label className="text-xs text-text-secondary"><span>Project</span>
       <select aria-label="Project" value={value} onChange={(e) => onChange(e.target.value)} className={className}>
         <option value="">{loaded ? 'Choose a project' : 'Loading projects…'}</option>
-        {containers.filter((one) => one.orgId === orgId).map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+        {offered.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
       </select>
     </label>
   );

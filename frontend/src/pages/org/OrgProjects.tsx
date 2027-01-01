@@ -5,12 +5,13 @@ import { PageHeader } from '../../components/ui/v2/PageParts';
 import { ErrorState } from '../../components/ui/v2/ErrorState';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useInstances } from '../../hooks/useProvisioning';
+import { listedProjects } from '../../utils/deletionState';
 import { planLabel } from '../../hooks/useMemberOrgs';
 
 // The default tab of an organization: its projects, each a link into its canvas.
 export function OrgProjects({ org, canCreate }: { readonly org: Org; readonly canCreate: boolean }) {
   const instances = useInstances();
-  const projects = (instances.data ?? []).filter((p) => p.orgId === org.id);
+  const projects = listedProjects(instances.data ?? []).filter((p) => p.orgId === org.id);
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-[18px]" data-testid="org-projects-page">
       <PageHeader

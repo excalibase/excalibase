@@ -61,6 +61,16 @@ describe('PolicyEditor, Visual and JSON', () => {
     expect(sent()).toEqual({ name: 'deployers', document: built });
   });
 
+  test('a project being removed is not offered as a resource; one that can still be brought back is', async () => {
+    const inState = (id: string, name: string, status: string) => ({ ...projects[0], id, name, status });
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/projects' ? [...projects, inState('prj-d', 'Removed', 'DELETING'), inState('prj-w', 'Waiting', 'PENDING_DELETION')] : { actions } }) as never);
+    renderEditor();
+    const picker = await within(firstStatement()).findByLabelText('Add resource');
+    await waitFor(() => expect(within(picker).getAllByRole('option', { name: /Waiting/ })).not.toHaveLength(0));
+    expect(within(picker).queryByRole('option', { name: /Removed/ })).toBeNull();
+  });
+
   test('an edit on the JSON tab shows on the Visual tab', async () => {
     const u = userEvent.setup();
     renderEditor();

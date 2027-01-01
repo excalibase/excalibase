@@ -2,6 +2,7 @@ import type { DatabaseInstance } from '../../types';
 import { parseInstant } from '../../utils/instant';
 import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
 import { isAddingDatabase } from '../../utils/engine';
+import { hasDeletionBegun, isScheduledForDeletion } from '../../utils/deletionState';
 import { pauseReasonWords, stoppedPartWay } from '../../utils/pausedSentence';
 
 // What Home and the Projects list work out from the data the Studio already loads.
@@ -10,7 +11,6 @@ import { pauseReasonWords, stoppedPartWay } from '../../utils/pausedSentence';
 const DAY_MS = 86_400_000;
 const EXPIRING_SOON_DAYS = 14;
 const SECURITY_WINDOW_DAYS = 60;
-const DELETION_STATES = new Set(['PENDING_DELETION', 'DELETING', 'DEPROVISIONED', 'BACKUPS_PENDING_DELETE']);
 
 export interface TokenInfo {
   id: string;
@@ -32,7 +32,7 @@ export interface AttentionAction {
   resumeProjectId?: string;
 }
 
-export type AttentionKind = 'project-failed' | 'app-failed' | 'token-expired' | 'project-paused' | 'token-expiring';
+export type AttentionKind = 'project-failed' | 'app-failed' | 'project-leaving' | 'token-expired' | 'project-paused' | 'token-expiring';
 
 export interface AttentionItem {
   id: string;
@@ -43,9 +43,11 @@ export interface AttentionItem {
   actions: AttentionAction[];
 }
 
-const KIND_ORDER: AttentionKind[] = ['project-failed', 'app-failed', 'token-expired', 'project-paused', 'token-expiring'];
+const KIND_ORDER: AttentionKind[] = ['project-failed', 'app-failed', 'project-leaving', 'token-expired', 'project-paused', 'token-expiring'];
 
 const nameOf = (project: Pick<DatabaseInstance, 'projectId' | 'projectName'>): string => project.projectName?.trim() || project.projectId;
+
+const settingsPath = (projectId: string): string => `/project/${projectId}/settings`;
 
 function formatDate(value: string | number): string {
   const at = new Date(parseInstant(value));
@@ -76,7 +78,7 @@ function tokenItem(token: TokenInfo, kind: 'token-expired' | 'token-expiring', e
 
 const resumeAndDelete = (project: DatabaseInstance, mayDelete: boolean): AttentionItem['actions'] => [
   { label: 'Resume', resumeProjectId: project.projectId },
-  ...(mayDelete ? [{ label: 'Delete', to: `/project/${project.projectId}/settings` }] : []),
+  ...(mayDelete ? [{ label: 'Delete', to: settingsPath(project.projectId) }] : []),
 ];
 
 function stoppedItem(project: DatabaseInstance, said: string, mayDelete: boolean): AttentionItem {
@@ -98,11 +100,29 @@ function pausedItem(project: DatabaseInstance, mayDelete: boolean): AttentionIte
   };
 }
 
-export function attentionItems(input: { projects: readonly DatabaseInstance[]; tokens: readonly TokenInfo[]; apps: readonly AppInfo[]; now: Date; mayDelete?: boolean }): AttentionItem[] {
-  const { projects, tokens, apps, now, mayDelete = true } = input;
+// Only an Owner can cancel a deletion; the button is in the project's settings.
+function leavingItem(project: DatabaseInstance, now: Date, mayCancelDeletion: boolean): AttentionItem {
+  const due = parseInstant(project.deletionDueAt);
+  const until = Number.isNaN(due) ? ' is scheduled for deletion. Until it starts' : ` is scheduled for deletion on ${formatDate(due)}. Until then`;
+  const when = due <= now.getTime() ? ' is due for deletion. Until it starts' : until;
+  return {
+    id: `project-leaving:${project.projectId}`,
+    kind: 'project-leaving',
+    before: '',
+    subject: nameOf(project),
+    after: `${when} an Owner can bring it back.`,
+    actions: [mayCancelDeletion ? { label: 'Cancel deletion', to: settingsPath(project.projectId) } : { label: 'Open', to: `/project/${project.projectId}` }],
+  };
+}
+
+export function attentionItems(input: { projects: readonly DatabaseInstance[]; tokens: readonly TokenInfo[]; apps: readonly AppInfo[]; now: Date; mayDelete?: boolean; mayCancelDeletion?: boolean }): AttentionItem[] {
+  const { projects, tokens, apps, now, mayDelete = true, mayCancelDeletion = true } = input;
   const items: AttentionItem[] = [];
   for (const project of projects) {
-    if (isRestoreInterrupted(project)) {
+    if (hasDeletionBegun(project)) continue;
+    if (isScheduledForDeletion(project)) {
+      items.push(leavingItem(project, now, mayCancelDeletion));
+    } else if (isRestoreInterrupted(project)) {
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: `: ${restoreInterruptedSentence(project)}`, actions: [{ label: 'Open Backups', to: backupsPath(project.projectId) }] });
     } else if (isFailed(project)) {
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' did not finish building.', actions: [{ label: 'See why', to: `/project/${project.projectId}` }] });
@@ -135,7 +155,7 @@ export interface HealthCounts { running: number; paused: number; failing: number
 export function healthCounts(projects: readonly DatabaseInstance[], serving: ReadonlySet<string> = new Set()): HealthCounts {
   const counts: HealthCounts = { running: 0, paused: 0, failing: 0, inProgress: 0 };
   for (const project of projects) {
-    if (DELETION_STATES.has(project.status)) continue;
+    if (isScheduledForDeletion(project) || hasDeletionBegun(project)) continue;
     if (isFailed(project) || isRestoreInterrupted(project) || project.databaseState === 'DOWN') counts.failing++;
     else if (project.databaseState === 'UNKNOWN') counts.unknown = (counts.unknown ?? 0) + 1;
     else if (project.status === 'ACTIVE' && project.noDatabase === true && !serving.has(project.projectId)) counts.noDatabase = (counts.noDatabase ?? 0) + 1;
@@ -202,9 +222,11 @@ export interface ProjectStatus { key: StatusKey; label: string; tone: Tone }
 const WORKING_LABEL: Record<string, string> = { PAUSING: 'Pausing', RESUMING: 'Resuming', UPGRADING: 'Upgrading', RESTORING: 'Restoring', PROVISIONING: 'Setting up' };
 
 export function projectStatus(project: DatabaseInstance, services: ProjectServices): ProjectStatus {
-  if (DELETION_STATES.has(project.status)) {
-    return { key: 'deleting', label: project.status === 'PENDING_DELETION' ? 'Scheduled for deletion' : 'Deleting', tone: 'red' };
+  if (isScheduledForDeletion(project)) {
+    const due = parseInstant(project.deletionDueAt);
+    return { key: 'deleting', label: Number.isNaN(due) ? 'Scheduled for deletion' : `Scheduled for deletion · ${formatDate(due)}`, tone: 'red' };
   }
+  if (hasDeletionBegun(project)) return { key: 'deleting', label: 'Deleting', tone: 'red' };
   if (isFailed(project)) return { key: 'failed', label: 'Failed', tone: 'red' };
   if (isRestoreInterrupted(project)) return { key: 'failed', label: 'Restore interrupted', tone: 'red' };
   if (project.status === 'PAUSED') {
@@ -222,6 +244,7 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
 
 export function rowAction(project: DatabaseInstance, status: ProjectStatus): AttentionAction {
   const to = `/project/${project.projectId}`;
+  if (isScheduledForDeletion(project)) return { label: 'Cancel deletion', to: settingsPath(project.projectId) };
   if (isRestoreInterrupted(project)) return { label: 'Backups', to: backupsPath(project.projectId) };
   if (status.key === 'paused' || stoppedPartWay(project)) return { label: 'Resume', resumeProjectId: project.projectId };
   if (status.key === 'empty') return { label: 'Add service', to };

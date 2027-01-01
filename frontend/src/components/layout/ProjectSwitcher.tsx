@@ -5,6 +5,7 @@ import { useInstances } from '../../hooks/useProvisioning';
 import { useRouteProjectId } from '../../hooks/useRouteProjectId';
 import { cn } from '../../utils/cn';
 import { useProjectContainers } from '../../api/projectContainers';
+import { listedContainers, listedProjects } from '../../utils/deletionState';
 import { containerPath } from '../containers/ContainerNav';
 import { useKnownSiblings } from '../../api/projectDatabases';
 
@@ -26,9 +27,9 @@ export function ProjectSwitcher() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const databases = useInstances();
-  const instances = databases.data ?? [];
+  const instances = listedProjects(databases.data ?? []);
   const projects = useProjectContainers();
-  const { containers } = projects;
+  const containers = listedContainers(projects.containers);
   // A list that never arrived: what is shown would be empty or shorter than it is.
   const unread = databases.isLoadingError || (!projects.loaded && projects.error !== null);
   const retry = () => { void databases.refetch(); void projects.refetch(); };

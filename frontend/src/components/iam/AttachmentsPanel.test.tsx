@@ -22,12 +22,15 @@ const policies = [
 const serverTakesScope = (scope: string) => scope === '*' || /^project\/[^/]+$/.test(scope);
 const held: Attachment[] = [{ policy: 'Viewer', managed: true, scope: '*', denyBearing: false }];
 
+let client: QueryClient;
+
 function setup(overrides: Partial<Parameters<typeof AttachmentsPanel>[0]> = {}) {
   const load = vi.fn().mockResolvedValue(held);
   const attach = vi.fn().mockResolvedValue(undefined);
   const detach = vi.fn().mockResolvedValue(undefined);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <AttachmentsPanel orgId="o1" queryKey={['held', 'u1']} policies={policies} load={load} attach={attach} detach={detach} {...overrides} />
     </QueryClientProvider>,
   );
@@ -126,5 +129,21 @@ describe('AttachmentsPanel', () => {
   test('a failed load shows the server text', async () => {
     setup({ load: vi.fn().mockRejectedValue({ response: { status: 500, data: { error: 'store down' } } }) });
     expect(await screen.findByRole('alert')).toHaveTextContent('store down');
+  });
+
+  test('a project being removed cannot be picked, and one picked before is no longer the choice', async () => {
+    const u = userEvent.setup();
+    const { attach } = setup();
+    await screen.findByTestId('held-row');
+    await u.selectOptions(screen.getByLabelText('Scope'), 'project');
+    await screen.findByRole('option', { name: 'shop' });
+    await u.selectOptions(screen.getByLabelText('Project'), 'prj-abc');
+    expect(screen.getByRole('button', { name: 'Attach' })).toBeEnabled();
+    vi.mocked(api.get).mockResolvedValue({ data: [{ ...PROJECTS[0], status: 'DELETING' }, { ...PROJECTS[0], id: 'prj-wait', name: 'waiting', status: 'PENDING_DELETION' }] } as never);
+    await client.invalidateQueries();
+    expect(await screen.findByRole('option', { name: 'waiting' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'shop' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach' })).toBeDisabled());
+    expect(attach).not.toHaveBeenCalled();
   });
 });

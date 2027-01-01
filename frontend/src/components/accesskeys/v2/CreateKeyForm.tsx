@@ -6,6 +6,7 @@ import { useCreateAccessToken, type TokenAccess } from '../../../api/accessToken
 import { keyErrorText, toIssuedKey, type IssuedKey } from '../../../api/accessKeys';
 import { useKeyPolicies } from '../../../api/keyPolicies';
 import { Field } from '../../services/v2/add/Field';
+import { listedProjects } from '../../../utils/deletionState';
 
 // An access key must expire, so there is no "never" here.
 const EXPIRY_OPTIONS = [
@@ -38,7 +39,7 @@ export function CreateKeyForm({ owner, onCancel, onBusy, onCreated }: Props) {
   const [nameError, setNameError] = useState<string | undefined>();
   const policy = keyPolicies.options.find((option) => option.id === policyId);
   // A key with a policy works in that policy's org only, so no other org's project can be bound to it.
-  const offered = (projects.data ?? [])
+  const offered = listedProjects(projects.data ?? [])
     .filter((p) => memberOrgs.data?.some((org) => org.id === p.orgId))
     .filter((p) => !policy || p.orgId === policy.orgId);
 
@@ -61,6 +62,12 @@ export function CreateKeyForm({ owner, onCancel, onBusy, onCreated }: Props) {
     if (policyId && !policy) {
       setPolicyId('');
       setError('The policy you chose is no longer available. Pick a policy again or choose No policy.');
+      return;
+    }
+    // The same for a chosen project that left the list: without it the key would work in every project.
+    if (projectId && !offered.some((p) => p.projectId === projectId)) {
+      setProjectId('');
+      setError('The project you chose is no longer available. Pick a project again or choose all of them.');
       return;
     }
     onBusy(true);

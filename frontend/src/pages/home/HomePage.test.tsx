@@ -57,6 +57,33 @@ describe('Home', () => {
     expect(within(bar).getByRole('link', { name: 'Delete mcp-test' })).toHaveAttribute('href', '/project/p2/settings');
   });
 
+  // EXC-1550
+  test('a project scheduled for deletion is named with its date and the way back; brought back it is an ordinary one', async () => {
+    const leaving = project('p1', { projectName: 'shop', status: 'PENDING_DELETION', deletionDueAt: iso(5) });
+    const page = mountWith({ projects: [leaving] }, <HomePage />);
+    const bar = await screen.findByRole('region', { name: 'Needs your attention' });
+    expect(bar).toHaveTextContent(/shop is scheduled for deletion on .+ Until then an Owner can bring it back\./);
+    expect(within(bar).getByRole('link', { name: 'Cancel deletion shop' })).toHaveAttribute('href', '/project/p1/settings');
+    page.unmount();
+    mountWith({ projects: [{ ...leaving, status: 'ACTIVE', deletionDueAt: undefined }] }, <HomePage />);
+    const health = within(await screen.findByRole('region', { name: 'Health' }));
+    expect(health.getByText('Running').nextSibling).toHaveTextContent('1');
+    expect(screen.queryByRole('region', { name: 'Needs your attention' })).not.toBeInTheDocument();
+  });
+
+  test('a project whose removal has begun is nowhere on Home, with and without a failed step', async () => {
+    recordVisit('/project/p1');
+    recordVisit('/project/p2');
+    mountWith({ projects: [
+      project('p0', { projectName: 'blog' }), project('p1', { projectName: 'shop', status: 'DELETING' }),
+      project('p2', { projectName: 'old-shop', status: 'DELETING', deletionError: 'the deletion did not complete' }),
+    ] }, <HomePage />);
+    const health = within(await screen.findByRole('region', { name: 'Health' }));
+    expect(health.getByText('Running').nextSibling).toHaveTextContent('1');
+    expect(screen.queryByText(/shop/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Needs your attention' })).not.toBeInTheDocument();
+  });
+
   test('no attention bar when everything is fine', async () => {
     mountWith({ projects: [project('p1')], tokens: [{ id: 't', name: 'ok', expiresAt: iso(100), projectId: 'p1' }] }, <HomePage />);
     await screen.findByRole('region', { name: 'Health' });

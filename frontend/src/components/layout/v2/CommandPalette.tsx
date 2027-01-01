@@ -8,6 +8,7 @@ import { DOCS_LINKS, shellNav } from './navV2';
 import { useProjectPages, type Destination } from './useProjectPages';
 import { containerPath } from '../../containers/ContainerNav';
 import { useProjectContainers } from '../../../api/projectContainers';
+import { listedContainers, listedProjects } from '../../../utils/deletionState';
 import { BetaMark } from '../../ui/v2/BetaMark';
 
 const ITEM = 'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary cursor-pointer data-[selected=true]:bg-purple-500/10 data-[selected=true]:text-purple-400';
@@ -26,9 +27,9 @@ export function CommandPalette({ open, onOpenChange, noProject = false }: Palett
   // Only /project/:id names a database. /projects/:id names a project container, which these pages know nothing of.
   const match = useMatch('/project/:projectId/*');
   const projectId = noProject ? undefined : match?.params.projectId;
-  const { data: projects } = useMyProjects();
+  const { data: mine } = useMyProjects();
   const { org } = useCurrentOrg();
-  const { containers } = useProjectContainers();
+  const { containers: known } = useProjectContainers();
   const pages = useProjectPages(projectId);
 
   useEffect(() => {
@@ -57,6 +58,8 @@ export function CommandPalette({ open, onOpenChange, noProject = false }: Palett
   };
 
   if (!open) return null;
+  const projects = listedProjects(mine);
+  const containers = listedContainers(known);
 
   return (
     <>

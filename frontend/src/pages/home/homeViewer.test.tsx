@@ -88,6 +88,18 @@ describe('Home by role', () => {
   });
 });
 
+// EXC-1550: only an Owner can cancel a deletion.
+describe('A project scheduled for deletion, for a Viewer', () => {
+  const leaving = { ...VIEWER, projects: [project('p1', { projectName: 'shop', status: 'PENDING_DELETION', deletionDueAt: '2126-12-08T12:00:00Z' })] };
+
+  test.each([['Home', <HomePage key="home" />], ['the Projects list', <ProjectsPage key="projects" />]])('%s opens it and does not offer to cancel the deletion', async (_name, page) => {
+    mountWith(leaving, page);
+    expect(await screen.findByRole('link', { name: 'Open shop' })).toHaveAttribute('href', '/project/p1');
+    await rightsRead();
+    expect(screen.queryByRole('link', { name: 'Cancel deletion shop' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Projects by role', () => {
   const list = (backend: Partial<Backend>) => mountWith({ projects: [project('p1', { projectName: 'shop', noDatabase: true })], ...backend }, <ProjectsPage />);
 
