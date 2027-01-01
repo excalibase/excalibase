@@ -8,8 +8,9 @@ kind: ClusterRole
 metadata:
   name: excalibase-provisioning-project
 rules:
-  # Deleting the project's own namespace (a RoleBinding in a namespace covers the namespace object), and
-  # adding its project container's label once (EXC-946); the admission policy below allows no other change.
+  # Deleting the project's own namespace (a RoleBinding in a namespace covers the namespace object), adding
+  # its project container's label once (EXC-946) and showing the number of the work that touches it
+  # (EXC-1479); the admission policy below allows no other change.
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "patch", "delete"]
@@ -146,9 +147,11 @@ spec:
   policyName: excalibase-provisioning-namespace-pod-security
   validationActions: ["Deny"]
 ---
-# The only change provisioning may make to a namespace (EXC-946): add excalibase.io/container to a project
-# namespace made before containers existed, so the database namespaces of its container admit its apps.
-# Every other label, every annotation, the owners and the finalizers stay as they were, and once set the label never moves to another
+# The only changes provisioning may make to a namespace: add excalibase.io/container to a project namespace made
+# before containers existed, so the database namespaces of its container admit its apps (EXC-946), and write the two
+# annotations excalibase.io/claim-number and excalibase.io/claim-job, which say which piece of our own work touched it
+# last, so that a late delete of an older one does nothing (EXC-1479).
+# Every other label and annotation, the owners and the finalizers stay as they were, and once set the label never moves to another
 # container or goes away; the rolebinding policy above trusts excalibase.io/type because of this.
 # This policy refuses the excalibase.io/tier label the per-plan log retention writes (EXC-659). That sweep
 # runs only when LOG_RETENTION or LOG_RETENTION_BY_PLAN is set on provisioning, which this chart never does; allow
@@ -175,19 +178,28 @@ spec:
       expression: object.metadata.?labels.orValue({})
     - name: key
       expression: "'excalibase.io/container'"
+    - name: notesBefore
+      expression: oldObject.metadata.?annotations.orValue({})
+    - name: notes
+      expression: object.metadata.?annotations.orValue({})
+    - name: ours
+      expression: "['excalibase.io/claim-number', 'excalibase.io/claim-job']"
   validations:
     - expression: variables.old[?'excalibase.io/type'].orValue('') == 'project'
       message: provisioning may change only a project namespace
     - expression: >-
-        variables.new[?'excalibase.io/container'].orValue('').matches('^prj-[a-z2-7]{12}$') &&
-        (!(variables.key in variables.old) || variables.old[variables.key] == variables.new[variables.key])
+        (!(variables.key in variables.old) && !(variables.key in variables.new)) ||
+        (variables.new[?'excalibase.io/container'].orValue('').matches('^prj-[a-z2-7]{12}$') &&
+        (!(variables.key in variables.old) || variables.old[variables.key] == variables.new[variables.key]))
       message: the container label is set once to a project container id and never changed or removed
     - expression: >-
         variables.old.all(k, k == variables.key || (k in variables.new && variables.new[k] == variables.old[k])) &&
         variables.new.all(k, k == variables.key || k in variables.old)
       message: provisioning may add the container label and change no other label
-    - expression: object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
-      message: provisioning may not change a namespace's annotations
+    - expression: >-
+        variables.notesBefore.all(k, k in variables.ours || (k in variables.notes && variables.notes[k] == variables.notesBefore[k])) &&
+        variables.notes.all(k, k in variables.ours || k in variables.notesBefore)
+      message: provisioning may write its claim annotations and change no other annotation
     - expression: >-
         object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
         object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&

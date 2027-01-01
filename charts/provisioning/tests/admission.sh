@@ -66,7 +66,17 @@ relabel "$PROJECT" "$CONTAINER=not-a-container" && bad "a container label that i
 relabel "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" other=label && bad "another label added with the container label was admitted"
 relabel "$PROJECT" excalibase.io/type=platform --overwrite && bad "changing a project namespace's type was admitted"
 relabel default "$CONTAINER=prj-aaaaaaaaaaaa" && bad "a namespace that is not a project was labelled"
-as_prov annotate ns "$PROJECT" probe=1 --dry-run=server >/dev/null 2>&1 && bad "an annotation change was admitted"
+annotate() { as_prov annotate ns "$@" --dry-run=server >/dev/null 2>&1; }
+annotate "$PROJECT" probe=1 && bad "an annotation change was admitted"
+# The number of our own work (EXC-1479): these two annotations and no other, with and without the container label.
+CLAIM="excalibase.io/claim-number=7 excalibase.io/claim-job=probe"
+annotate "$PROJECT" $CLAIM || bad "the claim annotations on a project namespace were refused"
+annotate "$PROJECT" $CLAIM probe=1 && bad "another annotation was added with the claim annotations"
+annotate default $CLAIM && bad "the claim annotations were written on a namespace that is not a project"
+kubectl annotate ns "$PROJECT" probe=1 >/dev/null
+annotate "$PROJECT" $CLAIM probe=2 --overwrite && bad "another annotation was changed with the claim annotations"
+annotate "$PROJECT" $CLAIM probe- && bad "another annotation was removed with the claim annotations"
+kubectl annotate ns "$PROJECT" probe- >/dev/null
 # Each probe adds the allowed label too, so only the extra change can be what refuses it.
 metapatch() { as_prov patch ns "$PROJECT" --type=merge --dry-run=server -p "{\"metadata\":{\"labels\":{\"$CONTAINER\":\"prj-aaaaaaaaaaaa\"}$1}}" >/dev/null 2>&1; }
 metapatch '' || bad "the container label alone, sent as a patch, was refused"
@@ -75,6 +85,7 @@ metapatch ',"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"pro
 kubectl label ns "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" >/dev/null
 relabel "$PROJECT" "$CONTAINER=prj-bbbbbbbbbbbb" --overwrite && bad "the container label was moved to another container"
 relabel "$PROJECT" "$CONTAINER-" && bad "the container label was removed"
+annotate "$PROJECT" $CLAIM || bad "the claim annotations beside the container label were refused"
 kubectl label ns "$PROJECT" "$CONTAINER-" >/dev/null
 
 as_prov auth can-i get deployments/cnpg-controller-manager -n cnpg-system >/dev/null 2>&1 || bad "the operator check cannot read the CloudNativePG deployment"
