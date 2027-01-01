@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { serverErrorMessage, serverErrorStatus } from '../utils/serverError';
 import { api } from './client';
 
 // The signed-in person, as GET /api/auth/me reports them.
@@ -26,8 +27,7 @@ export const sendVerificationEmail = async (): Promise<void> => {
 };
 
 export function mailFailure(err: unknown, fallback: string): string {
-  const status = (err as { response?: { status?: number } }).response?.status;
-  return status === 429 ? 'Too many requests. Wait a while and try again.' : fallback;
+  return serverErrorStatus(err) === 429 ? 'Too many requests. Wait a while and try again.' : serverErrorMessage(err, fallback);
 }
 
 // In-app password and address changes (EXC-988). Both ask for the password again and, with

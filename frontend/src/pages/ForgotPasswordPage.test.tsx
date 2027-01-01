@@ -70,6 +70,15 @@ describe('Forgot password', () => {
     expect(screen.queryByTestId('reset-link-sent')).not.toBeInTheDocument();
   });
 
+  test('a break is said in the server words: the mail may already have gone out', async () => {
+    const words = 'the connection to the database was lost; check whether the change was applied before repeating it';
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 503, data: { error: words } } });
+    await requestLink('dev@x.test');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Could not send');
+  });
+
   test('does not send without an address', async () => {
     const u = userEvent.setup();
     renderAt('/forgot-password');

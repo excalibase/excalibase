@@ -16,10 +16,10 @@ var errAppSignInFirst = errors.New("the user has to sign in with GitHub first, s
 
 // appBuildFailure says plainly when the install offers no git builds for apps.
 func appBuildFailure(err error) error {
-	var routeErr *RouteError
+	reason, notOffered := gitBuildsNotOffered(err)
 	switch {
-	case isStatus(err, http.StatusServiceUnavailable) && errors.As(err, &routeErr) && routeErr.Message != "":
-		return errors.New(routeErr.Message + ". Build the image yourself and deploy it with deploy_app")
+	case notOffered:
+		return errors.New(reason + ". Build the image yourself and deploy it with deploy_app")
 	case isStatus(err, http.StatusNotFound):
 		return errors.New("not found: the app or build does not exist, or git builds are not available on this install. " +
 			"Build the image yourself and deploy it with deploy_app, or get_ci_snippet for CI")

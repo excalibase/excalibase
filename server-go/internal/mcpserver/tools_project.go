@@ -140,7 +140,9 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 		if !errors.As(err, &routeErr) || routeErr.Status != http.StatusServiceUnavailable {
 			return nil, err
 		}
+		// No list and no advice: an empty one reads as "none exists", and the agent would make a second key.
 		out["publishableKeysError"] = routeErr.Message
+		return out, nil
 	}
 	out["publishableKeys"] = keys
 	if len(keys) == 0 {
