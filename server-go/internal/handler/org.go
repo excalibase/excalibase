@@ -662,13 +662,12 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *OrgHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
-	_, projectID, ok := h.memberWriteTarget(w, r)
+	orgID, projectID, ok := h.memberWriteTarget(w, r)
 	if !ok {
 		return
 	}
-	userID := chi.URLParam(r, "userId")
-	if err := h.orgStore.RemoveProjectMember(r.Context(), projectID, userID); err != nil {
-		httpError(w, "failed to remove member", http.StatusInternalServerError)
+	if err := h.orgStore.RemoveProjectMember(r.Context(), projectID, memberChange(r, orgID, auth.GetUser(r.Context()).ID)); err != nil {
+		writeOrgMemberChangeError(w, err, "failed to remove member")
 		return
 	}
 	writeJSON(w, map[string]string{"status": "removed"})

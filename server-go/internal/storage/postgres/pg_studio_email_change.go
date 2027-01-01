@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -140,6 +141,9 @@ func (s *Store) revertStudioEmailChange(ctx context.Context, revertHash, passwor
 		return nil, storage.ErrStudioEmailChangeInvalid
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := credgen.TakeTurn(ctx, tx, change.UserID); err != nil {
 		return nil, err
 	}
 	if err := moveEmail(ctx, tx, addressMove{query: revertUserEmailSQL, userID: change.UserID, from: change.NewEmail, to: change.OldEmail}, now, passwordHash); err != nil {

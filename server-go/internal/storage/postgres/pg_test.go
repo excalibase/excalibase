@@ -797,13 +797,13 @@ func TestProjectMemberCRUD(t *testing.T) {
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true,
 	})
 
-	store.CreateOrg(ctx, &domain.Org{ID: "org-p", Name: "ProjOrg", Slug: "proj-org", Tier: domain.Free, OwnerID: userID})
+	seedOrgWithOwner(t, store, "org-p", userID)
 
 	if err := store.Create(instanceRow(testMyProject, "org-p")); err != nil {
 		t.Fatalf("create the project the member joins: %v", err)
 	}
 	if err := store.AddProjectMember(ctx, &domain.ProjectMember{
-		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor, AddedBy: charlieID,
+		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor, AddedBy: userID,
 	}); err != nil {
 		t.Fatalf("AddProjectMember: %v", err)
 	}
@@ -830,7 +830,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 		t.Errorf("updated role: got %q", m2.Role)
 	}
 
-	store.RemoveProjectMember(ctx, testMyProject, charlieID)
+	store.RemoveProjectMember(ctx, testMyProject, storage.MemberChange{OrgID: "org-p", ActorID: userID, UserID: charlieID})
 	members2, _ := store.ListProjectMembers(ctx, testMyProject)
 	if len(members2) != 0 {
 		t.Errorf("expected 0 members after remove, got %d", len(members2))

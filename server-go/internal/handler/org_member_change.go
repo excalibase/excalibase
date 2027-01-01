@@ -111,7 +111,7 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 	switch {
 	case errors.Is(err, credgen.ErrStale):
 		httpError(w, staleSignIn, http.StatusUnauthorized)
-	case errors.Is(err, storage.ErrOrgMemberNotFound):
+	case errors.Is(err, storage.ErrOrgMemberNotFound), errors.Is(err, storage.ErrOrgNotFound):
 		httpError(w, storage.ErrOrgMemberNotFound.Error(), http.StatusNotFound)
 	case errors.Is(err, storage.ErrAccountableOwner):
 		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)

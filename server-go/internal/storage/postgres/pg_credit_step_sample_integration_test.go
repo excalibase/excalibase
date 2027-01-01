@@ -267,12 +267,12 @@ func TestASampleThatFailsOrHangsNeverFailsTheStep(t *testing.T) {
 }
 
 // pauseWithoutItsSample pauses the database while the sample inside the step cannot be written: the pause is saved, the
-// sample is undone and counted.
+// samples before and after the change are undone and counted.
 func (r *stepRig) pauseWithoutItsSample() {
 	r.t.Helper()
 	failed, began := failedStepSamples(r.t), time.Now()
 	if err := r.store.UpdateIfStatus(r.row("PAUSING"), "ACTIVE"); err != nil {
-		r.t.Fatalf("the step fails with its sample: %v", err)
+		r.t.Fatalf("the step fails with its samples: %v", err)
 	}
 	if took := time.Since(began); took > 3*time.Second {
 		r.t.Errorf("the step waited %s for its sample", took)
@@ -280,8 +280,8 @@ func (r *stepRig) pauseWithoutItsSample() {
 	if r.status() != "PAUSING" || r.ended() {
 		r.t.Errorf("status %s, runs %+v: want the step kept and the sample undone", r.status(), r.runs())
 	}
-	if got := failedStepSamples(r.t) - failed; got != 1 {
-		r.t.Errorf("a failed sample is counted once, got %v", got)
+	if got := failedStepSamples(r.t) - failed; got != 2 {
+		r.t.Errorf("each failed sample is counted once, the one before the change and the one after it, got %v", got)
 	}
 }
 

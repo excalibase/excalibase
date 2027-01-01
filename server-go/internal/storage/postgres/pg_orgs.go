@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
@@ -146,12 +147,18 @@ func (s *Store) DeleteOrg(ctx context.Context, id string) error {
 
 // --- Org Members ---
 
-// AddOrgMember adds the member and records who added them, in one transaction.
+// AddOrgMember adds the member and records who added them, in one transaction. The right to invite is asked
+// in it, as for an invite; a person who adds themself is how an organization is first filled.
 func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	now := time.Now().UTC()
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := holdActorIn(ctx, tx, m.OrgID, m.AddedBy, holdOwnersOrgSQL); err != nil {
 			return err
+		}
+		if m.AddedBy != m.UserID {
+			if err := holdMemberWrite(ctx, tx, memberWrite{orgID: m.OrgID, actorID: m.AddedBy, userID: m.UserID, needs: authz.IAMInviteMember}); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)`,
@@ -225,10 +232,8 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err := storage.MemberChangeRefusal(roles, member, newRole, accountableID); err != nil {
 		return err
 	}
-	if newRole != "" {
-		if err := refuseRoleFrom(ctx, tx, member.OrgID, member.ActorID, newRole); err != nil {
-			return err
-		}
+	if err := refuseMemberChangeFrom(ctx, tx, member, newRole); err != nil {
+		return err
 	}
 	if err := recordRoleChange(ctx, tx, member, roles, newRole); err != nil {
 		return err
@@ -332,8 +337,14 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 	if err := holdActorIn(ctx, tx, m.OrgID, m.AddedBy, holdOwnersOrgSQL); err != nil {
 		return err
 	}
+	if err := holdOrg(ctx, tx, m.OrgID); err != nil {
+		return err
+	}
 	containerID, err := holdContainerForNewMember(ctx, tx, m)
 	if err != nil {
+		return err
+	}
+	if err := holdMemberWrite(ctx, tx, projectMemberWrite(m.OrgID, m.AddedBy, m.UserID)); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -390,12 +401,6 @@ func holdContainerForNewMember(ctx context.Context, tx *sql.Tx, m *domain.Projec
 		return containerID, storage.ErrProjectMemberExists
 	}
 	return containerID, nil
-}
-
-func (s *Store) RemoveProjectMember(ctx context.Context, projectID, userID string) error {
-	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM project_members m WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID)
-	return err
 }
 
 // The member's row of a project, its container's when the database has one; memberOfProject spelled out.

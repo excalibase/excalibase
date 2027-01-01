@@ -59,6 +59,9 @@ func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64,
 	}
 	defer func() { _ = tx.Rollback() }()
 	// The account first and for writing: its generation moves below.
+	if err := credgen.TakeTurn(ctx, tx, userID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, lockResetAccountSQL, userID); err != nil {
 		return err
 	}

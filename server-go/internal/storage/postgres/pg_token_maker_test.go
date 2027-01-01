@@ -147,6 +147,7 @@ func TestRotationByAnAdminAndTheAdminsUndoDoNotWaitOnEachOther(t *testing.T) {
 	seedOrgWithOwner(t, p.store, grantsOrg, "org-boss")
 	policy, err := p.store.CreatePolicy(uncheckedCtx(), storage.PolicyDraft{OrgID: grantsOrg, Name: "deploy-only", Document: []byte(allowDocument), CreatedBy: "org-boss"})
 	p.must(err)
+	p.addMember(grantsOrg, "mail-a", domain.OrgRoleAdmin, "org-boss")
 	p.moveAddress("mail-a")
 	p.addMember(grantsOrg, makerService, domain.OrgRoleDeveloper, "mail-a")
 	policyKey := func() *domain.AccessToken {

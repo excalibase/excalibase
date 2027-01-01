@@ -150,6 +150,7 @@ func TestUndo_ListsProjectMembersAndRolesTheMoverGave(t *testing.T) {
 	for _, id := range []string{added, "raised"} {
 		p.addMember("org-p", id, domain.OrgRoleViewer, "owner-org-p")
 	}
+	p.addMember("org-p", "mail-a", domain.OrgRoleAdmin, "owner-org-p")
 	p.must(p.store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-p", UserID: "raised", Role: domain.ProjectRoleViewer, AddedBy: "owner-org-p"}))
 
 	p.moveAddress("mail-a")

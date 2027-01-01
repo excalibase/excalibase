@@ -186,11 +186,11 @@ func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	if err := store.AddProjectMember(ctx, member); !errors.Is(err, storage.ErrProjectMemberExists) {
 		t.Errorf("duplicate: got %v", err)
 	}
-	ghost := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: "ghost", Role: domain.ProjectRoleViewer}
+	ghost := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: "ghost", Role: domain.ProjectRoleViewer, AddedBy: alice}
 	if err := store.AddProjectMember(ctx, ghost); !errors.Is(err, storage.ErrUserNotFound) {
 		t.Errorf("unknown user: got %v", err)
 	}
-	lost := &domain.ProjectMember{ProjectID: "no-such-project", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer}
+	lost := &domain.ProjectMember{ProjectID: "no-such-project", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer, AddedBy: alice}
 	if err := store.AddProjectMember(ctx, lost); !errors.Is(err, storage.ErrProjectNotFound) {
 		t.Errorf("a database that does not exist: got %v", err)
 	}
