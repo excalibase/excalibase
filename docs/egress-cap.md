@@ -2,7 +2,7 @@
 
 Runs only with `FEATURE_FREELIMITS` on, and only where the network meter runs ([net-metering.md](net-metering.md)).
 
-When the bytes an owner's apps sent in a calendar month (UTC), as measured by the network meter, reach the plan's allowance:
+When the bytes an owner's apps sent in a calendar month (UTC), as measured by the network meter, reach the plan's allowance (on Kubernetes a project's function runtime is metered too and counts toward it; sites are not metered):
 
 1. The owner is recorded in `egress_caps` for that month. The allowance belongs to the owner, so deleting and recreating a project gives no fresh one; deleted apps and projects count.
 2. Every project of that owner, a project created later included, is held to the plan's over-cap rate by the free-limits sweeper, in place and without a deploy. A throttle never raises a rate that is already lower. A deploy or a new app renders at the same rate.
