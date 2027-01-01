@@ -104,7 +104,8 @@ func TestTwoPassesAndTwoClicksDeleteOnce(t *testing.T) {
 		t.Fatal(w.State(ids))
 	}
 	audits := func() int { return w.Count(`SELECT count(*) FROM audit_log WHERE action = 'admin.revoke_org'`) }
-	for end := time.Now().Add(5 * time.Second); audits() == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); audits() == 0 && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
 	}
 	time.Sleep(300 * time.Millisecond) // a second entry would be written beside
 	if got := audits(); got != 1 {

@@ -279,13 +279,16 @@ type ClusterCapacity struct {
 	Nodes []NodeCapacity
 }
 
-// countPod counts a pod that holds a slot.
-func (c *ClusterCapacity) countPod(namespace string) {
+// countPod counts a pod that holds a slot, and a database pod also as one.
+func (c *ClusterCapacity) countPod(namespace string, labels map[string]string) {
 	c.Pods++
 	if c.PodsIn == nil {
 		c.PodsIn = map[string]int64{}
 	}
 	c.PodsIn[namespace]++
+	if isDatabasePod(labels) {
+		c.countDatabasePod(namespace)
+	}
 }
 
 func (c *ClusterCapacity) countDatabasePod(namespace string) {

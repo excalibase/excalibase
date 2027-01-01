@@ -926,8 +926,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminConsole.SetNotices(notices)
 	replicaHandler, containerProjects := wireProjectMarks(provHandler, adminHandler, adminConsole, handler.NewReplicaHandler(a.provSvc, sqlStore), buildContainerProjects(sqlStore, a.provSvc), pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs, alertSvc)
 	// Revoking an org suspends its owner through the same operation the console uses.
-	adminHandler.SetOwnerSuspender(suspensions)
-	adminHandler.SetOrgDeleteOrders(pgstore.NewAdminConsole(sqlStore.DB()).OrgDeletesOrdered, func(key int64) storage.LeaderLock { return leaderLock(sqlStore, key) })
+	wireOrgRevoke(adminHandler, suspensions, sqlStore)
 	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
 		adminHandler.SetContainerTeardown(teardown, stuckServiceRemover{apps: appDeploySvc, sites: sitesSvc})
 	}

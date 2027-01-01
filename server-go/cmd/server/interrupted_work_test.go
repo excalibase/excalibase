@@ -60,7 +60,11 @@ func TestTheServerSharesTheRoomLock(t *testing.T) {
 // An organisation's delete outlives its server only when the orders are wired.
 func TestTheServerKeepsTheOrgDeleteOrders(t *testing.T) {
 	src, err := os.ReadFile("main.go")
-	if err != nil || !strings.Contains(string(src), "adminHandler.SetOrgDeleteOrders(") {
+	if err != nil || !strings.Contains(string(src), "wireOrgRevoke(adminHandler, ") {
 		t.Fatal("runServer lost the orders", err)
+	}
+	wiring, err := os.ReadFile("interrupted_work.go")
+	if err != nil || !strings.Contains(string(wiring), "adminHandler.SetOrgDeleteOrders(") {
+		t.Fatal("the revoke lost the orders", err)
 	}
 }
