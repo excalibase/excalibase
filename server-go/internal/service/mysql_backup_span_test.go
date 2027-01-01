@@ -91,6 +91,7 @@ func TestBackupSpanOffersATimeOnlyWhenItIsSure(t *testing.T) {
 func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 	const m, s = time.Minute, time.Second
 	lost := []loggedChange{{bears: 20 * m, made: 10 * m}, {bears: 11 * m, made: 11 * m}}
+	honest := []loggedChange{{bears: 10 * m, made: 10 * m}, {bears: 11 * m, made: 11 * m}}
 	big := []loggedChange{{bears: 10 * m, made: 10 * m, size: 40*mib - 19}, {bears: 11 * m, made: 11 * m}}
 	for name, tc := range map[string]struct {
 		dated     func(key string) time.Time
@@ -110,6 +111,10 @@ func TestMySQLRefusalsOfferOnlyTimesSurelyAfterTheBackup(t *testing.T) {
 				way.requireTooLarge(t, logSince(way.base, big), 30*m, tc.big...)
 				if _, err := way.ask(t, logSince(way.base, lost), way.base); err != nil {
 					t.Errorf("exactly the backup: %v", err)
+				}
+				// The date only chooses what is offered: a time that loses nothing is never refused for it.
+				if _, err := way.ask(t, logSince(way.base, honest), way.base.Add(30*m)); err != nil {
+					t.Errorf("an honest restore: %v", err)
 				}
 			})
 		}
