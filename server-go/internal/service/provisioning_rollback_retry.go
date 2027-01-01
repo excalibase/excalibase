@@ -215,6 +215,7 @@ func (s *ProvisioningService) RetryFailedRollbacks(ctx context.Context) []string
 		log.Printf("ERROR: list projects to retry failed rollbacks: %v", err)
 		return nil
 	}
+	s.alertOpenDeletions(ctx, all) // before the retries, which may take minutes: the list is fresh
 	var (
 		mu       sync.Mutex
 		finished []string
@@ -510,4 +511,34 @@ func (s *ProvisioningService) StartRollbackRetrySweeper(ctx context.Context, lea
 // failing (EXC-873).
 func (s *ProvisioningService) SetRetryEscalator(escalator *RetryEscalator) {
 	s.retryEscalator = escalator
+}
+
+// openDeletionAlertAfter is how long a deletion that began may stay open before staff are told.
+const openDeletionAlertAfter = time.Hour
+
+// alertOpenDeletions tells staff of every deletion that began and is not through, in its stop or its removal.
+func (s *ProvisioningService) alertOpenDeletions(ctx context.Context, all []*domain.DatabaseInstance) {
+	open := map[string]bool{}
+	for _, inst := range all {
+		since := inst.DeletionDueAt
+		if deletionRecorded(inst) {
+			since = inst.DeletionScheduledAt
+		} else if inst.Status != string(domain.StatusDeleting) {
+			continue
+		}
+		if since != nil && s.deletionClock().Sub(*since) >= openDeletionAlertAfter {
+			open[inst.ProjectID] = true // keeps an alert that is open, also during the next try
+			if !s.firstTryRuns(inst) {
+				s.retryEscalator.DeletionOpen(ctx, inst.ProjectID)
+			}
+		}
+	}
+	s.retryEscalator.Reconcile(ctx, openDeletionPrefix, open)
+}
+
+// firstTryRuns reports a removal whose try has run for less than one look fits between two sweeps: its due date may be long past,
+// because the platform was down or something held it. Every try clears the failed step, so a longer time would hide later tries too.
+func (s *ProvisioningService) firstTryRuns(inst *domain.DatabaseInstance) bool {
+	return inst.Status == string(domain.StatusDeleting) && inst.DeletionStep == "" && inst.PauseAttempts == 0 &&
+		inst.UpdatedAt != nil && s.deletionClock().Sub(inst.UpdatedAt.Time) < DefaultDeletionSweepInterval-RollbackRetryInterval
 }

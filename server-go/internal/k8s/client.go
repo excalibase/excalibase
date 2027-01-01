@@ -54,8 +54,8 @@ type Client struct {
 	streamExec func(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
 	// newStreamExecutor opens the exec StreamExecInPod streams over; nil is executor (tests replace it).
 	newStreamExecutor func(namespace, pod, container string, cmd []string, stdin bool) (remotecommand.Executor, error)
-	// streamHold and streamStall replace streamHoldLimit and streamStallLimit; 0 keeps them.
-	streamHold, streamStall time.Duration
+	// streamHold, streamStall and helmRemoval replace streamHoldLimit, streamStallLimit and helmUninstallWait; 0 keeps them.
+	streamHold, streamStall, helmRemoval time.Duration
 }
 
 // ClientOptions configures how NewClientWith builds a K8s client. All fields

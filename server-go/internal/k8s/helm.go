@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"time"
 
 	"helm.sh/helm/v3/pkg/action"
@@ -13,13 +14,15 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/rest"
 )
 
 // HelmWait is how long an install or upgrade waits for the release's pods to
 // be ready; a caller bounding one with a deadline must allow at least this.
 const HelmWait = 5 * time.Minute
 
-// helmUninstallWait is how long removing a release waits.
+// helmUninstallWait is how long removing a release takes at most; a caller
+// with less time gets its answer when that is over.
 const helmUninstallWait = 2 * time.Minute
 
 // HelmApplyBudget is the deadline a caller gives ApplyHelmChart: the removal of
@@ -112,7 +115,7 @@ func (c *Client) ApplyHelmChart(ctx context.Context, namespace, releaseName, cha
 }
 
 func (c *Client) loadChart(namespace, chartPath string) (*chart.Chart, *action.Configuration, error) {
-	actionConfig, err := c.helmActionConfig(namespace)
+	actionConfig, err := c.helmActionConfig(namespace, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("init helm config: %w", err)
 	}
@@ -123,27 +126,74 @@ func (c *Client) loadChart(namespace, chartPath string) (*chart.Chart, *action.C
 	return loaded, actionConfig, nil
 }
 
-// UninstallHelmChart removes a Helm release from the given namespace.
+// UninstallHelmChart removes a Helm release from the given namespace within the
+// smaller of helmUninstallWait and the caller's time. Helm takes no context, so
+// its requests to the cluster end with that time: nothing of it runs on after
+// the answer. Helm cannot drop its record of the release by then either, so a
+// removal not seen to finish is found again, and checked, by the next one.
 func (c *Client) UninstallHelmChart(ctx context.Context, namespace, releaseName string) error {
-	actionConfig, err := c.helmActionConfig(namespace)
+	ctx, cancel := c.helmRemovalContext(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("uninstall %s: not started: %w", releaseName, err)
+	}
+	actionConfig, err := c.helmActionConfig(namespace, endRequestsWith(ctx))
 	if err != nil {
 		return fmt.Errorf("init helm config: %w", err)
 	}
 
 	uninstall := action.NewUninstall(actionConfig)
 	uninstall.Wait = true
-	uninstall.Timeout = helmUninstallWait
+	deadline, _ := ctx.Deadline()
+	uninstall.Timeout = time.Until(deadline)
 
 	// A release that is already gone is the state the caller asked for, so a
 	// retried teardown succeeds instead of stalling on the first step.
-	if _, err = uninstall.Run(releaseName); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+	_, err = uninstall.Run(releaseName)
+	switch {
+	case err == nil || errors.Is(err, driver.ErrReleaseNotFound):
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("uninstall %s: not seen to be gone in time: %w (%v)", releaseName, ctx.Err(), err)
+	default:
 		return fmt.Errorf("uninstall %s: %w", releaseName, err)
 	}
-	return nil
 }
 
-func (c *Client) helmActionConfig(namespace string) (*action.Configuration, error) {
-	flags := genericclioptions.NewConfigFlags(true)
+func (c *Client) helmRemovalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	limit := helmUninstallWait
+	if c.helmRemoval > 0 {
+		limit = c.helmRemoval
+	}
+	return context.WithTimeout(ctx, limit)
+}
+
+// endRequestsWith makes every request of a cluster client end when ctx does.
+func endRequestsWith(ctx context.Context) func(*rest.Config) *rest.Config {
+	return func(config *rest.Config) *rest.Config {
+		config.Wrap(func(next http.RoundTripper) http.RoundTripper {
+			return requestFunc(func(req *http.Request) (*http.Response, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				// Not cancelled on return: the answer's body is read after it.
+				reqCtx, cancel := context.WithCancel(req.Context())
+				context.AfterFunc(ctx, cancel)
+				return next.RoundTrip(req.WithContext(reqCtx))
+			})
+		})
+		return config
+	}
+}
+
+type requestFunc func(*http.Request) (*http.Response, error)
+
+func (f requestFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// helmActionConfig connects Helm to the cluster; wrap, if given, changes the
+// connection first.
+func (c *Client) helmActionConfig(namespace string, wrap func(*rest.Config) *rest.Config) (*action.Configuration, error) {
+	flags := genericclioptions.NewConfigFlags(true).WithWrapConfigFn(wrap)
 	flags.Namespace = &namespace
 
 	actionConfig := new(action.Configuration)
