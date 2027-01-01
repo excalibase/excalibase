@@ -135,3 +135,15 @@ func TestHoldCallersStopsAtAStaleCaller(t *testing.T) {
 		t.Fatalf("got %v, want ErrStale", err)
 	}
 }
+
+func TestTakeTurnReportsAFailure(t *testing.T) {
+	tx, mock := holdTx(t)
+	mock.ExpectExec(regexp.QuoteMeta(turnSQL)).WithArgs("u1").WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := TakeTurn(context.Background(), tx, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectExec(regexp.QuoteMeta(turnSQL)).WillReturnError(errors.New("conn reset"))
+	if err := TakeTurn(context.Background(), tx, "u1"); err == nil {
+		t.Fatal("a lost connection is a failure")
+	}
+}

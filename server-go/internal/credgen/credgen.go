@@ -19,8 +19,22 @@ var (
 )
 
 // holdSQL waits for an undo in flight: FOR SHARE conflicts with the undo's
-// update of the user row, so the check reads the generation the undo commits.
-const holdSQL = `SELECT 1 FROM users WHERE id = $1 AND credential_generation = $2 FOR SHARE`
+// update of the user row, so the check reads the generation the undo commits. It queues for the account first
+// (TakeTurn), so writes and an undo come in the order they were asked.
+const holdSQL = `SELECT 1 FROM users WHERE id = $1 AND credential_generation = $2
+	AND (SELECT pg_advisory_xact_lock_shared(1668441444, hashtext($1))) IS NOT NULL FOR SHARE`
+
+// turnSQL takes the account for the one write that waits in TakeTurn. The space is "cred" in ASCII.
+const turnSQL = `SELECT pg_advisory_xact_lock(1668441444, hashtext($1))`
+
+// TakeTurn waits for the writes that hold the account now; later ones come after this transaction. An undo of a change
+// of address calls it right before it updates the user row.
+func TakeTurn(ctx context.Context, tx *sql.Tx, userID string) error {
+	if _, err := tx.ExecContext(ctx, turnSQL, userID); err != nil {
+		return fmt.Errorf("take the account's turn: %w", err)
+	}
+	return nil
+}
 
 // holdKeySQL is holdSQL for a service account: FOR SHARE conflicts with the undo's
 // revoke of the key, so the check reads whether the undo left it active.
