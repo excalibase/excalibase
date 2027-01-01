@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -18,20 +20,43 @@ const (
 	// ScheduledBackup.
 	cnpgScheduledBackupLabel = "cnpg.io/scheduled-backup"
 	cnpgBackupCompleted      = "completed"
+	// backupFailedWords is all a customer is told about a failed backup; the
+	// operator's own text stays on the Backup object.
+	backupFailedWords = "The backup did not finish. Start a new backup; earlier backups are not affected."
 )
+
+const (
+	// cnpgPodHealthRecheck starts the operator's error when its re-check of a
+	// started backup does not find the pod healthy yet (CloudNativePG v1.30.1,
+	// backup_controller.go). The pod goes on and may still complete the backup.
+	// Re-check on every operator upgrade, like k8s.HibernatedBackupFailure.
+	cnpgPodHealthRecheck = "while ensuring target pod is healthy"
+	// backupFailureSettles is how long such a flag reads as running.
+	backupFailureSettles = 10 * time.Minute
+)
+
+// backupClock is the time backupRefOf measures a flagged backup against.
+var backupClock = time.Now
 
 // ErrRestoreBackupUnusable refuses a restore from a backup the source project
 // does not have as a completed recovery point.
 var ErrRestoreBackupUnusable = errors.New("restore: the backup is not a completed backup of this project")
 
-// backupStatusOf maps the operator's phase to the API's. A backup whose WAL
-// archiving fails, or whose definition the operator rejected, will never
-// complete, so it has failed.
-func backupStatusOf(phase string) string {
+// backupStatusOf maps the operator's phase to the API's. A phase the operator
+// does not end well (WAL archiving failing, a rejected definition) reads as
+// failed, as does "failed" unless the operator's pod-health re-check set it
+// less than backupFailureSettles ago; any phase not known yet reads as running.
+func backupStatusOf(phase, operatorError, flaggedAt string, now time.Time) string {
 	switch phase {
 	case cnpgBackupCompleted:
 		return backupStatusCompleted
-	case "failed", "walArchivingFailing", "invalid backup definition":
+	case "failed":
+		at, err := time.Parse(time.RFC3339, flaggedAt)
+		if strings.HasPrefix(operatorError, cnpgPodHealthRecheck) && err == nil && now.Sub(at) < backupFailureSettles {
+			return backupStatusInProgress
+		}
+		return backupStatusFailed
+	case "walArchivingFailing", "invalid backup definition":
 		return backupStatusFailed
 	default:
 		return backupStatusInProgress
@@ -47,16 +72,22 @@ func backupRefOf(projectID string, obj *unstructured.Unstructured) BackupRef {
 		started = obj.GetCreationTimestamp().UTC().Format("2006-01-02T15:04:05Z")
 	}
 	stopped, _, _ := unstructured.NestedString(obj.Object, "status", "stoppedAt")
-	reason, _, _ := unstructured.NestedString(obj.Object, "status", "error")
+	operatorError, _, _ := unstructured.NestedString(obj.Object, "status", "error")
+	flaggedAt, _, _ := unstructured.NestedString(obj.Object, "status", "reconciliationTerminatedAt")
 	kind := backupTypeManual
 	if _, scheduled := obj.GetLabels()[cnpgScheduledBackupLabel]; scheduled {
 		kind = backupTypeScheduled
+	}
+	status := backupStatusOf(phase, operatorError, flaggedAt, backupClock())
+	reason := ""
+	if status == backupStatusFailed {
+		reason = backupFailedWords
 	}
 	return BackupRef{
 		ID:         obj.GetName(),
 		ProjectID:  projectID,
 		Type:       kind,
-		Status:     backupStatusOf(phase),
+		Status:     status,
 		StartedAt:  started,
 		FinishedAt: stopped,
 		Error:      reason,
