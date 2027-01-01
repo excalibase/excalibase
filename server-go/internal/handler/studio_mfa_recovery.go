@@ -72,7 +72,7 @@ func (h *StudioMFAHandler) proveWithAppCode(r *http.Request, body codeBody) erro
 	if err := h.auth.recheckPassword(r, user, body.Password); err != nil {
 		return err
 	}
-	return h.checkSecondFactor(r.Context(), r, user.ID, codeBody{Code: body.Code}, secret, h.now())
+	return h.checkSessionFactor(r.Context(), r, user.ID, codeBody{Code: body.Code}, secret, h.now())
 }
 
 // hashRecovery is totp.HashRecovery, slow on purpose. Only this package's tests replace it.

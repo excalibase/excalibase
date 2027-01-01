@@ -39,7 +39,7 @@ func (m *StudioMFAHandler) VerifyStepUp(r *http.Request, user *domain.User, code
 	if err != nil {
 		return err
 	}
-	return m.checkSecondFactor(ctx, r, user.ID, codeBody{Code: code}, secret, m.now())
+	return m.checkSessionFactor(ctx, r, user.ID, codeBody{Code: code}, secret, m.now())
 }
 
 // requireStepUp checks the two-step code of a request that gives credit away, and answers 403 for a
