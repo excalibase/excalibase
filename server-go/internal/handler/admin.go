@@ -217,6 +217,8 @@ func (h *AdminHandler) addUsage(ctx context.Context, row map[string]interface{},
 	}
 }
 
+const errDropProjectChanged = "the project changed while it was being dropped, for example by a pause; nothing was deleted, try again once it settles"
+
 // ForceDropProject deprovisions a project even when deletion_protection is on.
 // Used by operators to clean up stuck/abandoned tenants. Always audited.
 func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) {
@@ -247,13 +249,13 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 	// failure is correct: protection should not silently re-enable. A row a
 	// teardown already owns is skipped: the store refuses general writes to
 	// it, and its deletion was decided when the claim was taken.
-	if !domain.IsDeletionStatus(inst.Status) && inst.DeletionProtection != nil && *inst.DeletionProtection {
-		falseVal := false
-		inst.DeletionProtection = &falseVal
-		if err := h.store.Update(inst); err != nil {
-			httpError(w, "clear deletion protection: "+safeError(err), http.StatusInternalServerError)
-			return
-		}
+	switch err := h.clearDeletionProtection(inst); {
+	case errors.Is(err, storage.ErrProjectStatusChanged):
+		httpError(w, errDropProjectChanged, http.StatusConflict)
+		return
+	case err != nil:
+		httpError(w, "clear deletion protection: "+safeError(err), http.StatusInternalServerError)
+		return
 	}
 
 	// A caller that prefers not to wait (RFC 7240) is answered once DELETING
@@ -374,14 +376,21 @@ func (h *AdminHandler) namelessProjects(orgID string) ([]string, error) {
 }
 
 func (h *AdminHandler) dropOrgProject(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if !domain.IsDeletionStatus(inst.Status) && inst.DeletionProtection != nil && *inst.DeletionProtection {
-		falseVal := false
-		inst.DeletionProtection = &falseVal
-		if err := h.store.Update(inst); err != nil {
-			return fmt.Errorf("clear deletion protection: %w", err)
-		}
+	if err := h.clearDeletionProtection(inst); err != nil {
+		return fmt.Errorf("clear deletion protection: %w", err)
 	}
 	return h.provSvc.Deprovision(ctx, inst.ProjectID)
+}
+
+// clearDeletionProtection turns the protection off, only while the project is still in the state it was read in:
+// the whole row is written, and would else put the old state over a pause or resume that began since (EXC-1520).
+func (h *AdminHandler) clearDeletionProtection(inst *domain.DatabaseInstance) error {
+	if domain.IsDeletionStatus(inst.Status) || inst.DeletionProtection == nil || !*inst.DeletionProtection {
+		return nil
+	}
+	falseVal := false
+	inst.DeletionProtection = &falseVal
+	return h.store.UpdateIfStatus(inst, inst.Status)
 }
 
 func extractUserID(r *http.Request) string {
