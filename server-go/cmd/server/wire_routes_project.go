@@ -392,7 +392,11 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
 		r.Use(d.activity)
-		d.realtimeHandler.Routes(r)
+		r.Group(func(r chi.Router) {
+			// The engine keeps which tables are live with the schema it caches (EXC-1525).
+			r.Use(d.schemaHandler.AnnounceSchemaChange)
+			d.realtimeHandler.Routes(r)
+		})
 	})
 	// Studio's DocumentDB document browser: reading collections, documents
 	// and indexes is open to any member; every write is Developer+, the rung
