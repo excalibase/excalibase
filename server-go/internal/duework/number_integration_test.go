@@ -265,11 +265,16 @@ func TestALateFileIsNotTheOneThatCounts(t *testing.T) {
 	r := newRig(t)
 	var bucket sync.Map
 	begun, goOn, late := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var hasBegun atomic.Bool
 	copyAs := func(server string) map[string]duework.Route {
 		name := func(j *job) string { return fmt.Sprintf("%s/safety-%d", j.ProjectID, j.Number) }
 		return map[string]duework.Route{"copy": {Name: "copy", Steps: []duework.Step{{Name: "copy",
 			Do: func(_ context.Context, j *job) error {
 				if server == "a" {
+					if !hasBegun.CompareAndSwap(false, true) {
+						t.Error("the server that stands still took the job again")
+						return nil
+					}
 					close(begun)
 					<-goOn
 					defer close(late)
@@ -282,7 +287,10 @@ func TestALateFileIsNotTheOneThatCounts(t *testing.T) {
 			}}}}}
 	}
 	r.put("p", "o", "copy", nil, "copy")
-	stop := run(r.server("a", r.own(copyAs("a")), noWitness{}))
+	// It has one place, which the step holds: it looks for no more work, so only the second server can take the job over.
+	a := duework.NewRouteDispatcher(duework.Config{Owner: "a", Lease: longLease, Concurrency: 1, Limit: 1}, r.own(copyAs("a")),
+		storage.RouteClaim{PerOrg: 5}, noWitness{})
+	stop := run(a)
 	<-begun
 	// the first server stands still for longer than its lease
 	r.must(`UPDATE due_work SET lease_expires_at = clock_timestamp() - interval '1 second'`)
