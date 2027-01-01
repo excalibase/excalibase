@@ -56,8 +56,8 @@ func moversOf(file *ast.File) []string {
 // movers is everybody who stops, starts, pauses, opens or closes an app, a site, a function or a port, and what a
 // suspension and its release make of it.
 var movers = map[string]string{
-	"cmd/server/wire_credits_zero.go Pause PauseAppForCredit":                              "credit: stopped for it stays, credit starts it",
-	"cmd/server/wire_credits_zero.go Resume ResumeApp":                                     "credit: stopped for it stays, credit starts it",
+	"cmd/server/wire_credits_zero.go pause PauseAppForCredit":                              "credit: stopped for it stays, credit starts it",
+	"cmd/server/wire_credits_zero.go resume ResumeApp":                                     "credit: stopped for it stays, credit starts it",
 	"internal/adminconsole/suspension_limit.go stopApp StopApp":                            "the suspension and its release",
 	"internal/adminconsole/suspension_release.go resume ResumeApp":                         "the suspension and its release",
 	"internal/adminconsole/suspension_release.go resume StopApp":                           "the suspension and its release",
