@@ -57,7 +57,7 @@ func unsavedRefusal(base backupSpan, point, through, next time.Time) *RestoreTar
 	if last == "" {
 		last = base.itself()
 	}
-	said := fmt.Sprintf("%s cannot be reached: the changes made after %s were not saved. Choose a time up to %s",
+	said := fmt.Sprintf("%s cannot be reached: the changes made after %s were not saved. Choose %s",
 		point.UTC().Format(time.RFC3339), through.UTC().Format(time.RFC3339), last)
 	if !next.IsZero() {
 		said += ", or exactly the backup of " + string(backupSpan{began: next}.itself())
@@ -230,7 +230,8 @@ func mysqlRestoreWindow(backups []mysqlBackup, marks map[string]mysqlShipMark) (
 
 // resolveMySQLRestorePoint is the time a restore asks for: a backup's own
 // time, a time inside the window, or the newest backup when nothing is named.
-func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipMark, req domain.RestoreRequest) (time.Time, error) {
+// running is when each backup began that still runs.
+func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipMark, req domain.RestoreRequest, running ...time.Time) (time.Time, error) {
 	if req.TargetXID != "" || req.TargetLSN != "" || req.TargetName != "" {
 		return time.Time{}, &RestoreTargetError{"a MySQL project restores to a time only; transaction ids, LSNs and restore point names are Postgres targets"}
 	}
@@ -248,7 +249,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 		}
 		return time.Time{}, unknownBackup(req.BackupID)
 	case req.TargetTime != nil:
-		return pointInWindow(keptMySQLBackups(completed), marks, window, req.TargetTime.Time)
+		return pointInWindow(keptMySQLBackups(completed), marks, window, req.TargetTime.Time, mysqlRunning{running, req.InPlace()})
 	}
 	return window.Latest, nil
 }
@@ -256,27 +257,42 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 // pointInWindow accepts a time MOCO can reach: a run's own time, a time
 // after a run whose binlogs reach to the next one, or a time the binlogs
 // shipped after the run reach. MOCO reads it to the second.
-func pointInWindow(completed []mysqlBackup, marks map[string]mysqlShipMark, window RestoreWindow, wanted time.Time) (time.Time, error) {
+func pointInWindow(completed []mysqlBackup, marks map[string]mysqlShipMark, window RestoreWindow, wanted time.Time, running mysqlRunning) (time.Time, error) {
 	point := wanted.UTC().Truncate(time.Second)
 	if point.Before(window.Earliest) || point.After(window.Latest) {
 		return time.Time{}, &RestoreTargetError{fmt.Sprintf("%s is outside the %s", point.Format(time.RFC3339), window)}
 	}
-	var base mysqlBackup
-	var next time.Time
+	base, next := mysqlBaseOf(completed, point)
+	reached := func(moment time.Time) bool {
+		from, _ := mysqlBaseOf(completed, moment)
+		return from.span().serves(moment) && mysqlSaved(from, marks, moment) && running.near(from, moment).IsZero()
+	}
+	if !base.span().serves(point) {
+		return time.Time{}, base.span().unsureRefusal(point, next, reached)
+	}
+	if !mysqlSaved(base, marks, point) {
+		return time.Time{}, unsavedRefusal(base.span(), point, mysqlSavedThrough(base, marks), next)
+	}
+	if began := running.near(base, point); !began.IsZero() {
+		return time.Time{}, base.span().unfinishedRefusal(point, began, running.past(began), reached)
+	}
+	return point, nil
+}
+
+// mysqlBaseOf is the backup MOCO restores point from, the newest begun by then, and when the one after it began.
+func mysqlBaseOf(completed []mysqlBackup, point time.Time) (base mysqlBackup, next time.Time) {
 	for _, backup := range completed {
 		if backup.At.After(point) {
-			next = backup.At
-			break
+			return base, backup.At
 		}
 		base = backup
 	}
-	if base.At.Equal(point) || base.Binlog {
-		return point, nil
-	}
-	if mark, ok := marks[base.ID]; ok && !mark.Through.Before(point) {
-		return point, nil
-	}
-	return time.Time{}, unsavedRefusal(base.span(), point, mysqlSavedThrough(base, marks), next)
+	return base, time.Time{}
+}
+
+// mysqlSaved is whether every change from base up to point was saved.
+func mysqlSaved(base mysqlBackup, marks map[string]mysqlShipMark, point time.Time) bool {
+	return base.Binlog || !mysqlSavedThrough(base, marks).Before(point)
 }
 
 // expiredMySQLBackups are the runs retention removes: everything older than

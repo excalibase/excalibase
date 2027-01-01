@@ -88,7 +88,8 @@ func TestHostMySQLRestoreBesideAnEvent(t *testing.T) {
 			"(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1000) SELECT i FROM n) r",
 			"UPDATE bulk SET body = REVERSE(body) ORDER BY id DESC LIMIT 5000")
 	}
-	time.Sleep(3 * time.Second)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	// "later" is still ahead at the point and past at the restore.
 	time.Sleep(3 * time.Second)

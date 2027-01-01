@@ -24,10 +24,19 @@ func catalogKeys() []string {
 	}
 }
 
+// datedCatalog is those runs, each stored in the second it began.
+func datedCatalog() []mysqlBackup {
+	objects := []StoredObject{}
+	for _, key := range catalogKeys() {
+		objects = append(objects, StoredObject{Key: key, Written: runOfKey(key)})
+	}
+	return readMySQLBackupObjects(objects, catalogPrefix)
+}
+
 func at(hour, minute int) time.Time { return time.Date(2026, 10, 11, hour, minute, 0, 0, time.UTC) }
 
 func TestReadMySQLBackups(t *testing.T) {
-	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups := datedCatalog()
 	if len(backups) != 3 {
 		t.Fatalf("backups %+v", backups)
 	}
@@ -51,7 +60,7 @@ func zoned(t time.Time) *domain.ZonedTime { return &domain.ZonedTime{Time: t} }
 // Owner decision: time targets only, inside the window; blank = the newest
 // completed backup.
 func TestResolveMySQLRestorePoint(t *testing.T) {
-	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups := datedCatalog()
 	for name, tc := range map[string]struct {
 		req  domain.RestoreRequest
 		want time.Time
@@ -71,7 +80,7 @@ func TestResolveMySQLRestorePoint(t *testing.T) {
 }
 
 func TestResolveMySQLRestorePoint_Refusals(t *testing.T) {
-	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups := datedCatalog()
 	for name, tc := range map[string]struct {
 		req      domain.RestoreRequest
 		backups  []mysqlBackup
@@ -103,7 +112,7 @@ func withoutBinlog(backups []mysqlBackup, index int) []mysqlBackup {
 // at or before it, so the window still reaches back to the cutoff, and never
 // the newest run.
 func TestExpiredMySQLBackups(t *testing.T) {
-	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups := datedCatalog()
 	expired := expiredMySQLBackups(backups, at(7, 0))
 	if len(expired) != 1 || expired[0].ID != "20261011-000000" {
 		t.Errorf("expired %+v", expired)
@@ -118,17 +127,17 @@ func TestExpiredMySQLBackups(t *testing.T) {
 
 // EXC-1268: a refusal shows no window that holds the refused time, and uses no word of the server's.
 func TestMySQLTimeInAStretchThatWasNotSavedSaysWhereToGo(t *testing.T) {
-	backups := withoutBinlog(readMySQLBackups(catalogKeys(), catalogPrefix), 0)
+	backups := withoutBinlog(datedCatalog(), 0)
 	_, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{TargetTime: zoned(at(3, 0))})
 	want := "2026-10-11T03:00:00Z cannot be reached: the changes made after 2026-10-11T00:00:00Z were not saved. " +
-		"Choose a time up to 2026-10-11T00:00:00Z, or exactly the backup of 2026-10-11T06:00:00Z"
+		"Choose 2026-10-11T00:00:00Z, or exactly the backup of 2026-10-11T06:00:00Z"
 	if err == nil || err.Error() != want {
 		t.Fatalf("%v, want %q", err, want)
 	}
 }
 
 func TestMySQLWindowNamesTheStretchesThatWereNotSaved(t *testing.T) {
-	backups := withoutBinlog(readMySQLBackups(catalogKeys(), catalogPrefix), 0)
+	backups := withoutBinlog(datedCatalog(), 0)
 	marks := map[string]mysqlShipMark{"20261011-000000": {Through: at(2, 0)}}
 	window, _ := mysqlRestoreWindow(backups, marks)
 	if len(window.Gaps) != 1 || !window.Gaps[0].From.Equal(at(2, 0)) || !window.Gaps[0].To.Equal(at(6, 0)) {
@@ -137,7 +146,7 @@ func TestMySQLWindowNamesTheStretchesThatWereNotSaved(t *testing.T) {
 	if !strings.HasSuffix(window.String(), ", except after 2026-10-11T02:00:00Z and before 2026-10-11T06:00:00Z") {
 		t.Fatal(window.String())
 	}
-	if whole, _ := mysqlRestoreWindow(readMySQLBackups(catalogKeys(), catalogPrefix), nil); len(whole.Gaps) != 0 {
+	if whole, _ := mysqlRestoreWindow(datedCatalog(), nil); len(whole.Gaps) != 0 {
 		t.Fatalf("gaps %+v where everything was saved", whole.Gaps)
 	}
 }
@@ -145,7 +154,7 @@ func TestMySQLWindowNamesTheStretchesThatWereNotSaved(t *testing.T) {
 // EXC-1268: the copy of a restored database that was then removed holds nothing of the database that stands. No
 // time leads to it and the window does not reach it; named, it is still restored.
 func TestMySQLDiscardedCopyIsRestoredOnlyByName(t *testing.T) {
-	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups := datedCatalog()
 	backups[2].Discarded = true
 	window, _ := mysqlRestoreWindow(backups, nil)
 	if !window.Latest.Equal(at(6, 0)) {

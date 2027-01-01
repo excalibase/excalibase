@@ -60,7 +60,8 @@ func TestMOCORestoreWindowMovesOnAfterARestore(t *testing.T) {
 	t.Logf("backup of the restored database noted %s after the replace", time.Since(replaced).Round(time.Second))
 
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(10))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	later := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	if err := lab.adapter.ShipBinlogs(ctx, lab.inst); err != nil {

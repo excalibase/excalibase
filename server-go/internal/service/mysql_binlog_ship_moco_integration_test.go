@@ -53,7 +53,8 @@ func TestMOCOShippedBinlogsReachPastTheLastBackup(t *testing.T) {
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)", insertMOCONotes(100))
 	lab.backup(ctx, t)
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(50))
-	time.Sleep(1100 * time.Millisecond)
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
 	time.Sleep(1100 * time.Millisecond)
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(25))
@@ -109,6 +110,8 @@ func TestMOCOShippedBinlogsOutliveTheServersCopies(t *testing.T) {
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)", insertMOCONotes(100))
 	lab.backup(ctx, t)
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(50))
+	// A time is restored only once it is well after the backup.
+	time.Sleep(storeClockSlack + 2*time.Second)
 	shippedMoment := moment()
 	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(25))
 	time.Sleep(1100 * time.Millisecond)

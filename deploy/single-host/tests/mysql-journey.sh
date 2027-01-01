@@ -131,7 +131,8 @@ echo "== mysql backups and restores"
 B1=$(backup_now "$MPID")
 [ -n "$B1" ] && ok "MySQL backup COMPLETED ($B1)" || ko "no MySQL backup"
 mysql_on "$MPID" host REQUIRED "INSERT INTO notes (body) VALUES ('d'),('e')" >/dev/null
-sleep 2; POINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
+# A time is restored only once it is well after the backup.
+sleep 8; POINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
 mysql_on "$MPID" host REQUIRED "INSERT INTO notes (body) VALUES ('f'),('g')" >/dev/null
 B2=$(backup_now "$MPID")
 [ -n "$B2" ] && [ "$B2" != "$B1" ] && ok "second backup covers the point" || ko "second backup: '$B2'"

@@ -299,6 +299,11 @@ func (a *MySQLBackupAdapter) recordedStatusOf(ctx context.Context, inst *domain.
 // restorePoint resolves req against the project's runs; a manual run may be
 // named by its trigger id.
 func (a *MySQLBackupAdapter) restorePoint(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) ([]mysqlBackup, map[string]mysqlShipMark, time.Time, error) {
+	// Read before the bucket, so that a backup is in one of the two.
+	running, err := a.unfinishedBackups(ctx, inst, req)
+	if err != nil {
+		return nil, nil, time.Time{}, err
+	}
 	backups, marks, err := a.catalog(ctx, inst)
 	if err != nil {
 		return nil, nil, time.Time{}, err
@@ -308,8 +313,26 @@ func (a *MySQLBackupAdapter) restorePoint(ctx context.Context, inst *domain.Data
 			return nil, nil, time.Time{}, err
 		}
 	}
-	point, err := resolveMySQLRestorePoint(backups, marks, req)
+	point, err := resolveMySQLRestorePoint(backups, marks, req, running...)
 	return backups, marks, point, err
+}
+
+// unfinishedBackups is when each backup began that runs now, read only where req asks for a time.
+func (a *MySQLBackupAdapter) unfinishedBackups(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) ([]time.Time, error) {
+	if req.BackupID != "" || req.TargetTime == nil {
+		return nil, nil
+	}
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	var began []time.Time
+	for _, job := range jobs {
+		if state := k8s.MySQLBackupJobState(job); state.Phase == k8s.MySQLJobRunning {
+			began = append(began, state.Started)
+		}
+	}
+	return began, nil
 }
 
 // RestoreWindow is the span the project's runs reach, or nil before the first.
