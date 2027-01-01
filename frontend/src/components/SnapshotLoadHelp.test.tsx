@@ -29,4 +29,22 @@ describe('SnapshotLoadHelp (EXC-1334)', () => {
     expect(screen.getByTestId('snapshot-load-help')).toHaveTextContent('An error that the schema extensions already exists is harmless');
     expect(screen.getByTestId('snapshot-load-help')).toHaveTextContent('their names together with their owner, postgres or cdc_watcher');
   });
+
+  test('the older file command leaves out the platform\'s number table and keeps a customer\'s own of a like name', () => {
+    render(<SnapshotLoadHelp />);
+    const shown = screen.getByText(/^pg_restore -l snapshot\.dump \| grep -vE /).textContent ?? '';
+    const leftOut = new RegExp(/grep -vE '([^']+)'/.exec(shown)?.[1] ?? 'no pattern in the command');
+    for (const line of [
+      '9; 2615 16500 SCHEMA - excalibase_claim postgres',
+      '4312; 0 0 ACL - SCHEMA excalibase_claim postgres',
+      '231; 1259 16501 TABLE excalibase_claim shown postgres',
+      '4300; 0 16501 TABLE DATA excalibase_claim shown postgres',
+      '4150; 2606 16505 CONSTRAINT excalibase_claim shown shown_pkey postgres',
+    ]) expect(line).toMatch(leftOut);
+    for (const line of [
+      '232; 1259 16510 TABLE public excalibase_claim owner_app',
+      '10; 2615 16520 SCHEMA - excalibase_claims owner_app',
+      '11; 2615 16521 SCHEMA - excalibase_claim owner_app',
+    ]) expect(line).not.toMatch(leftOut);
+  });
 });

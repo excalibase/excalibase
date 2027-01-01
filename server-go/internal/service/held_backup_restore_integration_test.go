@@ -38,13 +38,18 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	pg.psql(t, "ALTER SYSTEM SET log_statement = 'all'")
 	pg.psql(t, "SELECT pg_reload_conf()")
 	pg.psql(t, "CREATE ROLE owner_restored LOGIN")
-	for _, name := range []string{"restored", "restored_hostile", "restored_cut"} {
+	for _, name := range []string{"restored", "restored_hostile", "restored_cut", "restored_fresh"} {
 		pg.psql(t, "CREATE DATABASE "+name+" OWNER owner_restored")
 	}
 	prepareLikeThePlatform(t, pg, "app", "postgres")
-	for _, name := range []string{"restored", "restored_hostile", "restored_cut"} {
+	for _, name := range []string{"restored", "restored_hostile", "restored_cut", "restored_fresh"} {
 		prepareLikeThePlatform(t, pg, name, "owner_restored")
+		if name != "restored_fresh" {
+			pg.psqlIn(t, name, claimTable)
+		}
 	}
+	pg.psqlIn(t, "app", claimTable)
+	pg.psqlIn(t, "app", "UPDATE excalibase_claim.shown SET number = 41")
 	pg.psqlIn(t, "app", heldAppMadeObjects)
 	dumper := NewContainerDumpStreamer(NewDockerStreamer(docker.RawClient()))
 	f := newHeldFixture(t, true)
@@ -62,6 +67,8 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 
 	t.Run("a garbage input fails and loads nothing", run.garbageLoadsNothing)
 	t.Run("the whole dump loads, owned by the new owner", run.wholeDumpLoads)
+	t.Run("the new database keeps its own number of the platform's work", run.ownNumberStays)
+	t.Run("a database no number was written in yet gets no such schema from the backup", run.numberStaysOut)
 	t.Run("the source database is untouched", run.sourceIsUntouched)
 	t.Run("what the app role made still belongs to it and behaves as it did", run.appObjectsStayTheAppRoles)
 	t.Run("a schema named like a platform one, an extension the owner cannot install", run.lookalikesAndUntrustedExtensions)
@@ -181,6 +188,24 @@ func (r *pgRestoreRun) wholeDumpLoads(t *testing.T) {
 	}
 	if got := r.query(t, "restored", "SELECT tableowner FROM pg_tables WHERE tablename = 'kept'"); got != "excalibase_app" {
 		t.Fatalf("owner = %q: objects belong to the role that owns what Studio and migrations make", got)
+	}
+}
+
+func (r *pgRestoreRun) ownNumberStays(t *testing.T) {
+	if got := r.query(t, "restored", claimNumberShown); got != "7" {
+		t.Fatalf("number = %q, want the new database's own 7", got)
+	}
+}
+
+func (r *pgRestoreRun) numberStaysOut(t *testing.T) {
+	target := *r.target
+	target.DatabaseName = "restored_fresh"
+	fresh := &pgRestoreRun{pg: r.pg, dumper: r.dumper, target: &target, dump: r.dump}
+	if out, err := fresh.load(r.dump, "m5"); err != nil || out != "m5" {
+		t.Fatalf("out %q err %v", out, err)
+	}
+	if got := r.query(t, "restored_fresh", "SELECT count(*) FROM pg_namespace WHERE nspname = 'excalibase_claim'"); got != "0" {
+		t.Fatal("the customer's login owns a schema of the platform's name now")
 	}
 }
 

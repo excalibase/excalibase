@@ -7,7 +7,7 @@ const LOAD_COMMAND = 'pg_restore --no-owner --no-privileges -d "<connection stri
 // platform's login as owner at the end, so a customer's object with a like name
 // stays. The server's load test reads this line and runs it.
 const OLDER_FILE_COMMAND =
-  "pg_restore -l snapshot.dump | grep -vE '^[0-9]+; [0-9]+ [0-9]+ ((SCHEMA - excalibase(_cdc)?|(ACL|COMMENT) - SCHEMA excalibase(_cdc)?|(ACL|COMMENT|CONSTRAINT|DEFAULT|DEFAULT ACL|FK CONSTRAINT|FUNCTION|INDEX|SEQUENCE|SEQUENCE OWNED BY|SEQUENCE SET|TABLE|TABLE DATA|TRIGGER|TYPE|VIEW) excalibase(_cdc)? .*|EVENT TRIGGER - excalibase_.*|PUBLICATION - cdc_watcher_pub|PUBLICATION TABLE .* cdc_watcher_pub .*) (postgres|cdc_watcher)|EXTENSION - (pg_stat_statements|pgaudit|pg_freespacemap) |COMMENT - EXTENSION (pg_stat_statements|pgaudit|pg_freespacemap|vector|postgis) )$' > load.list && pg_restore --no-owner --no-privileges -L load.list -d \"<connection string>\" snapshot.dump";
+  "pg_restore -l snapshot.dump | grep -vE '^[0-9]+; [0-9]+ [0-9]+ ((SCHEMA - excalibase(_cdc|_claim)?|(ACL|COMMENT) - SCHEMA excalibase(_cdc|_claim)?|(ACL|COMMENT|CONSTRAINT|DEFAULT|DEFAULT ACL|FK CONSTRAINT|FUNCTION|INDEX|SEQUENCE|SEQUENCE OWNED BY|SEQUENCE SET|TABLE|TABLE DATA|TRIGGER|TYPE|VIEW) excalibase(_cdc|_claim)? .*|EVENT TRIGGER - excalibase_.*|PUBLICATION - cdc_watcher_pub|PUBLICATION TABLE .* cdc_watcher_pub .*) (postgres|cdc_watcher)|EXTENSION - (pg_stat_statements|pgaudit|pg_freespacemap) |COMMENT - EXTENSION (pg_stat_statements|pgaudit|pg_freespacemap|vector|postgis) )$' > load.list && pg_restore --no-owner --no-privileges -L load.list -d \"<connection string>\" snapshot.dump";
 
 function Command({ command, label }: { readonly command: string; readonly label: string }) {
   return (

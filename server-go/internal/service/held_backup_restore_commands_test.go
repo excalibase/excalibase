@@ -40,7 +40,7 @@ func TestEveryHeldRestoreCommandPassesTheRealEngineProxyCheck(t *testing.T) {
 func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfTheAppRole(t *testing.T) {
 	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m", 0)
 	words := heldScriptWords(t, cmd)
-	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=excalibase_app", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_cdc"} {
+	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=excalibase_app", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_cdc", "--exclude-schema=excalibase_claim"} {
 		if !slices.Contains(words, want) {
 			t.Errorf("pg_restore lacks %q: %q", want, words)
 		}
