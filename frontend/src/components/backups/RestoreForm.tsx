@@ -223,8 +223,8 @@ function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
         className={inputClass}
         {...bounds}
       />
-      {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
-      {time.value !== '' && !mysql && !time.problem && <p className="text-xs text-accent-primary-hover mt-1">Point-in-Time Recovery mode enabled</p>}
+      {time.problem && <p id={time.problemId} role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
+      {time.value !== '' && !mysql && !time.wrong && <p className="text-xs text-accent-primary-hover mt-1">Point-in-Time Recovery mode enabled</p>}
     </div>
   );
 }
@@ -306,7 +306,7 @@ export function RestoreForm({ projectId, engine, documentDb = false, restoreWind
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
   const nothingToGoBackTo = leftToLatest && latestBackup === null;
-  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.problem;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo && !time.wrong;
 
   function chooseMode(next: RestoreMode) {
     setMode(next);

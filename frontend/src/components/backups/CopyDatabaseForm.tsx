@@ -109,7 +109,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
     setName('');
   }
   const atTime = point === 'time';
-  const ready = name.trim() !== '' && (!atTime || (time.value !== '' && !time.problem));
+  const ready = name.trim() !== '' && (!atTime || (time.value !== '' && !time.wrong));
   const bounds = engine === 'mysql' && restoreWindow
     ? { min: toLocalInput(restoreWindow.earliest), max: toLocalInput(restoreWindow.latest) }
     : {};
@@ -138,7 +138,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
           <div>
             <label htmlFor="copy-target-time" className="text-xs text-text-secondary block mb-1">Copy at</label>
             <input id="copy-target-time" type="datetime-local" step={1} {...time.field} className={inputClass} {...bounds} />
-            {time.problem && <p role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
+            {time.problem && <p id={time.problemId} role="alert" className="text-xs text-bad-text mt-1">{time.problem}</p>}
           </div>
         )}
         <p data-testid="copy-logins-note" className="text-xs text-text-tertiary">
