@@ -202,7 +202,7 @@ func (s *DBEndpointService) SetAllowedSources(ctx context.Context, projectID str
 	if !list.Chosen() {
 		return DBAllowListView{}, fmt.Errorf("%w: access %q is not a choice", domain.ErrInvalidDBSourceAllowList, list.Access)
 	}
-	if err := s.portStanding(ctx, projectID); err != nil {
+	if err := s.mayChangePort(ctx, projectID); err != nil {
 		return DBAllowListView{}, err
 	}
 	release, err := s.serializeWithAllowList(ctx, projectID, OperationAllowList, true)

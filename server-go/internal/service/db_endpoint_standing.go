@@ -37,9 +37,25 @@ func (s *DBEndpointService) deleteReaderService(ctx context.Context, inst *domai
 
 // portStanding is the one answer to whose standing counts for a project's public port: that of its organisation's owner,
 // as for the suspension that closes the port and the release that opens it. The account that made the project does not
-// count: its suspension closes no port in somebody else's organisation, and its release would open none.
+// count: its suspension closes no port in somebody else's organisation, and its release would open none. A platform admin
+// gets the same answer as everybody: an admin may work on the project, but only the release opens its port (EXC-1564).
 func (s *DBEndpointService) portStanding(ctx context.Context, projectID string) error {
+	return s.orgGuard.CheckServingFresh(ctx, projectID)
+}
+
+// mayChangePort lets a platform admin also change the settings of a closed port; they are kept for the release.
+func (s *DBEndpointService) mayChangePort(ctx context.Context, projectID string) error {
 	return s.orgGuard.CheckServingFreshUnlessAdmin(ctx, projectID)
+}
+
+// publishUnlessSuspended brings the project's public Services back and says whether its port is open. A suspended
+// owner's port stays closed, which is no failure of the caller: the release opens it as it is recorded by then.
+func publishUnlessSuspended(ctx context.Context, endpoints PublicEndpointReconciler, inst *domain.DatabaseInstance) (open bool, err error) {
+	err = endpoints.Publish(ctx, inst)
+	if errors.Is(err, orgguard.ErrOrgSuspended) {
+		return false, endpoints.Withdraw(ctx, inst)
+	}
+	return err == nil, err
 }
 
 // closeIfSuspended asks for the owner's standing again once a port was written, and closes it if that changed

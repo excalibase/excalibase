@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -176,6 +177,11 @@ func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.Da
 	}
 	if domain.ReplicasOf(int64(copies)) == 0 {
 		return r.withdrawReader(ctx, inst)
+	}
+	if err := r.inner.portStanding(ctx, inst.ProjectID); errors.Is(err, orgguard.ErrOrgSuspended) {
+		return nil // closed until the release, which finds the replicas there are by then
+	} else if err != nil {
+		return err
 	}
 	return r.republishReader(ctx, inst)
 }

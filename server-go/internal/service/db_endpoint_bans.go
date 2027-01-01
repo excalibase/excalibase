@@ -131,7 +131,7 @@ func (s *DBEndpointService) AddBan(ctx context.Context, projectID string, ban do
 	if s.datapath != config.DBEdgeDatapathCilium {
 		return DBBansView{}, ErrDBBanDatapath
 	}
-	if err := s.portStanding(ctx, projectID); err != nil {
+	if err := s.mayChangePort(ctx, projectID); err != nil {
 		return DBBansView{}, err
 	}
 	release, err := s.claimBans(ctx, projectID)
@@ -180,7 +180,7 @@ func (s *DBEndpointService) RemoveBan(ctx context.Context, projectID, cidr strin
 	if !s.guardOn(ctx) {
 		return DBBansView{}, ErrDBGuardOff
 	}
-	if err := s.portStanding(ctx, projectID); err != nil {
+	if err := s.mayChangePort(ctx, projectID); err != nil {
 		return DBBansView{}, err
 	}
 	release, err := s.claimBans(ctx, projectID)
