@@ -13,8 +13,6 @@ DENO_RUNTIME_IMAGE=excalibase/deno-runtime@sha256:<digest>   # pinned; a tag lik
 DENO_RUNTIME_SECRET=<a long random value>                    # shared by provisioning and the runtimes
 ```
 
-Releases 1.10.0 and 1.10.1 also need `FEATURE_FUNCTIONRUNTIMEDOCKER=true`.
-
 It needs app hosting on (`APP_HOSTING`) and gVisor (`runsc`) registered with the container engine
 (`APP_SANDBOX_RUNTIME` is `runsc`, the default). Without gVisor, functions answer 503 and nothing
 is started: tenant code never runs on the host's kernel, and there is no opt-out.

@@ -1,12 +1,12 @@
-# Network metering (FEATURE_NETMETER)
+# Network metering
 
 EXC-844. The platform measures how many bytes each customer app receives and
-sends, once a minute, so abuse can be told from behaviour instead of from what
-an app is called. This stage only measures and stores. It never stops, limits
-or flags an app, and nothing reads the numbers except the admin console's
-"top egress" card.
+sends, once a minute, for the plan's monthly egress allowance ([egress-cap.md](egress-cap.md))
+and for usage views. The meter itself only measures and stores. It never stops or limits an app.
 
-Off by default. Turn it on with `FEATURE_NETMETER=true`.
+It has no switch. On Kubernetes it runs once the chart's `netmeter.enabled` has given the platform the rights and
+the kubelet's CA (see below), and on a single host when it can read the Docker engine's stats; where it cannot,
+the server logs `net meter: ... off` at start.
 
 ## What is stored
 
@@ -19,10 +19,6 @@ Rows are removed by whole hours: minutes go once the hour that holds them is
 more than 48 hours old, hourly rows after 32 days. A finished hour is rolled up
 once and never rebuilt, so the hour at the edge of the window keeps its full
 figures.
-
-Both tables also carry the owner id and tier the project had when the minute was
-taken (added with behaviour review, empty on older rows), so [behaviour
-review](behaviour-review.md) can attribute the history after the project is gone.
 
 No IP address, DNS name or payload is read or stored; only byte counts. The
 tables reference no app, project or user, so the history outlives a deleted app.
@@ -74,11 +70,6 @@ proxy; no flag is needed. A container
 whose engine reports no network counters, or zero in both directions, is
 recorded as not measured, never as zero: a rootless Podman network may report
 nothing, and a running container that has really moved no byte at all is not a
-case worth a number. Real Podman is still to be confirmed on a node. While the
-meter is running, the admin console's top-egress card reads these samples
-instead of `container_metrics`; if the flag is on but the meter did not start,
-the card keeps reading `container_metrics`.
+case worth a number.
 
-## Not done yet
-
-Signals, the review list and the egress cap are later steps of EXC-844.
+What reads the numbers: the [monthly egress cap](egress-cap.md).

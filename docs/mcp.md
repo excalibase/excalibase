@@ -6,12 +6,11 @@ read the schema, run SQL and migrations, generate types, set API permissions, de
 functions and apps, and read logs (ADR 0037, decision 6).
 
 MCP, `GET /api/schema/{projectId}/query`, the AI activity feed and the
-deploy-by-image and CI tools are always on (the `FEATURE_MCP` and
-`FEATURE_PIPELINE` switches were removed in EXC-902).
+deploy-by-image and CI tools are always on (they have no switch).
 
 ## Authentication
 
-Send a personal access token in `Authorization: Bearer <token>`; with `FEATURE_ACCESSKEYS` on, that is an access key,
+Send a personal access token in `Authorization: Bearer <token>`; that can also be an access key,
 `Bearer <accessKeyId>.<secretAccessKey>` (OPERATOR.md, section 1.1). Sign-in sessions,
 cookies, service tokens and service account keys are refused. Studio's "Connect your AI tool" page mints a
 token bound to one project.
@@ -30,8 +29,8 @@ a refused connection's reason from the user.
 ## How a tool is authorized
 
 A tool is an in-process request through the same API routes Studio calls, carrying
-the caller's token (narrowed as above). The caller's access (the org role, or the access
-policies once `FEATURE_IAMENFORCE` is on; see [docs/iam.md](iam.md)), project access, token
+the caller's token (narrowed as above). The caller's access (the access
+policies; see [docs/iam.md](iam.md)), project access, token
 scopes and the route authorization table apply unchanged: a viewer cannot apply a migration
 through MCP any more than through Studio. Every call is audited with the tool name,
 the token, the project and the outcome; arguments (SQL, secrets) are not kept, and
@@ -41,8 +40,7 @@ input schema is refused before it runs and is not audited.
 MCP never creates or deletes a project container (it can list them and add a database to one), and never offers members and roles, tiers, changes to sign-in
 providers (it can read sign-in settings and providers, never their secrets), backups and restores, credential reads or rotation, or token minting.
 `create_publishable_key` makes only publishable SDK keys, which ship inside client
-apps and grant what the anon role grants. The one exception to "no token minting" is `FEATURE_IAM`, which is
-off in production: with it on, `create_service_account_key` makes a service account's key (below).
+apps and grant what the anon role grants. The one exception to "no token minting" is `create_service_account_key`, which makes a service account's key (below).
 
 ## Destructive tools ask twice
 
@@ -63,8 +61,7 @@ left alone for its owner. Each user may hold 30 waiting tokens (10,000 in all); 
 first call says `confirmation: requested`, the second `confirmed`; Studio's AI activity shows the first
 as "Waiting for confirmation".
 
-The confirmation is always on (the `FEATURE_MCPCONFIRM` switch was removed in
-EXC-902). The call still has to pass the route's own authorization
+The confirmation is always on (it has no switch). The call still has to pass the route's own authorization
 (Developer, and the token's write scope) on the call that deletes.
 
 Not covered: `execute_sql` and `apply_migration` (a statement can drop a table; telling a destructive
@@ -78,9 +75,9 @@ back (`remove_cors_origin`, `remove_app_domain`, `remove_site_domain`, `remove_s
 writes. The first call changes nothing and returns `confirmationRequired`, `wouldDo` and a `confirmationToken` for
 that project and number of copies.
 
-## Policies and service accounts (`FEATURE_IAM`)
+## Policies and service accounts
 
-`FEATURE_IAM` is off in production. While it is off, none of the tools below is offered. With it on, a connection
+A connection
 that is not read-only and not limited to one project has 16 tools for an org's access policies and service
 accounts: five for policies (`list_iam_policies`, `get_iam_policy`, `create_iam_policy`, `edit_iam_policy`,
 `delete_iam_policy`) and eleven for service accounts, their keys and their policies. They need Admin on the org.
@@ -118,7 +115,7 @@ nothing is claimed either way. The tool needs a Developer and a write-capable to
 connection is not offered it. It works on Postgres and MySQL projects.
 
 An `UPDATE` or `DELETE` that nothing narrows (no `WHERE`, or one with no equality or `IN` list) is flagged `bulk_write_locks_rows`: it holds its
-locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on, an `UPDATE` the backfill helper accepts also carries
+locks until it has gone through the whole table. An `UPDATE` the backfill helper accepts also carries
 `backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
 runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
 agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
@@ -134,8 +131,8 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 
 | Tool | Route |
 |---|---|
-| `list_projects` | `GET /api/provision/`; with `FEATURE_MULTI_DATABASE` on it also reads `GET /api/projects`, and a project that holds two or more databases lists each with its `database` name and `container`, plus a `note` telling the agent to confirm the name before any write |
-| `get_project_info` | `GET /api/projects/{id}/info/`, `GET /api/projects/{id}/sdk-keys/`; also returns `restApi`, the REST surface below, and `endUserAuth`, the sign-in guide: it adds provider sign-in, emailed link or code, guest sign-in and account self-service while `FEATURE_AUTHOAUTH`, `FEATURE_AUTHOTP`, `FEATURE_AUTHGUEST` and `FEATURE_AUTHUSER` are on, and states that the token's `sub` is the account id (`email` carries the address); at two or more databases in the project it also names the `database` and `container` and carries the same `note` |
+| `list_projects` | `GET /api/provision/`; it also reads `GET /api/projects`, and a project that holds two or more databases lists each with its `database` name and `container`, plus a `note` telling the agent to confirm the name before any write |
+| `get_project_info` | `GET /api/projects/{id}/info/`, `GET /api/projects/{id}/sdk-keys/`; also returns `restApi`, the REST surface below, and `endUserAuth`, the sign-in guide: it adds provider sign-in, emailed link or code, guest sign-in and account self-service and states that the token's `sub` is the account id (`email` carries the address); at two or more databases in the project it also names the `database` and `container` and carries the same `note` |
 | `create_publishable_key` | `POST /api/projects/{id}/sdk-keys/` (publishable only) |
 | `list_tables` | `GET /api/schema/{id}/tables` |
 | `describe_table` | `GET /api/schema/{id}/tables/{t}/columns`, `.../indexes`, `GET /api/schema/{id}/relationships` |
@@ -147,30 +144,30 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `list_permissions` / `set_permission` | `GET /api/provision/{id}/permissions/`, `PUT`/`DELETE .../permissions/tables/{t}/roles/{r}/{op}`; counting rows needs `allowAggregations` |
 | `list_functions` / `deploy_function` / `set_function_secret` | `GET`/`POST /api/projects/{id}/functions/`, `POST .../functions/secrets` |
 | `list_shared_variables` / `set_shared_variable` / `delete_shared_variable` | `GET /api/projects/{id}/shared-variables/` (names only: a value is dropped before it reaches the tool), `PUT`/`DELETE .../shared-variables/{name}`; an app uses one with `${{ shared.NAME }}`, see [shared-variables.md](shared-variables.md); `set_shared_variable` takes the value through the conversation, so Studio is the place for a real secret |
-| `list_apps` / `deploy_app` / `get_deploy_status` | `GET /api/projects/{id}/apps/` (+ `.../apps/{app}/deploys?limit=1` to report `NOT_DEPLOYED`); `POST .../apps/{app}/deploy` (a private-registry image needs its credential saved in Studio: a refusal names the registry and where to add it; where the pipeline flag is off, the image is stored with `PATCH` and the app deployed bodyless) with `{image, commitSha}` or empty to run the app's own image, pinned to its digest either way when the registry is public (the result's `unpinned` says when it is not); `GET .../apps/{app}/` + `.../deploys` or `.../deploys/{deployId}`; `state` is "rolling out" during a rollout and "succeeded" only once the app URL answers an HTTP probe (3 s), else "running, URL not answering yet" with the reason |
+| `list_apps` / `deploy_app` / `get_deploy_status` | `GET /api/projects/{id}/apps/` (+ `.../apps/{app}/deploys?limit=1` to report `NOT_DEPLOYED`); `POST .../apps/{app}/deploy` (a private-registry image needs its credential saved in Studio: a refusal names the registry and where to add it) with `{image, commitSha}` or empty to run the app's own image, pinned to its digest either way when the registry is public (the result's `unpinned` says when it is not); `GET .../apps/{app}/` + `.../deploys` or `.../deploys/{deployId}`; `state` is "rolling out" during a rollout and "succeeded" only once the app URL answers an HTTP probe (3 s), else "running, URL not answering yet" with the reason |
 | `create_app` | `POST /api/projects/{id}/apps/` (Studio's plan limits apply). The app's own origin is allowed by its first deploy, and deleting the app removes it ([project-cors.md](project-cors.md)) |
-| `promote_read_replica` | (dark behind FEATURE_READREPLICAS) `GET /api/provision/{id}/replicas/` to describe the replica and its lag, then `POST .../replicas/{replica}/promote`, which answers `202` with the state and a poll hint; admin role; one way; asks twice (see above) |
-| `get_read_replica_promotion` | (dark behind FEATURE_READREPLICAS) `GET .../replicas/{replica}/promotion`: pending, running, done, or failed with a message; read-only |
-| `list_project_containers` | (dark behind FEATURE_PROJECTCONTAINERS) `GET /api/projects`: every project container of the caller's orgs; refused on a connection limited to one project, because the route lists the whole org; read-only |
-| `list_project_services` | (dark behind FEATURE_PROJECTCONTAINERS) `GET /api/projects/{prj}/services`: the container's databases, apps and sites with kind, id, name and status; read-only |
-| `add_project_database` | (dark behind FEATURE_PROJECTCONTAINERS) `POST /api/projects/{prj}/databases` with `Prefer: respond-async`: owner or admin of the org only (the route decides; the tool is not offered to a read-only connection and refuses a connection limited to one project before calling); answers at once with the database provisioning and a hint to poll `list_project_services`; the owner password is dropped from the answer, never sent to a model |
+| `promote_read_replica` | `GET /api/provision/{id}/replicas/` to describe the replica and its lag, then `POST .../replicas/{replica}/promote`, which answers `202` with the state and a poll hint; admin role; one way; asks twice (see above) |
+| `get_read_replica_promotion` | `GET .../replicas/{replica}/promotion`: pending, running, done, or failed with a message; read-only |
+| `list_project_containers` | `GET /api/projects`: every project container of the caller's orgs; refused on a connection limited to one project, because the route lists the whole org; read-only |
+| `list_project_services` | `GET /api/projects/{prj}/services`: the container's databases, apps and sites with kind, id, name and status; read-only |
+| `add_project_database` | `POST /api/projects/{prj}/databases` with `Prefer: respond-async`: owner or admin of the org only (the route decides; the tool is not offered to a read-only connection and refuses a connection limited to one project before calling); answers at once with the database provisioning and a hint to poll `list_project_services`; the owner password is dropped from the answer, never sent to a model |
 | `update_app` / `delete_app` | `GET` then `PATCH /api/projects/{id}/apps/{app}/` at the version read (`If-Match`; env is merged by name, secrets kept as stored); `PUT /api/projects/{id}/app-network/` for the private-network switch (admin); `DELETE .../apps/{app}/` removes only that app and its CORS origin; an app with a disk is refused; asks twice (see above). An app's disk has no backup and lives on one server |
 | `test_auth_flow` | `GET /api/projects/{id}/info/`, then one register or password sign-in against the project's own auth API with a test account the caller gives; reports status, outcome and the userId and role claims, never the password or a token; with `origin` the CORS preflight is checked first |
 | `get_logs` | Offered only to a write-capable connection: logs can hold what an app printed or a statement's values, so the API refuses a read-only token and a read-only connection does not list the tool. database: `GET /api/provision/{id}/logs` (optional `query`, and `since` 1h/6h/24h/7d); app: `.../apps/{a}/logs`; function: `.../functions/{f}/logs`. A log backend that does not answer gives "not available", never its address |
 | `get_slow_queries` | `GET /api/provision/{id}/slow-queries/?sort=total\|mean&limit=N`: the project's own normalized statements. Reset and turning statistics on stay in Studio |
-| `get_running_queries` | `GET /api/provision/{id}/activity/`: the project's own sessions (running first, 200 at most with the total), what each waits for, and who blocks whom; statement text is normalized and only shown when query statistics hold it; PostgreSQL only, MySQL is not covered; offered only while `FEATURE_QUERYACTIVITY` is on. Cancelling a statement stays in Studio, never over MCP |
-| `start_backfill` | `POST /api/schema/{id}/backfills`: run one UPDATE over a big table in primary-key batches (each batch commits alone, a busy lock is waited out, the run can be stopped and continued); offered only while `FEATURE_BACKFILL` is on |
-| `list_backfills` | `GET /api/schema/{id}/backfills[/{job}]`: status, rows done and progress; offered only while `FEATURE_BACKFILL` is on |
-| `stop_backfill` | `POST /api/schema/{id}/backfills/{job}/stop`: stop after the current batch; offered only while `FEATURE_BACKFILL` is on |
-| `continue_backfill` | `POST /api/schema/{id}/backfills/{job}/continue`: run a stopped or failed backfill from its last committed batch; offered only while `FEATURE_BACKFILL` is on |
+| `get_running_queries` | `GET /api/provision/{id}/activity/`: the project's own sessions (running first, 200 at most with the total), what each waits for, and who blocks whom; statement text is normalized and only shown when query statistics hold it; PostgreSQL only, MySQL is not covered. Cancelling a statement stays in Studio, never over MCP |
+| `start_backfill` | `POST /api/schema/{id}/backfills`: run one UPDATE over a big table in primary-key batches (each batch commits alone, a busy lock is waited out, the run can be stopped and continued) |
+| `list_backfills` | `GET /api/schema/{id}/backfills[/{job}]`: status, rows done and progress |
+| `stop_backfill` | `POST /api/schema/{id}/backfills/{job}/stop`: stop after the current batch |
+| `continue_backfill` | `POST /api/schema/{id}/backfills/{job}/continue`: run a stopped or failed backfill from its last committed batch |
 | `get_request_metrics` | `GET /api/provision/{id}/requests?range=`: request, error and latency charts |
 | `get_metrics` | `GET .../metrics/current` and, with `history`, `.../metrics/history?limit=N`; on a single host also `GET /api/projects/{id}/containers/metrics` (the project's own containers on a single host: state, health, CPU, memory, network; samples over `container_range`). A platform that does not report them leaves a `containersNote` and the database answer whole. A project with no database (409 or 404 from the database route) still gets its containers, with a `databaseNote` |
 | `list_alerts` | `GET /api/alerts/project/{id}/` |
 | `get_database_info` | `GET /api/provision/{id}/cluster`: disk, size, plan, settings (Postgres and MySQL on Kubernetes; a single host is refused) |
 | `get_db_endpoint` | `GET /api/projects/{id}/db-endpoint/`: host, port, CA and one connection string (`connectionString`, `<password>` in place of the password), none while the public port is closed; a verifying string names `<projectId>-ca.crt`, where `caCertificate` is to be saved; opening the port stays in Studio |
-| `get_db_read_address` | `GET /api/projects/{id}/db-read-address/`; offered only while `FEATURE_DBREADADDRESS` is on |
-| `get_db_bans` | `GET /api/projects/{id}/db-endpoint/bans/`; the addresses blocked at the public database port; offered only while `FEATURE_DBGUARD` is on; blocking and lifting stay in Studio |
-| `get_auth_settings` | `GET .../auth-settings/`, plus `.../auth-providers/` while `FEATURE_AUTHOAUTH` is on: how end users may sign in; secrets never; every write stays in Studio |
+| `get_db_read_address` | `GET /api/projects/{id}/db-read-address/` |
+| `get_db_bans` | `GET /api/projects/{id}/db-endpoint/bans/`; the addresses blocked at the public database port; offered only on a Kubernetes install that sets `DB_EDGE_DATAPATH=cilium`; blocking and lifting stay in Studio |
+| `get_auth_settings` | `GET .../auth-settings/`, plus `.../auth-providers/`: how end users may sign in; secrets never; every write stays in Studio |
 | `test_api_request` | `GET /api/projects/{id}/info/`, then one request to the project's own data API (below) |
 | `get_dockerfile_template` | none: Dockerfiles for node, nextjs, vite, python, go, java |
 | `list_sites` / `create_site` / `delete_site` | `GET`/`POST /api/projects/{id}/sites/`, `DELETE .../sites/{site}/`. Sites serve built files from the CDN (ADR 0043); the site's origin joins the project's CORS list on its first deploy |
@@ -180,14 +177,14 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `list_site_domains` / `add_site_domain` / `check_site_domain` / `remove_site_domain` | `GET`/`POST .../sites/{site}/domains`, `POST .../sites/{site}/domains/{domain}/refresh`, `DELETE .../sites/{site}/domains/{domain}`. Adding only claims the name and answers the DNS records to add: a CNAME to the zone's target and a TXT record at `_excalibase-challenge.<host>` proving control (plus Cloudflare's TXT records with `txt` validation). The first check that sees the TXT record creates the domain on the user-content zone through Cloudflare for SaaS; it serves once Cloudflare reports it and its certificate active. Serving domains are checked again hourly and taken off when the TXT record, the CNAME or the certificate is gone. Adds and removes are limited to 6 an hour per project, and the zone holds at most `SITES_MAX_ZONE_HOSTNAMES` (default 90). The zone itself (fallback origin, routes) is never reachable through MCP |
 | `connect_site_repo` / `list_site_builds` | `PUT .../sites/{site}/git` (left without `build_env`, the current build variables are read with `GET .../sites/{site}/git` and kept); refused for want of a GitHub sign-in, it tells the user to sign in from the site in Studio (the sign-in is bound to the browser that starts it, so MCP never starts one). `GET .../sites/{site}/builds`, or `.../builds/{build}` with the log (Developer and above). Git builds (EXC-354) are behind `SITES_GIT_BUILDS_ENABLED`; off, both answer not available and point to `deploy_site` or CI; single-host answers why |
 | `disconnect_site_repo` / `rebuild_site` / `list_site_build_secrets` | `DELETE .../sites/{site}/git` (stops git builds, cancels queued builds, removes previews); `POST .../sites/{site}/builds` queues a build of the branch head (counts toward deploys per hour; the answer shows state and commit, not settings or log); `GET .../sites/build-secrets` lists secret names and whether builds read them, never values. Developer and above; same flag and single-host answers as the git tools above |
-| `list_app_previews` / `set_app_preview_mode` / `remove_app_preview` | `GET .../apps/{app}/previews` (the previews with link, status, commit and expiry, the mode, and how many of the plan's previews the project uses; never the preview variables), `PUT .../apps/{app}/previews/mode` with `{"mode":"off"|"pull-requests"}` (Developer and above), `DELETE .../apps/{app}/previews/{preview}` (Developer and above; 409 while it is already being removed). Only while `FEATURE_APPPREVIEWS` is on. A pull request from a fork never gets a preview. Opt-ins, preview variables and secrets have no tool: they are an Admin's choice in Studio. See `docs/app-previews.md` |
+| `list_app_previews` / `set_app_preview_mode` / `remove_app_preview` | `GET .../apps/{app}/previews` (the previews with link, status, commit and expiry, the mode, and how many of the plan's previews the project uses; never the preview variables), `PUT .../apps/{app}/previews/mode` with `{"mode":"off"|"pull-requests"}` (Developer and above), `DELETE .../apps/{app}/previews/{preview}` (Developer and above; 409 while it is already being removed). A pull request from a fork never gets a preview. Opt-ins, preview variables and secrets have no tool: they are an Admin's choice in Studio. See `docs/app-previews.md` |
 | `set_app_secret` | `PUT .../apps/{app}/secrets/{name}` with `{"value"}`: stored in the project's vault, the variable points at it, the app reads it after its next deploy. No tool returns a value and the answer never echoes it, but an image that prints its environment can write it to the app's logs. The value passes through the conversation, so the description asks for Studio first. It reads the app first: a secret of that name is replaced (`replaced: true`), a literal or database-reference variable of that name is refused until `update_app` removes it. That guard stops accidents, not a misled agent: `update_app set_env` replaces a variable in one call. A reconnect of the same repository with `connect_app_repo` keeps the root directory, Dockerfile path and build arguments the call leaves out (`""` keeps, `"."` clears, `{}` clears the arguments); a different repository starts clean |
 | `redeploy_app` | `POST .../apps/{app}/deploys/{deploy}/redeploy`: rolls an earlier deploy's frozen config out as a new deploy; the answer shows state and image, not the spec |
 | `list_app_domains` / `add_app_domain` / `verify_app_domain` / `remove_app_domain` | `.../apps/{app}/domains/`: the CNAME target to add, then a check that routes the domain once it points at the app. Mounted only where `APP_DOMAIN_ISSUER` is set; otherwise the tools say so |
-| `connect_app_repo` / `disconnect_app_repo` / `rebuild_app` / `list_app_builds` | `.../apps/{app}/git` and `.../builds`, `disconnect_app_repo` always (the route stays open with the flag off so a connection can be removed); the rest only while `FEATURE_APPGITBUILDS` is on. Build arguments are named, never echoed (their values can appear in build logs); the GitHub sign-in starts in Studio, never through MCP. Developer and above to change, build log Developer and above |
+| `connect_app_repo` / `disconnect_app_repo` / `rebuild_app` / `list_app_builds` | `.../apps/{app}/git` and `.../builds`, `disconnect_app_repo` always (the route stays open without the git build settings so a connection can be removed); the rest only where the install gives the git build settings (`APP_REGISTRY_HOST`, `APP_REGISTRY_TOKEN_KEY_FILE`, and on Kubernetes `APP_REGISTRY_URL`). Build arguments are named, never echoed (their values can appear in build logs); the GitHub sign-in starts in Studio, never through MCP. Developer and above to change, build log Developer and above |
 | `revoke_publishable_key` | `GET .../sdk-keys/` to find the key, then `DELETE .../sdk-keys/{id}`; refuses any key that is not a listed publishable one, so a secret key is only ever revoked in Studio; asks twice (see above) |
 | `list_templates` | `GET .../app-templates/`: id, summary, apps, and the fit against the project's plan with refusals. Deploying one is not a tool, because its answer carries generated credentials readable once |
-| `invoke_function` | Only while `FEATURE_FUNCTIONINVOKE` is on (off by default). `POST .../functions/{fn}/invoke`: one real run with an optional JSON body and no Authorization or Cookie header; returns the function's own status and text answer (shortened at 64 KiB on a character boundary). The flag is not a safeguard: code deployed with `deploy_function` can already read the project's function secrets and `EXCALIBASE_DB_URL` from its environment and return them through its error text or `get_logs`, so anyone who may deploy a function can read them; the flag only removes one convenient way of running that code. Paced like the probes (10 at once, then one every 2 seconds). A platform refusal is an error |
+| `invoke_function` | `POST .../functions/{fn}/invoke`: one real run with an optional JSON body and no Authorization or Cookie header; returns the function's own status and text answer (shortened at 64 KiB on a character boundary). Anyone who may deploy a function can already read the project's function secrets and `EXCALIBASE_DB_URL` from its environment through the function's error text or `get_logs`; this tool is only a convenient way of running that code. Paced like the probes (10 at once, then one every 2 seconds). A platform refusal is an error |
 | `list_function_secrets` / `delete_function_secret` | `GET .../functions/secrets` (names only) and `DELETE .../functions/secrets/{key}`; the platform redeploys the functions but logs a failed redeploy without reporting it, so the answer also reads `.../functions/runtime/status` and warns when the runtime is not healthy. Setting one is `set_function_secret`. No secret-listing tool returns a value; deployed function code can read them (see `invoke_function`) |
 | `list_storage_buckets` / `list_storage_objects` / `create_storage_bucket` / `set_bucket_access` | `GET/POST .../storage/buckets`, `GET .../storage/buckets/{bucket}/objects` (key, size, type; names are data), and `PUT .../buckets/{bucket}/access`. Buckets are created private. `set_bucket_access` refuses the `anon` and `guest` roles in any case or with spaces (a publishable key or a visitor would reach private files) and notes that a rule for `authenticated`, a scope and not a role, grants nobody and an empty rule set (it would remove all access); `own` is the folder `<userId>/`. Making a bucket public, uploads, downloads, deleting files and dropping a bucket stay in Studio |
 | `get_ci_snippet` | `kind: app` (default): `GET .../apps/{app}/` for the app's image; renders the same GitHub Actions, GitLab CI, Jenkins or curl pipeline as Studio's pipeline page. `kind: site`: `GET .../sites/{site}/` when a site is named; the pipeline runs `npm ci` and `npm run build` in `context`, packs `output` (default `dist`) with `tar czf` and uploads it with one curl using the `EXCALIBASE_DEPLOY_TOKEN` CI secret: the site's deploy token, made by a Developer in Studio under the site's Deploy tokens and able to deploy only that site (EXC-620). MCP's own `deploy_site` keeps using the caller's personal access token |
@@ -267,4 +264,4 @@ own tokens can be revoked from the list; another member's token id is never show
 
 ## More than one database per project (EXC-946)
 
-With `FEATURE_MULTI_DATABASE` on, a project may hold several databases and every data tool takes the id of one of them, with no default. At two or more databases `list_projects` and `get_project_info` put the database's name beside its id, and the descriptions of `execute_sql`, `apply_migration`, `start_backfill` and `list_projects` tell the agent to confirm the name before a write. `execute_sql` and `apply_migration` answers echo `database` and `container` too, but that comes after the write; the check belongs before it. With one database, or the flag off, nothing changes and no extra read is made. `add_project_database` takes an optional `name` for the database: the first database leaves it out, every later one needs one, unique in the project. A Postgres add names its `postgres_version` (the platform chooses none); a MySQL add names none. It says, on a single host, that the databases of one project share one network (each still needs its own login); Kubernetes fences them.
+A project may hold several databases and every data tool takes the id of one of them, with no default. At two or more databases `list_projects` and `get_project_info` put the database's name beside its id, and the descriptions of `execute_sql`, `apply_migration`, `start_backfill` and `list_projects` tell the agent to confirm the name before a write. `execute_sql` and `apply_migration` answers echo `database` and `container` too, but that comes after the write; the check belongs before it. With one database nothing changes and no extra read is made. `add_project_database` takes an optional `name` for the database: the first database leaves it out, every later one needs one, unique in the project. A Postgres add names its `postgres_version` (the platform chooses none); a MySQL add names none. It says, on a single host, that the databases of one project share one network (each still needs its own login); Kubernetes fences them.

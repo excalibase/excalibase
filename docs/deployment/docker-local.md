@@ -589,7 +589,6 @@ this host (EXC-671). Off by default; in `.env`:
 
 ```bash
 SITES_GIT_BUILDS_ENABLED=true
-FEATURE_SINGLEHOSTBUILDS=true
 BUILD_EGRESS_EXTRA_DENY_CIDRS=...  # required: this host's public addresses, IPv4 CIDRs
 SITES_GITHUB_APP_ID=...            # your GitHub App, as on Kubernetes
 SITES_GITHUB_APP_SLUG=...
@@ -607,7 +606,7 @@ event for builds. Branch and pull request previews (EXC-660) also need
 commit), **Commit statuses: write** (to post the preview's result on the
 commit) and the **Pull request** event. An App set up before previews must
 add these, and each installation must accept the new permissions on GitHub
-before previews work there. Previews of apps (`FEATURE_APPPREVIEWS`, [docs/app-previews.md](../app-previews.md)) need the same grants.
+before previews work there. Previews of apps ([docs/app-previews.md](../app-previews.md)) need the same grants.
 
 Each build is a short chain of containers (`excalibase-build-<id>-*`): clone,
 then install and build, then pack the output, which provisioning deploys the
@@ -643,17 +642,9 @@ the firewall rule under Host isolation; on Podman, the same for `podman+`.
 
 An app can be built from a GitHub repository on this host, as a site is, and
 its image pushed to the [registry of built images](#registry-of-built-images)
-(EXC-677). Off by default. It needs Apps (`--apps`), the registry
-(`--app-registry`), [git builds of sites](#git-builds-of-sites) switched on
-on this host, and in `.env`:
-
-```bash
-FEATURE_APPGITBUILDS=true
-```
-
-With the flag on and no registry, provisioning logs `WARN: appgitbuilds is on
-but this single host has no registry of built images` and builds sites as
-before.
+(EXC-677). It has no switch of its own: it is offered once Apps (`--apps`), the registry
+(`--app-registry`) and [git builds of sites](#git-builds-of-sites) are set up on
+this host. Without the registry it is not offered and sites build as before.
 
 **Running the built image.** The deploy a build asks for runs it. The engine
 never pulls from the registry, which only provisioning reaches: provisioning
@@ -990,12 +981,11 @@ Verify: a new line is found by the project's Logs page, and after about 15 minut
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `HOST_LOGS_LOKI_URL` | unset (`http://loki:3100` with `--host-logs`) | store and search project logs in the bundled Loki; unset, nothing is shipped. An install made before EXC-902 that sets `FEATURE_HOSTLOGS=true` must add this line, since the old switch is ignored |
+| `HOST_LOGS_LOKI_URL` | unset (`http://loki:3100` with `--host-logs`) | store and search project logs in the bundled Loki; unset, nothing is shipped. |
 | `COMPOSE_PROFILES` | unset (`hostlogs` with `--host-logs`) | starts the `loki` service |
 | `HOST_LOGS_DAILY_MB` | `64` | stored log text per UTC day for a plan not named below |
 | `HOST_LOGS_DAILY_MB_FREE`, `_STANDARD`, `_ENTERPRISE` | `64`, `256`, `1024` | each plan's daily budget |
 | `HOST_LOGS_MIN_FREE_PERCENT` | `10` | shipping pauses below this share of the disk free (1-50) |
-| `FEATURE_LOGDELETION` | unset | delete a project's stored lines from Loki when the project is deleted (Loki removes them within a day) |
 | `LOG_RETENTION` | `168h` | how long lines are kept (whole hours, at least 24h) |
 | `LOG_RETENTION_FREE`, `_STANDARD`, `_ENTERPRISE` | `24h`, `168h`, `168h` | how long each plan's lines are kept, instead of `LOG_RETENTION` |
 
@@ -1005,31 +995,23 @@ Verify: a new line is found by the project's Logs page, and after about 15 minut
 ./init.sh --domain example.com --admin-email <your-email> --auth-hooks
 ```
 
-Turns on `FEATURE_AUTHHOOKS`: a project Admin points sign-up and sign-in at
+Offers end-user auth hooks: a project Admin points sign-up and sign-in at
 their own HTTPS endpoint, called signed by the auth service. Hook calls never
 reach private ranges, but this host's public address is public, so it must be
 listed too. `init.sh` writes what the install's names resolve to plus the
 global addresses on the host's interfaces (`ip`; without it, a warning), and
-warns when a name resolves somewhere else (a CDN, proxy or NAT); the stack
-does not start with hooks on and the list empty, as the Helm chart refuses to
-install without `auth.hooks.extraDenyCIDRs`.
+warns when a name resolves somewhere else (a CDN, proxy or NAT); hooks are offered only with the list set, and a list that is set must be valid CIDRs, or the
+stack does not start (as the Helm chart refuses to
+install without `auth.hooks.extraDenyCIDRs`).
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_AUTHHOOKS` | unset (`true` with `--auth-hooks`) | end-user auth hooks |
 | `AUTH_HOOKS_DENY_CIDRS` | unset (the names' and interfaces' addresses with `--auth-hooks`) | the host's own public ranges, comma-separated CIDRs, refused to hook calls; behind NAT, add the public address |
 
 ## Request charts and slow queries
 
 A project's Requests and Slow queries pages (Monitoring) work on a single host
-as on Kubernetes (EXC-673), always on. Two more pages have a setting in `.env`:
-
-```bash
-FEATURE_QUERYACTIVITY=true    # Running queries: who waits, who blocks, plans, cancel (PostgreSQL only)
-FEATURE_BACKFILL=true         # Batched backfills: run an UPDATE over a big table in key-range batches
-```
-
-then `docker compose up -d`. Requests: graphql and auth count each project's
+as on Kubernetes (EXC-673), always on, and so are Running queries and batched backfills. Requests: graphql and auth count each project's
 calls on a second port bound only to an internal network, `excalibase-metrics`,
 that only provisioning, graphql and auth join; tenant containers cannot reach
 it. Provisioning reads the counts once a minute and keeps a row per project and
@@ -1064,24 +1046,14 @@ Database audit (pgaudit) is Kubernetes-only: `POST .../audit/enable` answers 409
 single host. On Kubernetes it restarts the database to preload the library (OPERATOR.md,
 "Database audit").
 
-| `.env` | Default | Meaning |
-|---|---|---|
-| `FEATURE_BACKFILL` | unset (off) | batched backfills of a table's rows, with progress, stop and resume, in Studio, the API and MCP |
-| `FEATURE_QUERYACTIVITY` | unset (off) | the Running queries page, plans and cancel for Postgres projects |
-
 ## MCP function invoke
 
-`FEATURE_FUNCTIONINVOKE=true` in `.env` offers the MCP tool `invoke_function`,
-which runs one edge function and returns its answer. It is off by default. It
-is not a safeguard: code deployed to a project's functions can already read that
+The MCP tool `invoke_function` runs one edge function and returns its answer.
+It adds no new access: code deployed to a project's functions can already read that
 project's function secrets and database URL and return them through its error
 text or logs, so anyone who may deploy a function (Developer and above) can read
-them. The setting only decides whether an AI tool gets this one way of running
+them. The tool only gives an AI tool this one way of running
 the code.
-
-| `.env` | Default | Meaning |
-|---|---|---|
-| `FEATURE_FUNCTIONINVOKE` | unset (off) | the MCP `invoke_function` tool |
 
 ## Refusals you may see
 
@@ -1095,8 +1067,8 @@ the code.
 - `preflight: ... is a known default` / `must be at least 32 hex characters` /
   `must all differ` — the stack does not start on a weak or reused secret.
   `docker compose logs preflight` names it.
-- `preflight: FEATURE_AUTHHOOKS needs AUTH_HOOKS_DENY_CIDRS` — auth hooks are on
-  and nothing keeps them off this host: list its public addresses.
+- `preflight: AUTH_HOOKS_DENY_CIDRS is set but names no address` or `must be comma-separated CIDRs` — the
+  list of this host's public addresses, which auth hooks must never reach, is empty or malformed.
 
 ## What works on a single host today
 
@@ -1110,13 +1082,13 @@ the code.
 | Containers (app hosting) | yes, with `--apps` (see Apps) |
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
 | Registry of built images | yes, with `--app-registry` (see Registry of built images) |
-| Git builds of apps | built, pushed to that registry and run, behind `FEATURE_APPGITBUILDS` (see Git builds of apps); on Podman built but not run |
+| Git builds of apps | built, pushed to that registry and run, with `--apps` and `--app-registry` (see Git builds of apps); on Podman built but not run |
 | Host and container monitoring, alerts | yes (the host's network counters need `--host-metrics`; see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
 | Request charts, slow queries | yes, always on (see Request charts and slow queries); not for DocumentDB slow queries |
-| Sites: upload deploys, and git builds with `FEATURE_SINGLEHOSTBUILDS` | where Cloudflare is configured (see Git builds of sites) |
+| Sites: upload deploys, and git builds with `SITES_GIT_BUILDS_ENABLED=true` | where Cloudflare is configured (see Git builds of sites) |
 | Realtime (Postgres projects) | yes: a watcher per project publishes changes over NATS; not for DocumentDB or MySQL projects |
-| Edge functions | no: the bundle ships no Deno runtime, and Studio, the API and MCP answer "functions are not available on this install" |
+| Edge functions | only with a function runtime image and secret of your own (see [single-host-functions.md](../single-host-functions.md)); without them Studio, the API and MCP answer "functions are not available on this install" |
 | High availability (3/5 copies) | no — one machine has one disk and one kernel (ADR 0038); a tier with more than one copy is refused. Use Kubernetes across nodes |
 
 ## Checking a change
