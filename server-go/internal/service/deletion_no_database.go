@@ -77,7 +77,7 @@ func (s *ProvisioningService) afterFailedRecord(ctx context.Context, projectID s
 	inst, err := foundProject(s.store, projectID)
 	switch {
 	case err != nil && !errors.Is(err, ErrProjectNotFound):
-		return fmt.Errorf("%w: %w", ErrDeletionStopFailed, cause)
+		return fmt.Errorf(wrappedPair, ErrDeletionStopFailed, cause)
 	case err == nil && bareDeletionRecorded(inst):
 		return s.giveBareDeletionBack(ctx, projectID, cause)
 	}

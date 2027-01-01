@@ -526,8 +526,18 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 // starts again; its apps stay paused until somebody starts them: the ones that ran are named (EXC-1373).
 // A deleted project gave its plan slot up, so restoring it needs a free one.
 func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID string) error {
-	return s.cancelDeletion(ctx, projectID, true)
+	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return err
+	}
+	err := s.cancelAccountsDeletion(ctx, projectID, true) // also one that is recorded and not scheduled yet
+	if errors.Is(err, ErrProjectOperationRunning) {
+		return errCancelWhileBusy
+	}
+	return err
 }
+
+// errCancelWhileBusy answers a cancel while something still holds the project, the stop of its delete above all.
+var errCancelWhileBusy = busyRefusal{"This project is still busy. Try to cancel the delete again in a few minutes"}
 
 // cancelDeletion is CancelDeletion, with the deletion protection it leaves the project with.
 func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID string, protect bool) error {

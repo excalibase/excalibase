@@ -164,11 +164,26 @@ func (s *ProvisioningService) CancelAccountsDeletionUnprotected(ctx context.Cont
 func (s *ProvisioningService) cancelAccountsDeletion(ctx context.Context, projectID string, protect bool) error {
 	inst, err := s.store.FindByProjectID(projectID)
 	if resumer, ok := s.deletionPauser.(deletionResumer); ok && err == nil && inst != nil && deletionRecorded(inst) {
-		_, err := resumer.StartResumeDroppingDeletion(ctx, projectID, nil)
-		return err
+		started, err := resumer.StartResumeDroppingDeletion(ctx, projectID, nil)
+		if err != nil || started {
+			return err
+		}
+		return s.cancelIfScheduledSince(ctx, projectID, protect)
 	}
 	if err == nil && inst != nil && bareDeletionRecorded(inst) {
-		return s.dropBareDeletion(ctx, projectID)
+		if err := s.dropBareDeletion(ctx, projectID); err != nil {
+			return err
+		}
+		return s.cancelIfScheduledSince(ctx, projectID, protect)
+	}
+	return s.cancelDeletion(ctx, projectID, protect)
+}
+
+// cancelIfScheduledSince cancels a deletion that was recorded when the cancel looked and scheduled before it had the lease.
+func (s *ProvisioningService) cancelIfScheduledSince(ctx context.Context, projectID string, protect bool) error {
+	inst, err := foundProject(s.store, projectID)
+	if err != nil || inst.Status != string(domain.StatusPendingDeletion) {
+		return err
 	}
 	return s.cancelDeletion(ctx, projectID, protect)
 }
