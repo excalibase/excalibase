@@ -419,7 +419,9 @@ func (s *Orgs) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, err
 	return nil, nil
 }
 func (s *Orgs) AddProjectMember(context.Context, *domain.ProjectMember) error { return nil }
-func (s *Orgs) RemoveProjectMember(context.Context, string, string) error     { return nil }
+func (s *Orgs) RemoveProjectMember(context.Context, string, storage.MemberChange) error {
+	return nil
+}
 func (s *Orgs) UpdateProjectMemberRole(context.Context, string, string, string, string) error {
 	return nil
 }
