@@ -30,32 +30,7 @@ func TestAFunctionThatFailsWhileItsProjectIsPausedSaysSo(t *testing.T) {
 		"paused, the function's own 500": {"PAUSED", "secure", "own", edgefn.InvokeResponse{Status: 500, Body: `{"error":"mine"}`}, 500, `{"error":"mine"}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(c.answer) }))
-			t.Cleanup(rt.Close)
-			v, priv := setupVaultWithSigningKey(t)
-			store := edgefn.NewFunctionStore(t.TempDir())
-			h := NewFunctionHandler(store, edgefn.NewSecretsStore(v), edgefn.NewRuntimeClient(rt.URL, ""),
-				&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{audTestProject: {ProjectID: audTestProject, OrgID: "default", Status: c.status}}}, nil, "")
-			h.SetVault(v)
-			open := false
-			for id, verify := range map[string]*bool{"secure": nil, "open": &open} {
-				if err := store.Save(&edgefn.Function{ProjectID: audTestProject, ID: id, Name: id, Active: true, VerifyJwt: verify, Files: []edgefn.File{{Path: testIndexTS, Content: testDefaultHandler}}}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			r := chi.NewRouter()
-			r.HandleFunc(testPublicInvokeRoute, h.PublicInvoke)
-			r.Post("/studio/{projectId}/{fnId}", h.Invoke)
-			url := "/functions/v1/" + audTestProject + "/" + c.fn
-			if c.fn == "studio" {
-				url = "/studio/" + audTestProject + "/secure"
-			}
-			req := httptest.NewRequest("POST", url, nil)
-			if c.token == "own" {
-				claims := baseAudClaims()
-				claims["aud"] = []string{audTestCorrect}
-				req.Header.Set("Authorization", sharedBearerPrefix+signES256(t, priv, claims))
-			}
+			r, req := pausedProjectCall(t, c.status, c.fn, c.token, c.answer)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			body := w.Body.String()
@@ -64,6 +39,38 @@ func TestAFunctionThatFailsWhileItsProjectIsPausedSaysSo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pausedProjectCall is a call of a function whose project has this status and whose runtime gives this answer.
+func pausedProjectCall(t *testing.T, status, fn, token string, answer edgefn.InvokeResponse) (http.Handler, *http.Request) {
+	t.Helper()
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(answer) }))
+	t.Cleanup(rt.Close)
+	v, priv := setupVaultWithSigningKey(t)
+	store := edgefn.NewFunctionStore(t.TempDir())
+	h := NewFunctionHandler(store, edgefn.NewSecretsStore(v), edgefn.NewRuntimeClient(rt.URL, ""),
+		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{audTestProject: {ProjectID: audTestProject, OrgID: "default", Status: status}}}, nil, "")
+	h.SetVault(v)
+	open := false
+	for id, verify := range map[string]*bool{"secure": nil, "open": &open} {
+		if err := store.Save(&edgefn.Function{ProjectID: audTestProject, ID: id, Name: id, Active: true, VerifyJwt: verify, Files: []edgefn.File{{Path: testIndexTS, Content: testDefaultHandler}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := chi.NewRouter()
+	r.HandleFunc(testPublicInvokeRoute, h.PublicInvoke)
+	r.Post("/studio/{projectId}/{fnId}", h.Invoke)
+	url := "/functions/v1/" + audTestProject + "/" + fn
+	if fn == "studio" {
+		url = "/studio/" + audTestProject + "/secure"
+	}
+	req := httptest.NewRequest("POST", url, nil)
+	if token == "own" {
+		claims := baseAudClaims()
+		claims["aud"] = []string{audTestCorrect}
+		req.Header.Set("Authorization", sharedBearerPrefix+signES256(t, priv, claims))
+	}
+	return r, req
 }
 
 // A project that cannot be read leaves the function's own answer: nothing is claimed that is not known.
