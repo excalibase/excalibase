@@ -22,8 +22,10 @@ const policyIDPrefix = "pol-"
 
 const (
 	lockOrgForPolicySQL = `SELECT owner_id FROM orgs WHERE id = $1 FOR NO KEY UPDATE`
-	countPoliciesSQL    = `SELECT count(*) FROM iam_policies WHERE org_id = $1`
-	insertPolicySQL     = `INSERT INTO iam_policies (id, org_id, name, document, has_deny, created_by)
+	// holdOwnersOrgSQL, as strong as the line above.
+	holdOwnersOrgForPolicySQL = `SELECT 1 FROM orgs WHERE id = $1 AND owner_id = $2 FOR NO KEY UPDATE`
+	countPoliciesSQL          = `SELECT count(*) FROM iam_policies WHERE org_id = $1`
+	insertPolicySQL           = `INSERT INTO iam_policies (id, org_id, name, document, has_deny, created_by)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))`
 	// FOR UPDATE, not NO KEY UPDATE: an attach share-locks the policy, so an edit waits for it and sees who holds the policy.
 	lockPolicyForEditSQL = `SELECT version, has_deny, document FROM iam_policies WHERE id = $1 AND org_id = $2 FOR UPDATE`

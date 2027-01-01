@@ -150,7 +150,7 @@ func (s *Store) DeleteOrg(ctx context.Context, id string) error {
 func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	now := time.Now().UTC()
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := holdActor(ctx, tx, m.AddedBy); err != nil {
+		if err := holdActorIn(ctx, tx, m.OrgID, m.AddedBy, holdOwnersOrgSQL); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -206,7 +206,7 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := holdActor(ctx, tx, member.ActorID); err != nil {
+	if err := holdActorIn(ctx, tx, member.OrgID, member.ActorID, holdOwnersOrgSQL); err != nil {
 		return err
 	}
 	var accountableID string
@@ -329,7 +329,7 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 		return fmt.Errorf("begin add project member: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
-	if err := holdActor(ctx, tx, m.AddedBy); err != nil {
+	if err := holdActorIn(ctx, tx, m.OrgID, m.AddedBy, holdOwnersOrgSQL); err != nil {
 		return err
 	}
 	containerID, err := holdContainerForNewMember(ctx, tx, m)
@@ -510,7 +510,7 @@ func (s *Store) CreatePendingInvite(ctx context.Context, invite *domain.PendingI
 		return errors.New("pending invite needs a token hash and an expiry")
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := credgen.Hold(ctx, tx, invite.InvitedBy); err != nil {
+		if err := holdActorIn(ctx, tx, invite.OrgID, invite.InvitedBy, holdOwnersOrgSQL); err != nil {
 			return err
 		}
 		if err := refuseInviteFrom(ctx, tx, invite.OrgID, invite.InvitedBy, invite.Role); err != nil {
