@@ -1,5 +1,8 @@
 import { api } from './client';
 
+// The built-in policy that hands over owner rights; only an Owner may attach it, or change who holds it.
+export const OWNER_POLICY = 'OwnerAccess';
+
 export interface PolicyStatement {
   effect: 'allow' | 'deny';
   actions: string[];

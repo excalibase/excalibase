@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serverErrorMessage } from '../../utils/serverError';
-import type { Attachment, AttachmentChange, Policy } from '../../api/iam';
+import { OWNER_POLICY, type Attachment, type AttachmentChange, type Policy } from '../../api/iam';
 import { useProjectContainers } from '../../api/projectContainers';
 
 const FIELD = 'inp text-xs';
@@ -20,6 +20,10 @@ export interface PolicyPick {
 
 export interface PanelProps {
   readonly orgId: string;
+  // What is held is shown, and nothing can be attached or detached.
+  readonly readOnly?: boolean;
+  // False for a viewer who is not an Owner: the server takes no change that gives or touches owner access.
+  readonly ownerChanges?: boolean;
   // A change to this person is on its way from elsewhere on the page.
   readonly busy?: boolean;
   // Asked before a change is sent; true means the caller has taken it over.
@@ -61,7 +65,7 @@ function ProjectPicker({ orgId, value, onChange, className }: PickerProps) {
 
 // What one member or service account holds, with the controls to attach and detach. The server judges every
 // change; a refusal is shown as it words it.
-export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, policies, load, attach, detach }: PanelProps) {
+export function AttachmentsPanel({ orgId, readOnly = false, ownerChanges = true, busy, hold, onChanged, queryKey, policies, load, attach, detach }: PanelProps) {
   const client = useQueryClient();
   const held = useQuery({ queryKey, queryFn: load });
   const [policy, setPolicy] = useState('');
@@ -94,7 +98,10 @@ export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, polic
   };
 
   const nameOf = (id: string) => policies.find((p) => p.id === id)?.name ?? id;
-  const chosen = policy || policies[0]?.id || '';
+  const offered = ownerChanges ? policies : policies.filter((p) => p.id !== OWNER_POLICY);
+  const holdsOwner = !ownerChanges && held.data?.some((one) => one.policy === OWNER_POLICY);
+  const locked = readOnly || holdsOwner;
+  const chosen = policy || offered[0]?.id || '';
   // The server takes a scope as "*" or "project/{id}"; a bare id is refused.
   const scope = wholeOrg ? ALL_SCOPE : projectId && `${PROJECT_PREFIX}${projectId}`;
 
@@ -108,16 +115,17 @@ export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, polic
             <span className="font-medium text-text-primary">{nameOf(one.policy)}</span>
             <span className="text-text-tertiary">{scopeText(one.scope)}</span>
             {one.denyBearing && <span className="px-1.5 rounded bg-bad-surface text-bad-text">deny</span>}
-            <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-label={`Detach ${nameOf(one.policy)}`}
-              disabled={busy} onClick={() => pick('detach', { policy: one.policy, scope: one.scope })}>Detach</button>
+            {!locked && <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-label={`Detach ${nameOf(one.policy)}`}
+              disabled={busy} onClick={() => pick('detach', { policy: one.policy, scope: one.scope })}>Detach</button>}
           </li>
         ))}
       </ul>
       {refusal && <p role="alert" className="text-xs text-bad-text">{refusal}</p>}
-      <div className="flex flex-wrap items-end gap-2">
+      {!readOnly && holdsOwner && <p className="text-xs text-text-secondary">Only an owner can change somebody who holds owner access.</p>}
+      {!locked && <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs text-text-secondary"><span>Policy</span>
           <select aria-label="Policy" value={chosen} onChange={(e) => setPolicy(e.target.value)} className={`${FIELD} block`}>
-            {policies.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {offered.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
         <label className="text-xs text-text-secondary"><span>Scope</span>
@@ -130,7 +138,7 @@ export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, polic
           <ProjectPicker orgId={orgId} value={projectId} onChange={setProjectId} className={`${FIELD} block`} />
         )}
         <button type="button" className="pri" disabled={!chosen || !scope || change.isPending || busy} onClick={() => pick('attach', { policy: chosen, scope })}>Attach</button>
-      </div>
+      </div>}
     </div>
   );
 }

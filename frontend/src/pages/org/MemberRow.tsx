@@ -24,9 +24,14 @@ function keptBecause(member: OrgMember, viewer: Viewer): string | null {
   return member.role === OWNER && !viewer.isOwner ? 'Only an owner can change or remove an owner.' : null;
 }
 
+// An Owner whose role box, Attach and Detach are off for this viewer. The server refuses these cases; on the
+// accountable owner's row it would still take a policy that leaves them Owner, which gives nothing. An accountable
+// owner the list does not call an Owner can still be raised.
+const isLocked = (member: OrgMember, viewer: Viewer): boolean => member.role === OWNER && keptBecause(member, viewer) !== null;
+
 function mayPickRole(member: OrgMember, viewer: Viewer): boolean {
   if (member.role === CUSTOM_ROLE || member.userId === viewer.userId) return false;
-  return member.role !== OWNER || (viewer.isOwner && member.userId !== viewer.accountableId);
+  return !isLocked(member, viewer);
 }
 
 interface Props {
@@ -64,17 +69,18 @@ function RoleCell({ member, viewer, canRole, busy, onRole }: Props) {
 function ActionsCell({ member, viewer, canRemove, showAccess, busy, expanded, onRemove, onPolicies }: Props) {
   const kept = keptBecause(member, viewer);
   const own = member.userId === viewer.userId;
+  const verb = isLocked(member, viewer) ? 'View' : 'Edit';
   return (
     <>
       {showAccess && (
-        <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={expanded} aria-label={`Edit policies for ${member.username}`} onClick={onPolicies}>Edit policies</button>
+        <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={expanded} aria-label={`${verb} policies for ${member.username}`} onClick={onPolicies}>{verb} policies</button>
       )}
       {canRemove && !kept && !own && (
         <button type="button" className="btn ml-2 !min-h-8 !border-bad-border !px-2.5 !py-1 !text-bad-text" aria-label={`Remove ${member.username}`} disabled={busy} onClick={onRemove}>Remove</button>
       )}
       {/* One's own row: every member may leave, whatever they may do to others. */}
       {own && !kept && <span className="ml-2"><LeaveOrg orgId={member.orgId} userId={member.userId} /></span>}
-      {(canRemove || own) && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{own && member.userId === viewer.accountableId ? <AccountableOwner orgId={member.orgId} userId={member.userId} members={viewer.members} /> : kept}</span>}
+      {(canRemove || own || showAccess) && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{own && member.userId === viewer.accountableId ? <AccountableOwner orgId={member.orgId} userId={member.userId} members={viewer.members} /> : kept}</span>}
     </>
   );
 }
@@ -90,7 +96,7 @@ export function MemberRow(props: Props) {
         <td className="whitespace-nowrap px-3 py-2.5 text-right"><ActionsCell {...props} /></td>
       </tr>
       {showAccess && expanded && (
-        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} seenRole={member.role} busy={busy} hold={onHoldPolicy} onChanged={onPoliciesChanged} /></td></tr>
+        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} seenRole={member.role} readOnly={isLocked(member, viewer)} ownerChanges={viewer.isOwner} busy={busy} hold={onHoldPolicy} onChanged={onPoliciesChanged} /></td></tr>
       )}
     </Fragment>
   );
