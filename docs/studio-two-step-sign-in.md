@@ -21,7 +21,7 @@ Scripts and CI should use access tokens, not the login call: for an account with
 
 - A code or recovery code counts as used once; a code cannot be replayed.
 - Every guess is counted before its code is checked, in one atomic statement, so parallel guesses cannot exceed the limit. 5 guesses burn the interim token. 5 wrong app codes in a row on one account lock its app codes for 15 minutes (the answer is `429` with `Retry-After`), from any address. The lock and the burnt token are the only visible difference; a wrong code answers the same text either way.
-- The route is also rate-limited per address. Wrong app codes from anybody lock app codes for 15 minutes; a recovery code still signs you in, and wrong recovery codes only burn the interim token they were sent with (5 per token). While app codes are locked, account changes that ask for a code again, such as a new password or new recovery codes, still wait for the lock to end.
+- The route is also rate-limited per address. Wrong app codes from anybody lock app codes for 15 minutes; a recovery code still signs you in, and wrong recovery codes only burn the interim token they were sent with (5 per token). Wrong codes at sign-in do not block account changes that ask for a code again (a new password, new recovery codes, turning two-step off), and wrong codes on those pages do not lock sign-in. Too many wrong codes there hold those pages for a while; a right code clears it.
 - Wrong codes on the account security page answer `400`, so a typo never signs the person out.
 
 ## Required for platform staff (EXC-990)
@@ -34,7 +34,7 @@ Before you upgrade a cloud install, make sure every staff account has a password
 
 ## Recovery codes
 
-Account security shows how many recovery codes are left (`GET /api/auth/mfa/` answers `recoveryCodesLeft`). **Regenerate recovery codes** (`POST /api/auth/mfa/recovery-codes`, body `{"password": "...", "code": "123456"}`) needs the password and a code from the app; a recovery code is not accepted as the proof. Every old code stops working at once, the ten new ones are shown once, and the change is audited as `studio_mfa.recovery_regenerate`. A wrong code counts toward the same lock as sign-in.
+Account security shows how many recovery codes are left (`GET /api/auth/mfa/` answers `recoveryCodesLeft`). **Regenerate recovery codes** (`POST /api/auth/mfa/recovery-codes`, body `{"password": "...", "code": "123456"}`) needs the password and a code from the app; a recovery code is not accepted as the proof. Every old code stops working at once, the ten new ones are shown once, and the change is audited as `studio_mfa.recovery_regenerate`. A wrong code counts toward the account pages' own limit, not the sign-in lock.
 
 ## Signed-in sessions (EXC-990)
 

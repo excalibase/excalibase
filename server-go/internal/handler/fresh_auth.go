@@ -135,7 +135,7 @@ func (h *StudioMFAHandler) recheckSecondStep(r *http.Request, factor *domain.Stu
 	if body.Code == "" && body.RecoveryCode == "" {
 		return errMFACode
 	}
-	return h.checkSecondFactor(r.Context(), r, factor.UserID, body, secret, h.now())
+	return h.checkSessionFactor(r.Context(), r, factor.UserID, body, secret, h.now())
 }
 
 // RefuseReauth answers a failed Reauthenticate on a route reached signed in.

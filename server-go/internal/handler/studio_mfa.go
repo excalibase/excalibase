@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/loginguard"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/totp"
 	"github.com/go-chi/chi/v5"
@@ -25,7 +28,8 @@ const (
 	// studioMFAMaxAttempts wrong codes burn one interim token; studioMFAMaxFailures wrong
 	// codes in a row lock the account's second step for studioMFALockFor, whichever
 	// token or address they came from. A recovery code at sign-in is not held to that
-	// lock; it is held to the interim token's studioMFAMaxAttempts guesses.
+	// lock; it is held to the interim token's studioMFAMaxAttempts guesses. Routes reached signed in
+	// count their own studioMFAMaxFailures per studioMFALockFor, apart from that lock.
 	studioMFAMaxAttempts = 5
 	studioMFAMaxFailures = 5
 	studioMFALockFor     = 15 * time.Minute
@@ -235,7 +239,8 @@ func (h *StudioMFAHandler) reserveAttempt(ctx context.Context, userID string, no
 	return factor, err
 }
 
-// checkSecondFactor proves a TOTP code (against the sealed secret) or an unused recovery code.
+// checkSecondFactor is the sign-in lock's check: only checkSignInFactor calls it; routes reached signed
+// in use checkSessionFactor.
 func (h *StudioMFAHandler) checkSecondFactor(ctx context.Context, r *http.Request, userID string, body codeBody, secret string, now time.Time) error {
 	factor, err := h.reserveAttempt(ctx, userID, now)
 	if err != nil {
@@ -259,7 +264,7 @@ func (h *StudioMFAHandler) checkSecondFactor(ctx context.Context, r *http.Reques
 // token's count (ReserveStudioMFAChallengeAttempt in CompleteLogin), not to the account's lock: wrong
 // app codes from whoever has the password must not keep the account holder out. Its slow hash waits
 // its turn in the password line, and runs before the lock is read, so a lock set meanwhile is seen and
-// kept. Routes reached signed in keep checkSecondFactor.
+// kept. Routes reached signed in use checkSessionFactor.
 func (h *StudioMFAHandler) checkSignInFactor(ctx context.Context, r *http.Request, userID string, body codeBody, secret string, now time.Time) error {
 	if body.RecoveryCode == "" {
 		return h.checkSecondFactor(ctx, r, userID, body, secret, now)
@@ -288,6 +293,68 @@ func (h *StudioMFAHandler) checkSignInFactor(ctx context.Context, r *http.Reques
 		return nil // the lock on app codes stays: a recovery code buys no extra app-code guesses
 	}
 	return h.store.ClearStudioMFAFailures(ctx, userID)
+}
+
+// checkSessionFactor proves an app code or an unused recovery code on a route only a signed-in session
+// reaches. Those routes keep a count of their own: wrong codes at sign-in, from whoever has the password,
+// must not keep the signed-in holder from changing the password or the codes. Each guess is counted
+// before its code is looked at, and a guess that cannot be counted is refused.
+func (h *StudioMFAHandler) checkSessionFactor(ctx context.Context, r *http.Request, userID string, body codeBody, secret string, now time.Time) error {
+	factor, err := h.store.StudioMFA(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !factor.Enrolled() {
+		return errMFANotEnrolled
+	}
+	res, err := h.takeSessionGuess(ctx, userID)
+	if err != nil {
+		return err
+	}
+	matched, err := h.matchCode(ctx, factor, body, secret, now)
+	if err != nil {
+		return err
+	}
+	if !matched {
+		h.auditSessionLock(r, userID, res)
+		return errMFACode
+	}
+	h.clearSessionGuesses(ctx, userID)
+	return nil
+}
+
+// takeSessionGuess counts one code guess on a route reached signed in.
+func (h *StudioMFAHandler) takeSessionGuess(ctx context.Context, userID string) (ratelimit.Result, error) {
+	res, err := h.sessionGuesses().Attempt(ctx, studioMFASessionKey(userID))
+	if err != nil {
+		return res, fmt.Errorf(errWithCauseFormat, errMFAUnavailable, err)
+	}
+	if !res.Allowed {
+		return res, errMFALocked
+	}
+	return res, nil
+}
+
+// clearSessionGuesses forgets the wrong guesses after a right code. A count that cannot be cleared only
+// runs out with its window, so the change the right code allowed still goes ahead.
+func (h *StudioMFAHandler) clearSessionGuesses(ctx context.Context, userID string) {
+	if err := h.sessionGuesses().Succeeded(ctx, studioMFASessionKey(userID)); err != nil {
+		log.Printf("ERROR: clear two-step guesses: %v", err)
+	}
+}
+
+// sessionGuesses is the account pages' count, kept apart from the sign-in lock in the same shared
+// counter as the sign-in budgets, so every replica sees it.
+func (h *StudioMFAHandler) sessionGuesses() *loginguard.Guard {
+	return loginguard.New(h.auth.rateCounter, studioMFAMaxFailures, studioMFALockFor)
+}
+
+func studioMFASessionKey(userID string) string { return "studio-mfa-session|" + userID }
+
+func (h *StudioMFAHandler) auditSessionLock(r *http.Request, userID string, res ratelimit.Result) {
+	if res.Hits >= studioMFAMaxFailures {
+		h.auditEntry(r, userID, auditActionStudioMFALocked, userID)
+	}
 }
 
 func (h *StudioMFAHandler) auditLock(r *http.Request, factor *domain.StudioMFA, now time.Time) {
@@ -468,15 +535,16 @@ func currentTokenHash(r *http.Request) string {
 
 // confirmingStep counts the guess, then checks the first code against the secret just sealed.
 func (h *StudioMFAHandler) confirmingStep(ctx context.Context, r *http.Request, factor *domain.StudioMFA, secret, code string, now time.Time) (int64, error) {
-	reserved, err := h.reserveAttempt(ctx, factor.UserID, now)
+	res, err := h.takeSessionGuess(ctx, factor.UserID)
 	if err != nil {
 		return 0, err
 	}
 	step, ok := totp.Verify(secret, code, now, 0)
 	if !ok {
-		h.auditLock(r, reserved, now)
+		h.auditSessionLock(r, factor.UserID, res)
 		return 0, errMFACode
 	}
+	h.clearSessionGuesses(ctx, factor.UserID)
 	return step, nil
 }
 
@@ -505,7 +573,7 @@ func (h *StudioMFAHandler) Disable(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, err)
 		return
 	}
-	if err := h.checkSecondFactor(r.Context(), r, user.ID, body, secret, h.now()); err != nil {
+	if err := h.checkSessionFactor(r.Context(), r, user.ID, body, secret, h.now()); err != nil {
 		h.refuseInSession(w, err)
 		return
 	}

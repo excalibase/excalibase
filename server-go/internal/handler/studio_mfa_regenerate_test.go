@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -77,8 +78,12 @@ func TestStudioRecoveryCodesRegenerateNeedsThePasswordAndAnAppCode(t *testing.T)
 	if left := len(f.store.codes[mfaUserID]); left != studioMFARecoveryN {
 		t.Fatalf("a refused regeneration changes no code: %d", left)
 	}
-	if f.store.factors[mfaUserID].Failures == 0 {
-		t.Fatal("a wrong code is counted toward the lock")
+	if f.store.factors[mfaUserID].Failures != 0 {
+		t.Fatal("a wrong code on the account page must not count toward the sign-in lock")
+	}
+	counted, err := f.h.auth.rateCounter.Peek(context.Background(), "loginguard|"+studioMFASessionKey(mfaUserID), studioMFAMaxFailures, studioMFALockFor)
+	if err != nil || counted.Hits != 1 {
+		t.Fatalf("a wrong code is counted toward the account pages' limit: %d %v", counted.Hits, err)
 	}
 }
 
