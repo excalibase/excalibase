@@ -96,6 +96,22 @@ func TestMySQLRestoreTargetsAreCheckedAtSubmission(t *testing.T) {
 	}
 }
 
+// A backup and a time in one request: MySQL would drop the time, so the caller is asked which one is meant.
+func TestAMySQLRestoreWithABackupAndATimeIsRefusedInPlainWords(t *testing.T) {
+	router := mysqlBackupRouter(t)
+	for name, body := range map[string]string{
+		"a copy":   `{"newProjectName":"copy","backupId":"20261011-060000","targetTime":"2026-10-11T09:00:00Z"}`,
+		"in place": `{"mode":"in_place","confirmReplace":true,"backupId":"20261011-060000","targetTime":"2026-10-11T09:00:00Z"}`,
+	} {
+		if w := postMySQLRestore(router, body); w.Code != 400 || !strings.Contains(w.Body.String(), "send only the backup, or only the time") {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+	if w := postMySQLRestore(router, `{"newProjectName":"copy","backupId":"20261011-060000"}`); w.Code != 200 {
+		t.Errorf("only the backup: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestMySQLBackupListCarriesTheRestoreWindow(t *testing.T) {
 	router := mysqlBackupRouter(t)
 	w := httptest.NewRecorder()
