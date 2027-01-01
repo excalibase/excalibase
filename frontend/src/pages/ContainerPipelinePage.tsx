@@ -2,7 +2,6 @@ import { Link, useParams } from 'react-router-dom';
 import { APPS_STAGE } from '../utils/stage';
 import {
   apiErrorMessage,
-  isDeployInProgress,
   useApp,
   useAppFollowsDeploys,
   useDeploys,
@@ -14,6 +13,8 @@ import { CiSetup } from '../components/containers/CiSetup';
 import { ContainersHeader, HostingGate, Spinner } from '../components/containers/ContainerBits';
 import { ReadFailed } from '../components/containers/ReadFailed';
 import { Alert } from '../components/ui/v2/PageParts';
+import { currentDeploy } from '../components/containers/currentDeploy';
+import { ReplacesNote } from '../components/containers/ReplacesNote';
 import { PipelineDeploys } from '../components/containers/PipelineDeploys';
 import { RoleGate } from '../components/shared/RoleGate';
 
@@ -31,12 +32,11 @@ function Pipeline({
   const { data: app, isLoading, error, refetch } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, pollIntervalMs);
   const redeploy = useRedeployApp(projectId, appId);
-  useAppFollowsDeploys(projectId, appId, deploys[0]);
+  useAppFollowsDeploys(projectId, appId, currentDeploy(deploys));
 
   if (isLoading) return <Spinner />;
   if (error || !app) return <ReadFailed what="This container" error={error} onRetry={() => { void refetch(); }} />;
-  const newest = deploys[0];
-  const busy = redeploy.isPending || (newest !== undefined && isDeployInProgress(newest.status));
+  const current = currentDeploy(deploys);
 
   return (
     <>
@@ -46,9 +46,10 @@ function Pipeline({
       )}
       <section className="space-y-2 mb-6">
         <h2 className="text-sm font-semibold text-text-primary">Deploys</h2>
+        <ReplacesNote current={current} />
         <div className="rounded-lg border border-border-primary bg-bg-secondary">
           <RoleGate projectId={projectId} need="developer" what="redeploying" className="block min-w-0">
-            <PipelineDeploys deploys={deploys} busy={busy} onRedeploy={(id) => redeploy.mutate(id)} />
+            <PipelineDeploys deploys={deploys} busy={redeploy.isPending} onRedeploy={(id) => redeploy.mutate(id)} />
           </RoleGate>
         </div>
       </section>

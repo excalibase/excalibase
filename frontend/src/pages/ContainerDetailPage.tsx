@@ -3,7 +3,6 @@ import { Link, useParams } from 'react-router-dom';
 import { Pencil, Rocket, Workflow } from 'lucide-react';
 import {
   apiErrorMessage,
-  isDeployInProgress,
   useApp,
   useAppFollowsDeploys,
   useDeployApp,
@@ -23,6 +22,8 @@ import {
   restartSummary,
 } from '../components/containers/appCopy';
 import { DeployReportPanel } from '../components/containers/DeployReportPanel';
+import { currentDeploy } from '../components/containers/currentDeploy';
+import { ReplacesNote } from '../components/containers/ReplacesNote';
 import { DeployPolicyCard } from '../components/containers/DeployPolicyCard';
 import { DeployHistory } from '../components/containers/DeployHistory';
 import { AppAddressLink, AppDomains, HostCertificateBadge } from '../components/containers/AppDomains';
@@ -178,7 +179,7 @@ function Detail({
 }) {
   const { data: app, isLoading, error } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, pollIntervalMs);
-  useAppFollowsDeploys(projectId, appId, deploys[0]);
+  useAppFollowsDeploys(projectId, appId, currentDeploy(deploys));
   const deployApp = useDeployApp(projectId, appId);
   const redeploy = useRedeployApp(projectId, appId);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
@@ -194,8 +195,7 @@ function Detail({
     );
   }
 
-  const newest = deploys[0];
-  const busy = deployApp.isPending || (newest !== undefined && isDeployInProgress(newest.status));
+  const newest = currentDeploy(deploys);
   const status = appDisplayStatus(app, newest);
   const actionError = deployApp.error ?? redeploy.error ?? lifecycleError;
 
@@ -224,7 +224,7 @@ function Detail({
             <button
               type="button"
               onClick={() => deployApp.mutate()}
-              disabled={busy}
+              disabled={deployApp.isPending}
               className={primaryButton}
               data-testid="deploy-button"
             >
@@ -264,6 +264,7 @@ function Detail({
       <EnvCodeNotice app={app} />
       <RestartsBanner app={app} />
       <CurrentDeploy deploy={newest} />
+      {canDevelop && <div className="mb-4"><ReplacesNote current={newest} /></div>}
       <div className="grid gap-6 lg:grid-cols-2 mb-6">
         <section className="space-y-2">
           <h4 className="text-sm font-semibold text-text-primary">Settings</h4>

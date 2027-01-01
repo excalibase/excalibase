@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiErrorMessage, isDeployInProgress, useDeployApp, useRedeployApp, type App, type Deploy } from '../../../../api/apps';
+import { apiErrorMessage, useDeployApp, useRedeployApp, type App, type Deploy } from '../../../../api/apps';
 import { isTrustRequired } from '../../../../api/trust';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
+import { currentDeploy } from '../../../containers/currentDeploy';
+import { ReplacesNote } from '../../../containers/ReplacesNote';
 import { DeployReportPanel } from '../../../containers/DeployReportPanel';
 import { AppGitBuilds } from '../../../containers/AppGitBuilds';
 import { EnvCodeNotice } from '../../../containers/EnvCodeNotice';
@@ -66,8 +68,7 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
   const { canDevelop, canAdmin, isLoading: roleLoading } = useProjectRole(projectId);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const [asking, setAsking] = useState<{ row: DeployRowView; action: DeployAction } | null>(null);
-  const newest = deploys[0];
-  const busy = deployApp.isPending || (newest !== undefined && isDeployInProgress(newest.status));
+  const newest = currentDeploy(deploys);
   const error = deployApp.error ?? redeploy.error ?? lifecycleError;
   const confirm = () => {
     if (asking) redeploy.mutate(asking.action.id);
@@ -90,9 +91,10 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className="btn" data-testid="pipeline-link">Pipeline</Link>
-          {canDevelop && <button type="button" className="btn" disabled={busy} onClick={() => deployApp.mutate()}>Deploy</button>}
+          {canDevelop && <button type="button" className="btn" disabled={deployApp.isPending} onClick={() => deployApp.mutate()}>Deploy</button>}
         </div>
       </div>
+      {canDevelop && <ReplacesNote current={newest} />}
       {deploys.length === 0
         ? <p className="text-sm text-text-secondary">No deploys yet. Press Deploy to start the app.</p>
         : <DeployTable rows={deployRows(deploys, nameOf)} canAct={canDevelop} onAct={(row, action) => setAsking({ row, action })} />}

@@ -204,6 +204,8 @@ export interface DeployReport {
   logTail?: string;
   // The image could not be fetched at first and is being fetched again (EXC-1549).
   imageRetry?: boolean;
+  // The app runs and nothing answers on its port so far (EXC-1593).
+  portNotice?: { port: number; imagePorts?: number[]; message: string };
   rollback?: { outcome: RollbackOutcome; detail?: string };
   // How long an app with a disk served nothing while its one writer was swapped (EXC-917).
   switch?: { gapMillis: number };
@@ -564,7 +566,7 @@ export const useApp = (projectId: string, appId: string) =>
     enabled: !!projectId && !!appId,
   });
 
-// Polls only while the newest deploy is still moving, so an idle page makes
+// Polls only while a deploy is still moving, so an idle page makes
 // no requests.
 export const useDeploys = (projectId: string, appId: string, pollMs: number, limit?: number) =>
   useQuery({
@@ -572,9 +574,8 @@ export const useDeploys = (projectId: string, appId: string, pollMs: number, lim
     queryFn: () => listDeploys(projectId, appId, limit),
     enabled: !!projectId && !!appId,
     refetchInterval: (query) => {
-      const newest = query.state.data?.[0];
-      // A canary still moves: it is promoted, aborted or ended by itself.
-      const moving = newest && (isDeployInProgress(newest.status) || newest.status === 'canary');
+      // A canary still moves: it is promoted, aborted or ended by itself. The one that moves need not be the newest.
+      const moving = query.state.data?.some((deploy) => isDeployInProgress(deploy.status) || deploy.status === 'canary');
       return moving ? pollMs : false;
     },
   });
@@ -599,10 +600,10 @@ export const useUpdateApp = (projectId: string, appId: string) => {
 };
 
 // A deploy by image moves the app's image and version, so the app is read
-// again whenever the newest deploy changes or finishes.
-export const useAppFollowsDeploys = (projectId: string, appId: string, newest?: Deploy) => {
+// again whenever the deploy given changes or finishes.
+export const useAppFollowsDeploys = (projectId: string, appId: string, deploy?: Deploy) => {
   const qc = useQueryClient();
-  const marker = newest ? `${newest.id}:${newest.status}` : '';
+  const marker = deploy ? `${deploy.id}:${deploy.status}` : '';
   useEffect(() => {
     if (marker) qc.invalidateQueries({ queryKey: appKey(projectId, appId), exact: true });
   }, [qc, projectId, appId, marker]);

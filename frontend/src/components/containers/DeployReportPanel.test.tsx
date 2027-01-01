@@ -38,6 +38,14 @@ describe('DeployReportPanel', () => {
     expect(screen.queryByTestId('image-retry')).toBeNull();
   });
 
+  test('says that nothing answers on the port, only while the deploy runs', () => {
+    const report: DeployReport = { portNotice: { port: 8080, imagePorts: [80], message: 'Your app runs, but nothing answers on port 8080 yet. Its image names port 80.' } };
+    const { rerender } = render(<DeployReportPanel deploy={deploy('rolling', report)} />);
+    expect(screen.getByRole('status')).toHaveTextContent('nothing answers on port 8080 yet. Its image names port 80.');
+    rerender(<DeployReportPanel deploy={deploy('superseded', report)} />);
+    expect(screen.queryByTestId('port-notice')).toBeNull();
+  });
+
   test('says the pre-deploy command is running while the deploy waits on it', () => {
     render(
       <DeployReportPanel
