@@ -23,7 +23,7 @@ import (
 // Barman Cloud plugin.
 type K8sBackupAdapter struct {
 	k8sClient k8s.KubeClient
-	// now is the clock a manual backup is named by; nil is time.Now.
+	// now is the clock a manual backup is named by and a time to come is told by; nil is time.Now.
 	now    func() time.Time
 	stamps backupStamps
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
@@ -208,19 +208,22 @@ func (a *K8sBackupAdapter) Configure(_ context.Context, _ *domain.DatabaseInstan
 // platform database's inner lock pool.
 func (a *K8sBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock) { a.nameLock = lock }
 
-// SetClock replaces the clock manual backups are named by (tests).
+// SetClock replaces the clock manual backups are named by and a time to come is told by (tests).
 func (a *K8sBackupAdapter) SetClock(now func() time.Time) { a.now = now }
 
-func (a *K8sBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
-	clock := a.now
-	if clock == nil {
-		clock = time.Now
+func (a *K8sBackupAdapter) clock() time.Time {
+	if a.now == nil {
+		return time.Now()
 	}
+	return a.now()
+}
+
+func (a *K8sBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
 	backupName := func(at time.Time) string {
 		return fmt.Sprintf("%s-backup-%s", inst.Infra.BackupPrefix, at.Format("20060102-150405"))
 	}
 	var created string
-	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, clock(),
+	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, a.clock(),
 		func(at time.Time) (bool, error) {
 			return a.k8sClient.CRDExists(ctx, k8s.CNPGBackupGVR, inst.Namespace, backupName(at))
 		},

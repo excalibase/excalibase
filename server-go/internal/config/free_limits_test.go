@@ -27,8 +27,8 @@ func clearFreeLimitsEnv(t *testing.T) {
 func TestFreeLimitsDefaults(t *testing.T) {
 	clearFreeLimitsEnv(t)
 	got := Load().FreeLimits
-	if got.Free.EgressBitsPerSecond != 1_000_000 || got.Free.DenyWebSocket {
-		t.Errorf("free %+v: about 1 Mbit/s, WebSockets allowed", got.Free)
+	if got.Free.EgressBitsPerSecond != 10_000_000 || got.Free.DenyWebSocket {
+		t.Errorf("free %+v: about 10 Mbit/s, WebSockets allowed", got.Free)
 	}
 	if got.Standard != (PlanLimits{}) {
 		t.Errorf("standard %+v: a paid plan has no cap", got.Standard)

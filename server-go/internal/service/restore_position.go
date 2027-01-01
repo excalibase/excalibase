@@ -149,9 +149,18 @@ func noteSegment(name string) (uint64, bool) {
 
 var _ RestoreTargetChecker = (*K8sBackupAdapter)(nil)
 
-// CheckRestoreTarget refuses, before a restore is filed, a backup the project does not have, a position on a
-// project restored in place and one that does not say which backup it follows.
+// futureTargetMargin is how far ahead of this server's clock a time is refused at once. A nearer one may have
+// come by the time the job asks the database's own clock, which decides it then.
+const futureTargetMargin = time.Minute
+
+const targetTimeInFuture = "that time has not come yet; choose an earlier time, or a backup"
+
+// CheckRestoreTarget refuses, before a restore is filed, a time still to come, a backup the project does not have,
+// a position on a project restored in place and one that does not say which backup it follows.
 func (a *K8sBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	if req.TargetTime != nil && !req.TargetTime.Before(a.clock().Add(futureTargetMargin)) {
+		return &RestoreTargetError{Message: targetTimeInFuture}
+	}
 	if err := a.refusePositionAfterRebuild(ctx, inst.ProjectID, req); err != nil {
 		return err
 	}

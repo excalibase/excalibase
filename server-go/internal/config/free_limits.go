@@ -49,8 +49,8 @@ type FreeLimitsConfig struct {
 // defaultFreeDomainsPerApp is what the owner set for Free apps (21 Dec 2026): two custom domains.
 const defaultFreeDomainsPerApp = 2
 
-// defaultFreeEgressBPS is about 1 Mbit/s.
-const defaultFreeEgressBPS = 1_000_000
+// defaultFreeEgressBPS is about 10 Mbit/s: a 2 MB script arrives in about two seconds.
+const defaultFreeEgressBPS = 10_000_000
 
 // For answers the limits of a plan. A plan this table does not know gets the
 // Free limits: an unreadable plan must never run unlimited.
