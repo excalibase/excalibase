@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -298,17 +299,8 @@ func (r *Runtime) WithdrawProjectWorkloads(ctx context.Context, namespace string
 		return err
 	}
 	if opts.AppRoutes {
-		records, err := r.projectRecords(project)
-		if err != nil {
+		if err := r.withdrawRoutes(project); err != nil {
 			return err
-		}
-		for _, record := range records {
-			if err := r.updateRecord(project, record.AppID, func(record *appRecord) error {
-				record.Withdrawn = true
-				return nil
-			}); err != nil {
-				return err
-			}
 		}
 	}
 	list, err := r.listApps(ctx, labelProject, project)
@@ -325,6 +317,50 @@ func (r *Runtime) WithdrawProjectWorkloads(ctx context.Context, namespace string
 		return nil
 	}
 	return r.functions.stop(ctx, namespace)
+}
+
+// withdrawRoutes ends every route of the project and marks its apps withdrawn.
+func (r *Runtime) withdrawRoutes(project string) error {
+	records, err := r.projectRecords(project)
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		if err := r.updateRecord(project, record.AppID, func(record *appRecord) error {
+			record.Withdrawn = true
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return r.endUnreadableRoutes(project)
+}
+
+// endUnreadableRoutes ends the routes of the project's apps whose record cannot be read. projectRecords skips those,
+// so nothing else of a withdrawal reaches them, and the edge would go on sending requests to an app that is gone.
+func (r *Runtime) endUnreadableRoutes(project string) error {
+	// A project id holds no dot, so the pattern matches no other project's file.
+	paths, err := filepath.Glob(r.recordPath(project, "*", routeExt))
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var errs []error
+	for _, path := range paths {
+		appID := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), project+"."), routeExt)
+		_, unreadable := r.loadRecord(project, appID)
+		if unreadable == nil {
+			continue
+		}
+		if err := r.endRoute(path); err != nil {
+			errs = append(errs, fmt.Errorf("end the route of app %s: %w", appID, err))
+			continue
+		}
+		r.warn("app %s of project %s: its route was ended without its runtime record, and cannot come back until the record %s is repaired: %v",
+			appID, project, filepath.Base(r.recordPath(project, appID, recordExt)), unreadable)
+	}
+	return errors.Join(errs...)
 }
 
 // RestartFunctionRuntime brings back the function runtime a withdrawal stopped, when one is wired.

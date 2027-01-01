@@ -158,7 +158,7 @@ func (r *Runtime) saveRecord(record *appRecord) error {
 	if err := writeAtomically(r.recordPath(record.Project, record.AppID, ".json"), raw); err != nil {
 		return err
 	}
-	routePath := r.recordPath(record.Project, record.AppID, ".caddy")
+	routePath := r.recordPath(record.Project, record.AppID, routeExt)
 	if route == "" {
 		return r.endRoute(routePath)
 	}
@@ -172,7 +172,7 @@ func (r *Runtime) removeRecord(project, appID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// The record goes only once the route has ended: it is what repairs a live route and guards its host.
-	if err := r.endRoute(r.recordPath(project, appID, ".caddy")); err != nil {
+	if err := r.endRoute(r.recordPath(project, appID, routeExt)); err != nil {
 		return err
 	}
 	return removeIfPresent(r.recordPath(project, appID, ".json"))
