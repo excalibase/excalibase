@@ -216,6 +216,7 @@ func TestFunctionCalls_AFailedLookupIs503AndComesBack(t *testing.T) {
 }
 
 func TestFunctionCalls_AHungLookupIsAnswered503(t *testing.T) {
+	shortLookups(t)
 	rig := newLookupRig(t)
 	rig.db.state.Store(dbHangs)
 	for _, way := range lookupWays {
@@ -254,6 +255,7 @@ func (b brokenKeys) Get(string) (map[string]string, error) {
 }
 
 func TestProtectedFunction_UnreadableSigningKeysAre503Not401(t *testing.T) {
+	shortLookups(t)
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	for name, keys := range map[string]brokenKeys{"error": {}, "hang": {release: hang}} {
@@ -297,6 +299,7 @@ func (b *brokenCors) GetCorsOrigins(ctx context.Context, _ string) ([]string, er
 }
 
 func TestFunctionPreflight_AnUnreadableAllowlistIs503Not403(t *testing.T) {
+	shortLookups(t)
 	for name, hang := range map[string]bool{"error": false, "hang": true} {
 		rig := newLookupRig(t)
 		rig.h.SetCorsStore(&brokenCors{hang: hang})
@@ -332,6 +335,7 @@ func (f failingProjects) FindByProjectIDContext(ctx context.Context, id string) 
 }
 
 func TestFunctionCalls_AFailedProjectReadIs503WithRetryAfter(t *testing.T) {
+	shortLookups(t)
 	for name, hang := range map[string]bool{"error": false, "hang": true} {
 		rig := newLookupRig(t)
 		rig.h.instanceStore = failingProjects{hang: hang}
@@ -395,6 +399,7 @@ func TestSchedulerInvoker_AFailedReadIsNotJudged(t *testing.T) {
 }
 
 func TestFunctionCalls_AnUnreadableStandingIs503WithRetryAfter(t *testing.T) {
+	shortLookups(t)
 	rig := newLookupRig(t)
 	rig.h.orgGuard = orgguard.New(failingProjects{hang: true}, func(context.Context) (map[string]bool, error) { return nil, nil })
 	assertNotJudged(t, "standing", rig.call(t, http.MethodPost, lookupWays[0], nil))

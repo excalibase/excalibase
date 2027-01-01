@@ -140,6 +140,9 @@ func writeToggleError(w http.ResponseWriter, err error) {
 	httpError(w, safeError(err), http.StatusBadRequest)
 }
 
+// realtimeIOTimeout is a var so that a test of a silent database does not sit it out.
+var realtimeIOTimeout = projectdb.ProbeIOTimeout
+
 func (h *RealtimeHandler) dial(r *http.Request) (*service.RealtimeService, *sql.DB, error) {
 	projectID := chi.URLParam(r, "projectId")
 	if !isValidID(projectID) {
@@ -160,7 +163,7 @@ func (h *RealtimeHandler) dial(r *http.Request) (*service.RealtimeService, *sql.
 	if err != nil {
 		return nil, nil, err
 	}
-	db, err := projectdb.OpenPostgres(dsn, projectdb.ProbeIOTimeout)
+	db, err := projectdb.OpenPostgres(dsn, realtimeIOTimeout)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open db: %w", err)
 	}

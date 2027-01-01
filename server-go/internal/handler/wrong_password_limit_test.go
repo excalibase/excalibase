@@ -56,6 +56,7 @@ func wrongFrom(t *testing.T, r chi.Router, ip string, n int) {
 }
 
 func TestOneAddressMaySendAHundredWrongPasswords(t *testing.T) {
+	cheapPasswords(t)
 	r, _, password := officeRouter(t, 1, nil)
 	wrongFrom(t, r, office, wrongPasswordsPerAddress-1)
 	if code := loginFrom(r, office+":1", officeName(0), "wrong"); code != http.StatusUnauthorized {
@@ -77,6 +78,7 @@ func TestOneAddressMaySendAHundredWrongPasswords(t *testing.T) {
 }
 
 func TestRightPasswordsAreNeverCountedAgainstTheAddress(t *testing.T) {
+	cheapPasswords(t)
 	r, _, password := officeRouter(t, 10, nil)
 	wrongFrom(t, r, office, wrongPasswordsPerAddress-1)
 	for i := range 3 * wrongPasswordsPerAddress {
@@ -87,6 +89,7 @@ func TestRightPasswordsAreNeverCountedAgainstTheAddress(t *testing.T) {
 }
 
 func TestWrongPasswordsCountAnIPv6NetworkAsOneAddress(t *testing.T) {
+	cheapPasswords(t)
 	r, _, password := officeRouter(t, 1, nil)
 	for i := range wrongPasswordsPerAddress {
 		loginFrom(r, fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1), fmt.Sprintf("ghost%d", i), "wrong")
@@ -138,6 +141,7 @@ func TestTheAddressLimitAndAStoreThatIsAway(t *testing.T) {
 
 // Guesses sent at one moment may pass the hundred only by what already waits.
 func TestWrongPasswordsSentAtOnce(t *testing.T) {
+	cheapPasswords(t)
 	r, _, _ := officeRouter(t, 1, nil)
 	defer auth.ConfigurePasswordGate(1, 10*time.Second)()
 	var checked atomic.Int64
@@ -257,6 +261,7 @@ func TestWhoClosesThePageLeavesTheLine(t *testing.T) {
 }
 
 func TestOneAccountMaySignInThirtyTimesAMinute(t *testing.T) {
+	cheapPasswords(t)
 	r, _, password := officeRouter(t, 2, nil)
 	for i := range rightSignInsPerAccount {
 		if code := loginFrom(r, office+":1", officeName(0), password); code != http.StatusOK {
@@ -289,6 +294,7 @@ func TestOneAccountMaySignInThirtyTimesAMinute(t *testing.T) {
 // Whoever knows only the password of an account with the second step on can
 // never sign in, and must not keep its owner from doing so (EXC-1419).
 func TestAStrangerWithThePasswordDoesNotKeepTheOwnerOut(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
 	for range 40 {
@@ -314,6 +320,7 @@ func TestAStrangerWithThePasswordDoesNotKeepTheOwnerOut(t *testing.T) {
 
 // One IPv6 network is one address here too, and the next network is another.
 func TestTheSignInsOfAnAccountAreCountedByNetwork(t *testing.T) {
+	cheapPasswords(t)
 	r, _, password := officeRouter(t, 1, nil)
 	for i := range rightSignInsPerAccount {
 		if code := loginFrom(r, "[2001:db8:1:2::1]:1", officeName(0), password); code != http.StatusOK {

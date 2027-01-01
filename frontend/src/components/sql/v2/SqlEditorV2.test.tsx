@@ -82,10 +82,10 @@ describe('SqlEditorV2', () => {
     expect(editorText(container)).toBe('SELECT * FROM `users` LIMIT 100;');
   });
 
-  test('the MySQL dialect note is marked Beta', async () => {
+  test('the MySQL dialect note is marked Alpha', async () => {
     renderPage({ databaseType: 'MYSQL' });
     await screen.findByRole('button', { name: 'users' });
-    expect(screen.getByTestId('sql-dialect').parentElement).toHaveTextContent(/MySQL\s*Beta/);
+    expect(screen.getByTestId('sql-dialect').parentElement).toHaveTextContent(/MySQL\s*Alpha/);
   });
 
   test('a table list that cannot load shows the server reason', async () => {

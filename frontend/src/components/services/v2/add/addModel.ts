@@ -1,6 +1,6 @@
 import type { ProjectServices } from '../useProjectServices';
 import { isAddingDatabase } from '../../../../utils/engine';
-import { APPS_STAGE, FUNCTIONS_STAGE, type StageNote } from '../../../../utils/stage';
+import { APPS_STAGE, FUNCTIONS_STAGE, MYSQL_STAGE, STAGE_WORDS, type StageNote } from '../../../../utils/stage';
 
 // 'sibling' is another database beside the one the project has.
 export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage' | 'sibling';
@@ -16,7 +16,7 @@ export interface AddChoice {
 }
 
 const ALL: readonly AddChoice[] = [
-  { kind: 'database', label: 'Database', detail: 'Postgres, MySQL (Beta) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
+  { kind: 'database', label: 'Database', detail: `Postgres, MySQL (${STAGE_WORDS[MYSQL_STAGE.stage]}) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.`, cta: 'Create database' },
   { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue', mark: APPS_STAGE },
   { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
   { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue', mark: FUNCTIONS_STAGE },

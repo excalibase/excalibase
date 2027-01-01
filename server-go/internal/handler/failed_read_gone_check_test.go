@@ -6,11 +6,13 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -94,11 +96,32 @@ func takesAFailedReadAsGone(n ast.Node) bool {
 	return false
 }
 
-// eachGoFile reads every Go file of the server that is not a test.
+// eachGoFile reads every Go file of the server that is not a test. The files are
+// parsed once for all the checks that read them; none may change a tree.
 func eachGoFile(t *testing.T, read func(rel string, fileSet *token.FileSet, file *ast.File)) {
 	t.Helper()
-	const root = "../.."
-	files := 0
+	files, err := serverGoFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) < 500 {
+		t.Fatalf("only %d files read; the check looks in the wrong place", len(files))
+	}
+	for _, f := range files {
+		read(f.rel, f.fileSet, f.file)
+	}
+}
+
+type parsedGoFile struct {
+	rel     string
+	fileSet *token.FileSet
+	file    *ast.File
+}
+
+var serverGoFiles = sync.OnceValues(func() ([]parsedGoFile, error) { return parseGoFiles("../..") })
+
+func parseGoFiles(root string) ([]parsedGoFile, error) {
+	var files []parsedGoFile
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -108,15 +131,23 @@ func eachGoFile(t *testing.T, read func(rel string, fileSet *token.FileSet, file
 		if err != nil {
 			return err
 		}
-		files++
-		read(filepath.ToSlash(strings.TrimPrefix(path, root+"/")), fileSet, file)
+		files = append(files, parsedGoFile{filepath.ToSlash(strings.TrimPrefix(path, root+"/")), fileSet, file})
 		return nil
 	})
-	if err != nil {
+	return files, err
+}
+
+// A file no parser takes must fail the checks, not shrink what they read.
+func TestTheSharedSourceReadFailsOnAFileItCannotParse(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "broken.go"), []byte("package"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if files < 500 {
-		t.Fatalf("only %d files read; the check looks in the wrong place", files)
+	if _, err := parseGoFiles(root); err == nil {
+		t.Error("a broken file was read as if it were fine")
+	}
+	if _, err := parseGoFiles(filepath.Join(root, "missing")); err == nil {
+		t.Error("a folder that is not there was read as an empty one")
 	}
 }
 

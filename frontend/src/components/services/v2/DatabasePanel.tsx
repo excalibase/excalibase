@@ -7,8 +7,9 @@ import { databaseServiceStatus } from '../serviceStatus';
 import { DbOverviewTab } from './DbOverviewTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
-import { engineLabel, isMySQLProject, MYSQL_BETA_NOTE } from '../../../utils/engine';
+import { engineLabel, isMySQLProject } from '../../../utils/engine';
 import { BetaMark } from '../../ui/v2/BetaMark';
+import { MYSQL_STAGE } from '../../../utils/stage';
 import { LazyPart } from '../../ui/v2/LazyPart';
 
 // The panel opens on the overview; the other tabs (editor, charts, logs) are fetched when first opened.
@@ -72,8 +73,8 @@ export function DatabasePanel({ project, tab, onTab, onClose }: PanelProps & { r
   return (
     <PanelFrame
       title="Database"
-      subtitle={<>{engineLabel(project)}{mysql && <>{' '}<BetaMark /></>}</>}
-      note={mysql ? MYSQL_BETA_NOTE : undefined}
+      subtitle={<>{engineLabel(project)}{mysql && <>{' '}<BetaMark stage={MYSQL_STAGE.stage} /></>}</>}
+      note={mysql ? MYSQL_STAGE.note : undefined}
       status={databaseServiceStatus(project)}
       tabsLabel="Database"
       tabs={tabsFor('database')}

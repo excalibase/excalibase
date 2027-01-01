@@ -39,6 +39,7 @@ func (f *mfaFixture) secondStepFrom(ip, token, field, value string) *httptest.Re
 // Wrong app codes lock the app codes, not the account holder: a recovery code still signs in, and the
 // app codes stay locked after it.
 func TestARecoveryCodeGetsInWhileTheCodesAreLocked(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, codes := f.enrol(t)
 	f.lockAppCodes(t, secret)
@@ -52,6 +53,7 @@ func TestARecoveryCodeGetsInWhileTheCodesAreLocked(t *testing.T) {
 }
 
 func TestWrongRecoveryCodesDoNotLockTheAppCodes(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
 	for i := 0; i < studioMFAMaxFailures; i++ {
@@ -67,6 +69,7 @@ func TestWrongRecoveryCodesDoNotLockTheAppCodes(t *testing.T) {
 
 // Wrong recovery codes stay limited: they burn the interim token they were sent with.
 func TestWrongRecoveryCodesBurnOnlyTheirInterimToken(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	_, codes := f.enrol(t)
 	token := f.passwordStep(t)
@@ -111,6 +114,7 @@ func TestOneRecoveryCodeSignsInOnceWhenSentTwiceAtOnce(t *testing.T) {
 // A lock set by wrong app codes while a recovery code is being hashed is kept: the right recovery code
 // signs in but does not clear it.
 func TestALockSetDuringARecoveryCheckIsKept(t *testing.T) {
+	cheapPasswords(t)
 	f := newMFAFixture(t)
 	secret, codes := f.enrol(t)
 	token := f.passwordStep(t)

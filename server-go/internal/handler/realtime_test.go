@@ -151,6 +151,7 @@ func TestRealtimeHandler_NewAndSetPublicationName(t *testing.T) {
 // EXC-650: a project database that accepts the connection and then never
 // answers (a frozen or replaced pod) fails the toggle instead of holding it.
 func TestRealtimeHandler_ListTables_SilentDatabaseFails(t *testing.T) {
+	shortRealtimeIO(t)
 	listener, err := net.Listen("tcp", testLocalhost+":0")
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +183,7 @@ func TestRealtimeHandler_ListTables_SilentDatabaseFails(t *testing.T) {
 		if code != 500 {
 			t.Errorf("silent database: got %d, want 500", code)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(realtimeIOTimeout + 5*time.Second):
 		t.Fatal("the request hung on a database that does not answer")
 	}
 }

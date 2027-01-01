@@ -47,7 +47,7 @@ describe('ServicesCanvas', () => {
 describe('ServicesCanvas, a MySQL database', () => {
   const mysql = { ...services, database: { ...services.database!, databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' } as ProjectServices['database'] };
 
-  test.each([true, false])('its card is marked Beta (phone: %s), and a Postgres card is not', (phone) => {
+  test.each([true, false])('its card is marked Alpha (phone: %s), and a Postgres card is not', (phone) => {
     vi.stubGlobal('matchMedia', () => ({ matches: phone, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     const view = (shown: ProjectServices) => (
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -55,10 +55,10 @@ describe('ServicesCanvas, a MySQL database', () => {
       </QueryClientProvider>
     );
     const { unmount } = render(view(mysql));
-    expect(screen.getByRole('link', { name: /Database.*MySQL 8\.4\.10.*Beta/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Database.*MySQL 8\.4\.10.*Alpha/ })).toBeInTheDocument();
     unmount();
     render(view(services));
-    expect(screen.getByRole('link', { name: /Database.*Postgres 17/ })).not.toHaveTextContent('Beta');
+    expect(screen.getByRole('link', { name: /Database.*Postgres 17/ })).not.toHaveTextContent(/Alpha|Beta/);
   });
 });
 

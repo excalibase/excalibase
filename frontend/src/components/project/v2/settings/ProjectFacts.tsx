@@ -6,6 +6,7 @@ import { formatInstant } from '../../../../utils/instant';
 import { PageSection } from '../ProjectPage';
 import { countOf } from '../../../../utils/plural';
 import { BetaMark } from '../../../ui/v2/BetaMark';
+import { MYSQL_STAGE } from '../../../../utils/stage';
 
 const DASH = '-';
 
@@ -14,7 +15,7 @@ export function ProjectFactsCard({ project }: { readonly project: DatabaseInstan
   const engine = engineLabel(project);
   const facts: [string, React.ReactNode][] = [
     ['Display Name', project.projectName || DASH],
-    ['Database Type', mysql ? <>{engine} <BetaMark /></> : engine],
+    ['Database Type', mysql ? <>{engine} <BetaMark stage={MYSQL_STAGE.stage} /></> : engine],
     ['Tier', project.tier],
     [mysql ? 'MySQL Version' : 'PostgreSQL Version', (mysql ? project.mysqlVersion : project.postgresVersion) || DASH],
     ['Database Name', project.databaseName || DASH],

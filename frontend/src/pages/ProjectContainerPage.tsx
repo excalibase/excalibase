@@ -13,8 +13,7 @@ import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { BetaMark } from '../components/ui/v2/BetaMark';
 import { DatabasePasswordNote } from '../components/DatabaseBeingAdded';
-import { MYSQL_BETA_NOTE } from '../utils/engine';
-import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../utils/stage';
+import { APPS_STAGE, FUNCTIONS_STAGE, MYSQL_STAGE, type Stage } from '../utils/stage';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { serviceStatusLabel } from '../components/services/serviceStatus';
@@ -213,11 +212,11 @@ function AddDatabaseForm({ containerId, orgId, holdsDatabase, onIssued, onCancel
             className={`rounded-lg border-2 p-3 text-left text-sm font-semibold text-text-primary ${tileClass(engine === option)}`}
           >
             {label}
-            {option === 'MYSQL' && <>{' '}<BetaMark /></>}
+            {option === 'MYSQL' && <>{' '}<BetaMark stage={MYSQL_STAGE.stage} /></>}
           </button>
         ))}
       </div>
-      {isMySQL && <output className="block text-xs text-text-secondary">{MYSQL_BETA_NOTE}</output>}
+      {isMySQL && <output className="block text-xs text-text-secondary">{MYSQL_STAGE.note}</output>}
       {isMySQL ? (
         <MySQLVersionPicker
           catalog={mysqlCatalog.data}

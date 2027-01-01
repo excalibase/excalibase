@@ -3,8 +3,7 @@ import { Box, Database, FileText, Globe, SquareTerminal } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import type { Start } from './startOptions';
 import { BetaMark } from '../../ui/v2/BetaMark';
-import { MYSQL_BETA_NOTE } from '../../../utils/engine';
-import { APPS_STAGE, type StageNote } from '../../../utils/stage';
+import { APPS_STAGE, MYSQL_STAGE, STAGE_WORDS, type StageNote } from '../../../utils/stage';
 
 export interface StartCard {
   readonly start: Start;
@@ -22,7 +21,7 @@ export function startCards(opts: { mysql: boolean; apps: boolean; sites: boolean
   return [
     { start: 'empty', label: 'Empty project', icon: Box, text: 'No services yet. Add a database, app or site when you are ready.' },
     { start: 'postgres', label: 'Postgres', icon: Database, text: 'Managed Postgres with automatic backups, and a GraphQL and REST API.' },
-    ...(opts.mysql ? [{ start: 'mysql' as const, label: 'MySQL', icon: Database, text: 'MySQL 8.4 with backups, and a GraphQL and REST API. Realtime and scheduled functions are not available for MySQL yet.', mark: { stage: 'beta' as const, note: MYSQL_BETA_NOTE } }] : []),
+    ...(opts.mysql ? [{ start: 'mysql' as const, label: 'MySQL', icon: Database, text: 'MySQL 8.4 with backups, and a GraphQL and REST API. Realtime and scheduled functions are not available for MySQL yet.', mark: MYSQL_STAGE }] : []),
     { start: 'documentdb', label: 'DocumentDB', icon: FileText, text: opts.documentDbReason ?? 'A document database you connect to with MongoDB drivers.', disabled: opts.documentDbReason !== null },
     ...(opts.apps ? [{ start: 'image' as const, label: 'Deploy an image', icon: SquareTerminal, text: 'Run a container image from your registry. You set the port and variables next.', mark: APPS_STAGE }] : []),
     ...(opts.sites ? [{ start: 'site' as const, label: 'Static site', icon: Globe, text: 'Host built front-end files on your own address. Deploy from CI.' }] : []),
@@ -46,7 +45,7 @@ export function StartWith({ cards, value, onChange, extra }: StartWithProps) {
         {cards.map((card) => {
           const Icon = card.icon;
           const chosen = value === card.start;
-          const name = card.mark ? `${card.label} ${card.mark.stage === 'alpha' ? 'Alpha' : 'Beta'}` : card.label;
+          const name = card.mark ? `${card.label} ${STAGE_WORDS[card.mark.stage]}` : card.label;
           const noteId = card.mark ? `start-${card.start}-stage` : undefined;
           return (
             <label key={card.start} className={cn(OPTION, chosen ? 'border-purple-400 bg-purple-500/10' : 'border-border-primary', card.disabled && 'cursor-not-allowed opacity-60')}>
