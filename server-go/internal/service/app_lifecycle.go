@@ -177,6 +177,9 @@ func (s *AppDeployService) PauseAppForCredit(ctx context.Context, projectID, app
 func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, by apphost.StoppedBy, from []string, admit func(*apphost.App) error) (paused *apphost.App, err error) {
 	defer func() { s.settleLifecycle(projectID, appID, OperationPause, err) }()
 	ctx = context.WithoutCancel(ctx)
+	if !holdsLease(ctx) {
+		ctx = watchLease(ctx)
+	}
 	release, err := s.holdAppForLifecycle(ctx, projectID, appID, OperationPause)
 	if err != nil {
 		return nil, err
@@ -200,6 +203,13 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, b
 		}
 		app = again
 	}
+	return s.stopHeld(ctx, app, by, from)
+}
+
+// stopHeld is the stop itself, for a caller that holds the app's lease and read the app under it. One that lost the lease
+// on the way asks the cluster nothing and writes nothing: another server may have ended the stop and started the app again.
+func (s *AppDeployService) stopHeld(ctx context.Context, app *apphost.App, by apphost.StoppedBy, from []string) (*apphost.App, error) {
+	projectID, appID := app.ProjectID, app.ID
 	namespace, err := s.namespaceFor(projectID)
 	if err != nil {
 		return nil, s.noWorkload(err)
@@ -209,12 +219,19 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, b
 		return nil, err
 	}
 	s.cancelActive(appID)
+	if err := leaseLost(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.runtime.PauseAppWorkload(ctx, namespace, appID); err != nil {
 		return nil, s.putBack(projectID, appID, apphost.StatusPausing, app.Status, err, k8s.ErrAppNotDeployed)
 	}
 	// The pause is asked for, so the warm copies stop being billed even if the pods are slow to go: billing never runs long.
 	s.closeSurge(ctx, projectID, appID)
-	if err := s.runtime.WaitForAppPodsGone(ctx, namespace, appID, s.stopTimeout); err != nil {
+	err = s.runtime.WaitForAppPodsGone(ctx, namespace, appID, s.stopTimeout)
+	if lost := leaseLost(ctx); lost != nil {
+		return nil, lost
+	}
+	if err != nil {
 		return nil, err
 	}
 	return s.apps.Transition(projectID, appID, []string{apphost.StatusPausing}, apphost.StatusStopped)

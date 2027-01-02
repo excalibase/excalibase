@@ -85,7 +85,7 @@ var movers = map[string]string{
 	"internal/service/app_lifecycle.go PauseAppForCredit StopByCredit":                     "the one place that stops and the one that starts",
 	"internal/service/app_lifecycle.go ResumeApp ResumeAppWorkload":                        "the one place that stops and the one that starts",
 	"internal/service/app_lifecycle.go StopApp StopBySuspension":                           "the one place that stops and the one that starts",
-	"internal/service/app_lifecycle.go pause PauseAppWorkload":                             "the one place that stops and the one that starts",
+	"internal/service/app_lifecycle.go stopHeld PauseAppWorkload":                          "the one place that stops and the one that starts",
 	"internal/service/app_lifecycle.go pause StopByOwner":                                  "the one place that stops and the one that starts",
 	"internal/service/app_lifecycle_background.go PauseAppInBackground PauseApp":           "its owner's click, in the background",
 	"internal/service/app_lifecycle_background.go ResumeAppInBackground ResumeApp":         "its owner's click, in the background",

@@ -2444,6 +2444,8 @@ An org counts as at $0 when it is on the FREE plan, holds a credit account and i
 
 The enforcer runs on the leading replica every minute (`credit zero rules` in the log). Each org has its turn of its own, up to three side by side and at most half of the places for pauses and resumes (one at least), so a database that does not stop or start holds up only its org. The pass waits 45 s for its turns; an org still at work after that is logged and left out until its work has ended. With stuck databases of as many orgs as there are turns, the others wait until one ends. When no place is free, nothing is counted as failed: the log says so and the next pass tries again.
 
+An app whose server is lost in the middle of a stop, for credit, a suspension or its owner's click, does not stay `PAUSING`: every replica looks every 30 seconds, takes the app's lease and ends the stop in the name of whoever began it (`cut-off app stops` in the log). So new credit starts the app again only when credit had stopped it.
+
 #### The mails (EXC-866 C.6)
 
 The "services will pause on <date>" email exists, and **`FEATURE_CREDITBURN` refuses to boot without a configured mail sender** (`EMAIL_PROVIDER` resend, ses or smtp with its credentials; `noop`, or a provider with no credentials, counts as none). A separate loop on the leading replica (`credit notice` in the log, every minute, its own lock) mails the org's owners and admins whose email is verified and whose account is active. Developers, viewers, unverified addresses and other orgs' people never get one; each recipient is checked again right before their mail goes, so someone demoted, removed or deactivated since is skipped. Each person gets a mail of their own.
