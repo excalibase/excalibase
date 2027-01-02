@@ -18,6 +18,7 @@ interface NotRunning {
 
 const OPENS_ITSELF = 'This page opens by itself once the database is ready.';
 
+// A deletion names the database: it may be one of several, and then the project stays (EXC-1653).
 const STATES: Readonly<Record<string, NotRunning>> = {
   PROVISIONING: { title: 'Your database is being set up', body: `${OPENS_ITSELF} It usually takes a few minutes.`, waits: true },
   PAUSING: { title: 'This project is pausing', body: 'Its database stops serving while it is paused. Resume it from the overview.', waits: true },
@@ -25,11 +26,11 @@ const STATES: Readonly<Record<string, NotRunning>> = {
   RESUMING: { title: 'This project is resuming', body: OPENS_ITSELF, waits: true },
   RESTORING: { title: 'The database is being restored', body: OPENS_ITSELF, waits: true },
   UPGRADING: { title: 'The database is being upgraded', body: OPENS_ITSELF, waits: true },
-  PENDING_DELETION: { title: 'This project is scheduled for deletion', body: 'Its database is no longer served. The overview shows when it will be removed.', waits: false },
+  PENDING_DELETION: { title: 'This database is scheduled for deletion', body: 'It is no longer served. The overview shows when it will be removed.', waits: false },
   FAILED: { title: 'The database could not be created', body: 'The overview shows which step failed.', waits: false },
-  DELETING: { title: 'This project is being deleted', body: 'Its database is no longer served.', waits: false },
-  DEPROVISIONED: { title: 'This project has been deleted', body: 'Its database is no longer served.', waits: false },
-  BACKUPS_PENDING_DELETE: { title: 'This project has been deleted', body: 'Its database is no longer served.', waits: false },
+  DELETING: { title: 'This database is being deleted', body: 'It is no longer served.', waits: false },
+  DEPROVISIONED: { title: 'This database has been deleted', body: 'It is no longer served.', waits: false },
+  BACKUPS_PENDING_DELETE: { title: 'This database has been deleted', body: 'It is no longer served.', waits: false },
 };
 
 function notRunning(project: DatabaseInstance): NotRunning {

@@ -21,15 +21,17 @@ import { panelSearch, parsePanelState, serviceKey, type ServiceRef } from '../co
 import { hasService, isEmptyProject, useProjectServices } from '../components/services/v2/useProjectServices';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
-import { formatInstant } from '../utils/instant';
+import { useLeavesAlone } from '../api/projectDatabases';
+import { scheduledForDeletion } from '../utils/deletionNotice';
 import { isRestoreInterrupted } from '../utils/restoreState';
 import { serverErrorStatus } from '../utils/serverError';
 
 // Its services are refused while it waits, so the tab says why and where the deletion is cancelled.
 function DeletionNotice({ projectId, dueAt, unlisted }: { readonly projectId: string; readonly dueAt?: string; readonly unlisted: boolean }) {
+  const alone = useLeavesAlone(projectId);
   return (
     <output data-testid="services-deletion-scheduled" className="mx-5 mt-3 block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">
-      This project is scheduled for deletion on {dueAt ? formatInstant(dueAt) : 'its due date'}. An org owner can cancel it.{' '}
+      {scheduledForDeletion(dueAt, alone)} An org owner can cancel it.{' '}
       {unlisted && 'Its apps and other services are not listed while it waits. '}
       <Link to={`/project/${projectId}/settings`} className="text-accent-primary-hover underline">Cancel the deletion in Settings</Link>
     </output>

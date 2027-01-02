@@ -289,6 +289,22 @@ describe('Danger zone', () => {
       { kind: 'database', id: 'p1', name: 'main', status: 'PENDING_DELETION' }, { kind: 'database', id: 'p2', name: 'ledger', status }, { kind: 'app', id: 'a1', name: 'web', status: 'ACTIVE' }] }];
     plane.routes['/projects/p2/apps/'] = [];
   };
+  // EXC-1653: whoever deletes one database must not read that the whole project goes.
+  test('a database of several that waits for its deletion names itself, and says what stays', async () => {
+    second();
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    const notice = await screen.findByTestId('deletion-scheduled');
+    await waitFor(() => expect(notice).toHaveTextContent('The database main is scheduled for deletion on'));
+    expect(notice).toHaveTextContent('The project and its other databases stay.');
+    expect(notice).not.toHaveTextContent('This project is scheduled');
+  });
+
+  test('the last database that waits still says the project goes', async () => {
+    second('DELETING');
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    expect(await screen.findByTestId('deletion-scheduled')).toHaveTextContent('This project is scheduled for deletion on');
+  });
+
   const WHOLE = 'To delete the whole project, delete each of its databases. The one its apps run beside goes last, and the last one takes the project, its apps and its members with it.';
 
   test('a database of several says how the whole project is deleted, a project with one database does not', async () => {

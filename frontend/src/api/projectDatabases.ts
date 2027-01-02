@@ -204,6 +204,12 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   return siblings ? { state: 'ready', siblings } : { state: 'off' };
 }
 
+// The name of a database whose project stays when it goes; undefined where the whole project goes, or nothing is known.
+export function useLeavesAlone(databaseId: string): string | undefined {
+  const siblings = useKnownSiblings(databaseId);
+  return siblings && siblings.others.length > 0 ? siblings.self.name : undefined;
+}
+
 // The same, read from the list as it stands, for a label that is only shown: none while the list is loading.
 export function useKnownSiblings(databaseId: string): DatabaseSiblings | undefined {
   const container = useContainerOfDatabase(databaseId, true);

@@ -502,6 +502,18 @@ describe('DeleteDatabaseModal', () => {
   });
 });
 
+// EXC-1653
+describe('DeleteDatabaseModal: a project without a database', () => {
+  test('names what goes, and no database', async () => {
+    vi.clearAllMocks();
+    world = { multi: true, services: [two[0], two[2]], apps: [], listCalls: 0 };
+    install();
+    open('db-1', vi.fn(), vi.fn(), undefined, { noDatabase: true } as Partial<DatabaseInstance>);
+    expect(await screen.findByText(/apps, files and members go with it/)).toBeTruthy();
+    expect(screen.queryByText(/last database/)).toBeNull();
+  });
+});
+
 // EXC-1331: the backup kept of a MySQL database leaves the app's users behind, said before the delete.
 const NOT_KEPT = "The kept backup does not hold your app's users and sign-in data. They are deleted for good.";
 

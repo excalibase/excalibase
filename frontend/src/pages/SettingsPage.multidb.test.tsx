@@ -43,14 +43,14 @@ beforeEach(() => {
   });
 });
 
-function show() {
+function show(project: Partial<DatabaseInstance> = {}) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter>
         <DangerZone
-          project={{ projectId: 'db-2', status: 'ACTIVE' } as DatabaseInstance}
+          project={{ projectId: 'db-2', status: 'ACTIVE', ...project } as DatabaseInstance}
           protectedFromDeletion={false}
           onDelete={() => undefined}
           deleting={false}
@@ -79,5 +79,13 @@ describe('Danger Zone of a database among several', () => {
     expect(screen.getByTestId('deletion-grace-note').textContent).toContain(
       'Deleting stops this project',
     );
+  });
+
+  // EXC-1653
+  test('one of several that waits for its deletion names itself and what stays', async () => {
+    show({ status: 'PENDING_DELETION', deletionDueAt: '2027-01-09T00:00:00Z' });
+    const notice = screen.getByTestId('deletion-scheduled');
+    await waitFor(() => expect(notice).toHaveTextContent('The database ledger is scheduled for deletion on'));
+    expect(notice).toHaveTextContent('The project and its other databases stay.');
   });
 });

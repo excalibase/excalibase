@@ -31,6 +31,8 @@ var downCases = []downCase{
 	{name: "being restored", status: string(domain.StatusRestoring), want: "restoring"},
 	{name: "stopped by a restore", status: string(domain.StatusRestoring), step: domain.RestoreStepRestoreStopped, want: "unavailable"},
 	{name: "deleting", status: string(domain.StatusDeleting)},
+	{name: "waiting for its deletion", status: string(domain.StatusPendingDeletion), want: "unavailable"},
+	{name: "waiting under a suspended owner", status: string(domain.StatusPendingDeletion), suspended: true},
 	{name: "restoring under a suspended owner", status: string(domain.StatusRestoring), suspended: true},
 }
 

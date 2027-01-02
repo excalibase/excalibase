@@ -54,4 +54,12 @@ describe('DatabaseRunning', () => {
     expect(screen.getByRole('link', { name: /overview/i })).toHaveAttribute('href', '/project/proj-1');
     expect(panel.querySelector('.animate-spin') !== null).toBe(waits);
   });
+
+  // EXC-1653: the database may be one of several, and then the project stays.
+  test.each(['PENDING_DELETION', 'DELETING', 'DEPROVISIONED', 'BACKUPS_PENDING_DELETE'])('%s speaks of the database, not of the project', async (status) => {
+    renderWith({ status });
+    const panel = await screen.findByTestId('database-not-running');
+    expect(panel).toHaveTextContent('This database');
+    expect(panel).not.toHaveTextContent('This project');
+  });
 });
