@@ -12,6 +12,24 @@ import (
 // incomplete rather than failed outright.
 var ErrWaitTimeout = errors.New("timed out waiting for resource")
 
+// ErrNotYet is a wait's answer to LookOnce when what it waits for is not there yet. It is no failure: ask again later.
+var ErrNotYet = errors.New("not there yet")
+
+// notYetFormat names what is not there yet.
+const notYetFormat = "%w: %s"
+
+type lookOnceKey struct{}
+
+// LookOnce makes the waits under ctx look once and answer ErrNotYet instead of waiting, so the caller holds no place meanwhile.
+// It begins anew at its next look, so every function called with it has to be safe to call again from its start, and has to
+// hand ErrNotYet on. How often to look is the caller's to count: the wait's own limit does not hold here. Waits with a loop
+// of their own, as some on a single host have, do not know it.
+func LookOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lookOnceKey{}, true)
+}
+
+func looksOnce(ctx context.Context) bool { return ctx.Value(lookOnceKey{}) != nil }
+
 // Poller bounds a wait: how often to re-check a resource and how long to
 // keep trying. Now and After are the only clock access, so tests drive the
 // wait without sleeping.
@@ -57,6 +75,9 @@ func (p Poller) WaitUntilReady(ctx context.Context, what string, ready func(cont
 		if ok {
 			return nil
 		}
+		if looksOnce(ctx) {
+			return fmt.Errorf(notYetFormat, ErrNotYet, what)
+		}
 		if !p.now().Before(deadline) {
 			return fmt.Errorf("%w: %s not ready after %s", ErrWaitTimeout, what, p.Timeout)
 		}
@@ -80,6 +101,9 @@ func (p Poller) WaitUntilClear(ctx context.Context, what string, remaining func(
 		}
 		if len(left) == 0 {
 			return nil
+		}
+		if looksOnce(ctx) {
+			return fmt.Errorf("%w: %s still holds %v", ErrNotYet, what, left)
 		}
 		if !p.now().Before(deadline) {
 			return fmt.Errorf("%w: %s still holds %v after %s", ErrWaitTimeout, what, left, p.Timeout)

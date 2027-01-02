@@ -661,6 +661,9 @@ func (p *MySQLProvisioner) awaitServersGone(ctx context.Context, namespace, proj
 	if ctx.Err() != nil {
 		return fmt.Errorf("the delete ended while it waited for %s: %w", what, ctx.Err())
 	}
+	if errors.Is(err, ErrNotYet) {
+		return err // one look is no wait: the servers keep their time to stop
+	}
 	if err != nil {
 		log.Printf("delete %s: the namespace goes before its servers: %v", projectID, err)
 	}
