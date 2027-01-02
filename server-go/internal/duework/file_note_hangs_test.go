@@ -14,7 +14,7 @@ import (
 func TestANoteOnADiskThatHangsEndsInTime(t *testing.T) {
 	note := &FileNote{Path: filepath.Join(t.TempDir(), "queue-note")}
 	if err := syscall.Mkfifo(note.Path, 0o600); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	for what, ask := range map[string]func(context.Context) error{
 		"read":  func(ctx context.Context) error { _, err := note.Seen(ctx); return err },
