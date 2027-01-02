@@ -47,19 +47,24 @@ func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replace
 	if err != nil {
 		return false, fmt.Errorf(routeDataFailed, err)
 	}
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number)
-		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), clock_timestamp(), clock_timestamp(), nextval('route_number'))
+	var own bool
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
+		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), clock_timestamp(), clock_timestamp(), nextval('route_number'),
+			GREATEST(now(), (SELECT state_since FROM database_instances WHERE project_id = $1)))
 		ON CONFLICT (kind, project_id) DO UPDATE SET
 			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
 			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
-			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = now()
-		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR `+takenBack, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...)))
-	if err != nil {
+			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = EXCLUDED.said_at
+		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR `+takenBack+`
+		RETURNING xmin = pg_current_xact_id()::xid`, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...))).Scan(&own)
+	switch {
+	case err == nil && !own: // the trigger of state_since knows the click's own row by the number of its whole transaction
+		return false, errors.New("a route may not start inside a savepoint")
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, sql.ErrNoRows):
 		return false, fmt.Errorf("start route: %w", err)
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return err == nil, err
 	}
 	var same bool
 	if err := tx.QueryRowContext(ctx, `SELECT route = $2 AND NOT undoing AND data @> COALESCE($3::jsonb, '{}') FROM due_work
