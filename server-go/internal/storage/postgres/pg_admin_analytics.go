@@ -55,7 +55,12 @@ const (
 
 	// The refused set is read once from the audit log by its timestamp index,
 	// never per account: the log has no index on the user.
-	signupTotalsSQL = customersSQL + `,
+	signupTotalsSQL = `
+	WITH customers AS (
+		SELECT u.id, u.email, u.created_at, u.email_verified_at, u.last_login_at, s.user_id IS NOT NULL AS suspended
+		FROM users u LEFT JOIN abuse_suspensions s ON s.user_id = u.id
+		WHERE u.kind = 'human' AND u.role = 'user' AND u.created_at >= $1
+	),
 		refused AS (SELECT DISTINCT user_id FROM audit_log WHERE action IN ($3, $4) AND timestamp >= $1)
 		SELECT COUNT(*),
 		       COUNT(*) FILTER (WHERE suspended),
@@ -66,7 +71,12 @@ const (
 		       COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM refused WHERE refused.user_id = customers.id))
 		FROM customers`
 
-	signupDomainsSQL = customersSQL + `
+	signupDomainsSQL = `
+	WITH customers AS (
+		SELECT u.id, u.email, u.created_at, u.email_verified_at, u.last_login_at, s.user_id IS NOT NULL AS suspended
+		FROM users u LEFT JOIN abuse_suspensions s ON s.user_id = u.id
+		WHERE u.kind = 'human' AND u.role = 'user' AND u.created_at >= $1
+	)
 		SELECT lower(split_part(email, '@', 2)) AS domain, COUNT(*), COUNT(*) FILTER (WHERE suspended)
 		FROM customers GROUP BY domain ORDER BY COUNT(*) DESC, domain LIMIT $2`
 )
@@ -147,14 +157,30 @@ const (
 		SELECT to_char(timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COUNT(*), COUNT(DISTINCT user_id)
 		FROM refusals GROUP BY 1`
 
-	refusalTotalsSQL = refusalsSQL + `
+	refusalTotalsSQL = `
+	WITH refusals AS (
+		SELECT a.timestamp, a.user_id, a.project_id, a.action, left(a.details, 300) AS details,
+		       COALESCE(u.email, '') AS email, u.active, s.user_id IS NOT NULL AS suspended
+		FROM audit_log a
+		JOIN users u ON u.id = a.user_id AND u.kind = 'human' AND u.role = 'user'
+		LEFT JOIN abuse_suspensions s ON s.user_id = u.id
+		WHERE a.action IN ($2, $3) AND a.timestamp >= $1
+	)
 		SELECT COUNT(*) FILTER (WHERE action = $2),
 		       COUNT(*) FILTER (WHERE action = $3),
 		       COUNT(DISTINCT user_id),
 		       COUNT(DISTINCT user_id) FILTER (WHERE active AND NOT suspended)
 		FROM refusals`
 
-	latestRefusalsSQL = refusalsSQL + `
+	latestRefusalsSQL = `
+	WITH refusals AS (
+		SELECT a.timestamp, a.user_id, a.project_id, a.action, left(a.details, 300) AS details,
+		       COALESCE(u.email, '') AS email, u.active, s.user_id IS NOT NULL AS suspended
+		FROM audit_log a
+		JOIN users u ON u.id = a.user_id AND u.kind = 'human' AND u.role = 'user'
+		LEFT JOIN abuse_suspensions s ON s.user_id = u.id
+		WHERE a.action IN ($2, $3) AND a.timestamp >= $1
+	)
 		SELECT timestamp, user_id, project_id, action, details, email, suspended
 		FROM refusals ORDER BY timestamp DESC LIMIT $4`
 )

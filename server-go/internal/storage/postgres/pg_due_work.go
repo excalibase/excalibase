@@ -116,23 +116,25 @@ func kindFilter(kinds []string) any {
 	return pq.Array(kinds)
 }
 
+const armDueWorkSQL = `
+		INSERT INTO due_work (kind, project_id, due_at, updated_at)
+		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
+		ON CONFLICT (kind, project_id) DO UPDATE SET
+			due_at = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.due_at ELSE EXCLUDED.due_at END,
+			rearm_due = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN EXCLUDED.due_at ELSE NULL END,
+			wake_due = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.wake_due ELSE NULL END,
+			lease_owner = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.lease_owner ELSE NULL END,
+			lease_expires_at = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.lease_expires_at ELSE NULL END,
+			attempts = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.attempts ELSE 0 END,
+			last_error = CASE WHEN (due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4) THEN due_work.last_error ELSE '' END,
+			updated_at = $4`
+
 // ArmDueWork sets the row due at due and clears any announcement. A row a replica
 // is running right now keeps its lease (taking it would skip that run's
 // follow-up, a backup) and remembers the new time in rearm_due, which the
 // holder's completion arms in place of the time it worked out before the change.
 func (s *Store) ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO due_work (kind, project_id, due_at, updated_at)
-		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
-		ON CONFLICT (kind, project_id) DO UPDATE SET
-			due_at = CASE WHEN `+heldSQL+` THEN due_work.due_at ELSE EXCLUDED.due_at END,
-			rearm_due = CASE WHEN `+heldSQL+` THEN EXCLUDED.due_at ELSE NULL END,
-			wake_due = CASE WHEN `+heldSQL+` THEN due_work.wake_due ELSE NULL END,
-			lease_owner = CASE WHEN `+heldSQL+` THEN due_work.lease_owner ELSE NULL END,
-			lease_expires_at = CASE WHEN `+heldSQL+` THEN due_work.lease_expires_at ELSE NULL END,
-			attempts = CASE WHEN `+heldSQL+` THEN due_work.attempts ELSE 0 END,
-			last_error = CASE WHEN `+heldSQL+` THEN due_work.last_error ELSE '' END,
-			updated_at = $4`, kind, projectID, due, now)
+	_, err := s.db.ExecContext(ctx, armDueWorkSQL, kind, projectID, due, now)
 	if err != nil {
 		return fmt.Errorf("arm due work: %w", err)
 	}

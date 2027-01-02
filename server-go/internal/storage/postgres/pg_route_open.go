@@ -2,10 +2,12 @@ package postgres
 
 import "context"
 
+const openRouteSQL = `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1 AND NOT EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at))`
+
 // OpenRoute says whether the project has an open job on the queue. One that was taken back will do nothing more, so it keeps
 // nobody busy.
 func (s *Store) OpenRoute(ctx context.Context, projectID string) (open bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1 AND NOT `+takenBack+`)`, projectID).Scan(&open)
+	err = s.db.QueryRowContext(ctx, openRouteSQL, projectID).Scan(&open)
 	return open, err
 }
 

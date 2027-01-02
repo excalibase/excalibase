@@ -49,9 +49,12 @@ func scanProject(row rowScanner) (*domain.Project, error) {
 	return &project, nil
 }
 
+const findProjectSQL = `SELECT id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at,
+	coalesce(legacy_id, ''), created_at, updated_at, deleted_at, native, add_failure_reason, add_failure_at FROM projects WHERE id = $1`
+
 // FindProject reads one container.
 func (s *Store) FindProject(ctx context.Context, id string) (*domain.Project, error) {
-	return scanProject(s.db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE id = $1`, id))
+	return scanProject(s.db.QueryRowContext(ctx, findProjectSQL, id))
 }
 
 // ProjectForDatabase reads the container that holds a database.
@@ -62,9 +65,12 @@ func (s *Store) ProjectForDatabase(ctx context.Context, databaseID string) (*dom
 		FROM projects p JOIN database_instances d ON d.container_id = p.id WHERE d.project_id = $1`, databaseID))
 }
 
+const projectsOfOrgSQL = `SELECT id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at,
+	coalesce(legacy_id, ''), created_at, updated_at, deleted_at, native, add_failure_reason, add_failure_at FROM projects WHERE org_id = $1 ORDER BY created_at, id`
+
 // ProjectsOfOrg lists an org's containers, oldest first.
 func (s *Store) ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE org_id = $1 ORDER BY created_at, id`, orgID)
+	rows, err := s.db.QueryContext(ctx, projectsOfOrgSQL, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list project containers: %w", err)
 	}

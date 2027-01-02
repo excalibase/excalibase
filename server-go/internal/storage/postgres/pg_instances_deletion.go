@@ -129,7 +129,8 @@ var _ storage.DeletionProtectionWriter = (*Store)(nil)
 func (s *Store) WriteDeletionProtection(projectID string, enabled bool, expected string) error {
 	res, err := s.db.Exec(`
 		UPDATE database_instances SET deletion_protection = $2, updated_at = NOW()
-		WHERE project_id = $1 AND status = $3 AND status <> ALL($4) AND NOT ($2 AND `+deletionStandsSQL+`)`,
+		WHERE project_id = $1 AND status = $3 AND status <> ALL($4) AND NOT ($2 AND (status = 'PENDING_DELETION' OR status IN ('PAUSING', 'PAUSED')
+	AND COALESCE(pause_reason, '') = 'deletion' AND deletion_scheduled_at IS NOT NULL))`,
 		projectID, enabled, expected, pq.Array(deletionStatuses))
 	if err != nil {
 		return fmt.Errorf("switch the deletion protection: %w", err)
@@ -148,9 +149,12 @@ func (s *Store) WriteDeletionProtection(projectID string, enabled bool, expected
 const deletionStandsSQL = `(status = 'PENDING_DELETION' OR status IN ('PAUSING', 'PAUSED')
 	AND COALESCE(pause_reason, '') = '` + pauseReasonDeletion + `' AND deletion_scheduled_at IS NOT NULL)`
 
+const deletionStandsOfSQL = `SELECT (status = 'PENDING_DELETION' OR status IN ('PAUSING', 'PAUSED')
+	AND COALESCE(pause_reason, '') = 'deletion' AND deletion_scheduled_at IS NOT NULL) FROM database_instances WHERE project_id = $1 AND status = $2`
+
 func (s *Store) explainRefusedProtection(projectID string, enabled bool, expected string) error {
 	var stands bool
-	err := s.db.QueryRow(`SELECT `+deletionStandsSQL+` FROM database_instances WHERE project_id = $1 AND status = $2`, projectID, expected).Scan(&stands)
+	err := s.db.QueryRow(deletionStandsOfSQL, projectID, expected).Scan(&stands)
 	if err == nil && enabled && stands {
 		return fmt.Errorf("%w: the deletion of %s has begun", storage.ErrProjectStatusChanged, projectID)
 	}

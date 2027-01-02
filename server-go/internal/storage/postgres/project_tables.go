@@ -72,8 +72,8 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"app_deploys":                 ScopeContainer,
 	"app_domains":                 ScopeContainer,
 	"app_git_connections":         ScopeContainer,
-	"app_net_hourly":              ScopeContainer,
-	"app_net_samples":             ScopeContainer,
+	netHourlyTable:                ScopeContainer,
+	netSamplesTable:               ScopeContainer,
 	"app_previews":                ScopeContainer,
 	"apps":                        ScopeContainer,
 	"app_secret_reap_marks":       ScopeOwner,
@@ -120,7 +120,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 // historyTables are container-level but keep their rows when the project is gone: network samples are
 // abuse evidence (owner and tier sit on the row for that); a queued log deletion outlives its project because Loki finishes
 // it up to a day after the delete and the worker goes by project id. Their container_id is nullable and has no key.
-var historyTables = map[string]bool{"app_net_samples": true, "app_net_hourly": true, "project_log_deletions": true}
+var historyTables = map[string]bool{netSamplesTable: true, netHourlyTable: true, "project_log_deletions": true}
 
 // ConstrainedContainerTables lists the container-level tables whose container_id is NOT NULL and keyed (P6): all but the history tables.
 func ConstrainedContainerTables() []string {

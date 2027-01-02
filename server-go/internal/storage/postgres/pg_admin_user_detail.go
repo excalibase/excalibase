@@ -25,12 +25,16 @@ const accountWorkOpenSQL = `EXISTS (SELECT 1 FROM due_work w WHERE w.project_id 
 	                 WHERE r.user_id = u.id AND r.start_after < 'infinity'))))`
 
 const userProfileSQL = `
-	SELECT u.id, u.email, u.username, u.role, ` + statusExpr + `, u.email_verified_at, u.created_at, u.last_login_at, u.last_login_ip,
+	SELECT u.id, u.email, u.username, u.role, CASE WHEN s.user_id IS NOT NULL THEN 'suspended' WHEN NOT u.active THEN 'disabled' ELSE 'active' END, u.email_verified_at, u.created_at, u.last_login_at, u.last_login_ip,
 	       s.user_id IS NOT NULL, COALESCE(s.reason, ''), COALESCE(s.reason_code, ''), s.suspended_at,
 	       (SELECT count(*) FROM abuse_suspension_apps g JOIN apps p ON p.id = g.app_id AND p.status <> 'ACTIVE'
 	        AND NOT (p.status = 'PAUSED' AND COALESCE(p.doc->>'stoppedBy', '') = 'owner')
 	        WHERE g.user_id = u.id AND g.start_after = 'infinity'),
-	       ` + accountWorkOpenSQL + `
+	       EXISTS (SELECT 1 FROM due_work w WHERE w.project_id = u.id
+	        AND w.kind = CASE WHEN s.user_id IS NULL THEN 'account_open' ELSE 'account_close' END
+	        AND (w.lease_owner IS NOT NULL OR w.last_error <> '' OR w.due_at < w.keep_until
+	             OR (s.user_id IS NULL AND EXISTS (SELECT 1 FROM abuse_suspension_apps r
+	                 WHERE r.user_id = u.id AND r.start_after < 'infinity'))))
 	FROM users u
 	LEFT JOIN abuse_suspensions s ON s.user_id = u.id
 	WHERE u.id = $1`
@@ -43,7 +47,7 @@ const userOrgsSQL = `
 	LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $1
 	WHERE m.user_id IS NOT NULL OR o.owner_id = $1 OR EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = o.id AND a.user_id = $1)
 	ORDER BY o.name, o.id
-	LIMIT ` + "100"
+	LIMIT 100`
 
 const userProjectsSQL = `
 	SELECT di.project_id, COALESCE(di.project_name, ''), di.org_id, o.name, di.status
@@ -52,7 +56,7 @@ const userProjectsSQL = `
 	LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $1
 	WHERE m.user_id IS NOT NULL OR o.owner_id = $1 OR EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = o.id AND a.user_id = $1)
 	ORDER BY o.name, di.project_id
-	LIMIT ` + "100"
+	LIMIT 100`
 
 const suspensionHistorySQL = `
 	SELECT a.action, COALESCE(a.user_id, ''), COALESCE(au.email, ''), COALESCE(a.details, ''), a.timestamp

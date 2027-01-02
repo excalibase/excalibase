@@ -16,19 +16,19 @@ const (
 	triageCapLock = 7560001
 )
 
-// triageBucketSQL is PeakBucket in SQL, so the queue filters before it limits.
-const triageBucketSQL = `CASE WHEN $1::float8 <= 1 THEN 0 WHEN r.peak <= 0 THEN -1000
-	ELSE floor(ln(r.peak) / ln($1::float8) + 1e-9)::int END`
+// triageQueueSQL works out PeakBucket in SQL, so the queue filters before it limits.
+const triageQueueSQL = `SELECT id, signal, peak, last_seen, reported IS NOT NULL FROM (
+		SELECT r.id, r.signal, r.peak, r.last_seen, CASE WHEN $1::float8 <= 1 THEN 0 WHEN r.peak <= 0 THEN -1000
+	ELSE floor(ln(r.peak) / ln($1::float8) + 1e-9)::int END AS current_bucket,
+			(SELECT max(t.peak_bucket) FROM abuse_triage t
+				WHERE t.owner_id = r.owner_id AND t.app_id = r.app_id AND t.bucket = r.bucket AND t.signal = r.signal) AS reported
+		FROM abuse_review r WHERE r.status = 'open') pending
+		WHERE reported IS NULL OR reported < current_bucket ORDER BY last_seen, id LIMIT $2`
 
 // Queue lists open reviews that have no report at their current peak bucket, oldest activity
 // first. A review that was reported at a lower bucket comes back marked for re-triage.
 func (s *Store) Queue(ctx context.Context, growth float64, limit int) ([]abusetriage.QueueItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, signal, peak, last_seen, reported IS NOT NULL FROM (
-		SELECT r.id, r.signal, r.peak, r.last_seen, `+triageBucketSQL+` AS current_bucket,
-			(SELECT max(t.peak_bucket) FROM abuse_triage t
-				WHERE t.owner_id = r.owner_id AND t.app_id = r.app_id AND t.bucket = r.bucket AND t.signal = r.signal) AS reported
-		FROM abuse_review r WHERE r.status = 'open') pending
-		WHERE reported IS NULL OR reported < current_bucket ORDER BY last_seen, id LIMIT $2`, growth, limit)
+	rows, err := s.db.QueryContext(ctx, triageQueueSQL, growth, limit)
 	if err != nil {
 		return nil, fmt.Errorf("triage queue: %w", err)
 	}

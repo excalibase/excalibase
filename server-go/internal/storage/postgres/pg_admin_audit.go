@@ -32,7 +32,14 @@ const auditSelect = `
 // does. The action filter is an anchored LIKE with the request's wildcards
 // escaped, so it is a prefix match the text_pattern_ops index serves, and the
 // actor is resolved to account ids first so the user_id index serves it too.
-const auditPageSQL = auditSelect + `
+const auditPageSQL = `
+	SELECT a.id, a.timestamp, COALESCE(a.user_id, ''), COALESCE(au.email, ''), a.action,
+	       COALESCE(a.resource, ''), COALESCE(a.resource_id, ''), COALESCE(tu.email, ''),
+	       COALESCE(a.details, ''), COALESCE(a.ip_address, '')
+	FROM audit_log a
+	LEFT JOIN users au ON au.id = a.user_id
+	LEFT JOIN users tu ON a.resource = 'user' AND tu.id = a.resource_id
+	WHERE a.via = ''
 	  AND ($1::bigint = 0 OR a.id < $1)
 	  AND ($2::text[] IS NULL OR a.user_id = ANY($2))
 	  AND ($3::text = '' OR a.action LIKE $3 || '%')

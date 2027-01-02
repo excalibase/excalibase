@@ -10,7 +10,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
-	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 
 	"github.com/lib/pq"
@@ -33,14 +32,18 @@ func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.U
 	return &user, nil
 }
 
+const ownedAppsSQL = `
+		SELECT a.project_id, a.id, a.name, a.status, COALESCE((a.doc->>'replicas')::int, 0), COALESCE(d.project_name, pc.name, '')
+		FROM apps a
+	LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+	LEFT JOIN database_instances d ON d.project_id = a.project_id
+		JOIN orgs o ON o.id = COALESCE(pc.org_id, d.org_id)
+		WHERE o.owner_id = $1 AND a.preview_of IS NULL
+		ORDER BY a.project_id, a.created_at, a.id`
+
 // OwnedApps lists the apps in projects of orgs the account owns.
 func (a *AdminConsole) OwnedApps(ctx context.Context, userID string) ([]adminconsole.OwnedApp, error) {
-	rows, err := a.db.QueryContext(ctx, `
-		SELECT a.project_id, a.id, a.name, a.status, COALESCE((a.doc->>'replicas')::int, 0), COALESCE(d.project_name, pc.name, '')
-		FROM `+planbudget.OrgAppsFrom+`
-		JOIN orgs o ON o.id = `+planbudget.AppOrgID+`
-		WHERE o.owner_id = $1 AND a.preview_of IS NULL
-		ORDER BY a.project_id, a.created_at, a.id`, userID)
+	rows, err := a.db.QueryContext(ctx, ownedAppsSQL, userID)
 	if err != nil {
 		return nil, err
 	}

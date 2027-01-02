@@ -108,16 +108,22 @@ func (s *Store) PruneNetSamples(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx, rollupNetHoursSQL, now.Truncate(time.Hour)); err != nil {
 		return fmt.Errorf("roll up net samples: %w", err)
 	}
-	if err := s.deleteInBatches(ctx, "app_net_samples", "ts", now.Add(-netMinuteRetention).Truncate(time.Hour)); err != nil {
+	if err := s.deleteInBatches(ctx, netSamplesTable, pruneNetMinutesSQL, now.Add(-netMinuteRetention).Truncate(time.Hour)); err != nil {
 		return err
 	}
-	return s.deleteInBatches(ctx, "app_net_hourly", "hour", now.Add(-netHourlyRetention).Truncate(time.Hour))
+	return s.deleteInBatches(ctx, netHourlyTable, pruneNetHoursSQL, now.Add(-netHourlyRetention).Truncate(time.Hour))
 }
 
-// deleteInBatches removes rows older than the cutoff; table and column are
-// constants of this file, never input.
-func (s *Store) deleteInBatches(ctx context.Context, table, column string, cutoff time.Time) error {
-	query := fmt.Sprintf(`DELETE FROM %[1]s WHERE ctid IN (SELECT ctid FROM %[1]s WHERE %[2]s < $1 LIMIT $2)`, table, column)
+const (
+	netSamplesTable = "app_net_samples"
+	netHourlyTable  = "app_net_hourly"
+
+	pruneNetMinutesSQL = `DELETE FROM app_net_samples WHERE ctid IN (SELECT ctid FROM app_net_samples WHERE ts < $1 LIMIT $2)`
+	pruneNetHoursSQL   = `DELETE FROM app_net_hourly WHERE ctid IN (SELECT ctid FROM app_net_hourly WHERE hour < $1 LIMIT $2)`
+)
+
+// deleteInBatches runs a delete of rows older than the cutoff until a batch is not full; table is for the error.
+func (s *Store) deleteInBatches(ctx context.Context, table, query string, cutoff time.Time) error {
 	for {
 		result, err := s.db.ExecContext(ctx, query, cutoff.UTC(), netPruneBatch)
 		if err != nil {

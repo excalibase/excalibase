@@ -14,7 +14,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
-	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // ErrReviewNotOpen is a dismissal of a review that is unknown or already closed.
@@ -340,12 +339,16 @@ func (s *Store) NetVolumes(ctx context.Context, now time.Time) ([]behaviour.AppV
 const projectOwnersSQL = `SELECT x.project_id, o.owner_id, o.tier
 	FROM (SELECT project_id, org_id FROM database_instances
 	      UNION
-	      SELECT a.project_id, ` + planbudget.AppOrgID + ` FROM ` + planbudget.OrgAppsFrom + `) x
+	      SELECT a.project_id, COALESCE(pc.org_id, d.org_id) FROM apps a
+	LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+	LEFT JOIN database_instances d ON d.project_id = a.project_id) x
 	JOIN orgs o ON o.id = x.org_id`
 
 // directoryAppsSQL reads every app with its org through its container, else its database.
 const directoryAppsSQL = `SELECT a.project_id, a.id, a.name, a.status, a.updated_at, COALESCE(d.project_name, pc.name, ''), o.id, o.owner_id, o.tier
-	FROM ` + planbudget.OrgAppsFrom + ` JOIN orgs o ON o.id = ` + planbudget.AppOrgID + ` ORDER BY a.project_id, a.id`
+	FROM apps a
+	LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+	LEFT JOIN database_instances d ON d.project_id = a.project_id JOIN orgs o ON o.id = COALESCE(pc.org_id, d.org_id) ORDER BY a.project_id, a.id`
 
 // ProjectOwners is each project's owner and tier now, for the meter to stamp on its samples.
 func (s *Store) ProjectOwners(ctx context.Context) (map[string]netmeter.Owner, error) {

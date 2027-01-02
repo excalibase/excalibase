@@ -123,12 +123,15 @@ func (s *Store) MarkMajorUpgradeConverted(ctx context.Context, id, projectID, to
 	return tx.Commit()
 }
 
+const claimMajorUpgradeSQL = `UPDATE database_major_upgrades SET owner = $2, heartbeat_at = now()
+		WHERE id = $1 AND status = 'RUNNING' AND heartbeat_at < now() - make_interval(secs => $3)
+		RETURNING id, project_id, engine, from_version, to_version, status, step, safety_backup_id,
+	converted, error, warnings, requested_by, started_at, writes_stopped_at, converted_at, finished_at, heartbeat_at, owner`
+
 // ClaimMajorUpgrade hands a stale RUNNING run to owner in one statement,
 // judged and stamped on the database's clock so app clocks cannot skew it.
 func (s *Store) ClaimMajorUpgrade(ctx context.Context, id, owner string, staleAfter time.Duration) (*domain.MajorUpgrade, error) {
-	row := s.db.QueryRowContext(ctx, `UPDATE database_major_upgrades SET owner = $2, heartbeat_at = now()
-		WHERE id = $1 AND status = 'RUNNING' AND heartbeat_at < now() - make_interval(secs => $3)
-		RETURNING `+majorUpgradeColumns, id, owner, staleAfter.Seconds())
+	row := s.db.QueryRowContext(ctx, claimMajorUpgradeSQL, id, owner, staleAfter.Seconds())
 	run, err := scanMajorUpgrade(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -139,10 +142,13 @@ func (s *Store) ClaimMajorUpgrade(ctx context.Context, id, owner string, staleAf
 	return &run, nil
 }
 
+const latestMajorUpgradeSQL = `SELECT id, project_id, engine, from_version, to_version, status, step, safety_backup_id,
+	converted, error, warnings, requested_by, started_at, writes_stopped_at, converted_at, finished_at, heartbeat_at, owner FROM database_major_upgrades
+		WHERE project_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1`
+
 // LatestMajorUpgrade is the project's newest run, or nil.
 func (s *Store) LatestMajorUpgrade(ctx context.Context, projectID string) (*domain.MajorUpgrade, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+majorUpgradeColumns+` FROM database_major_upgrades
-		WHERE project_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1`, projectID)
+	row := s.db.QueryRowContext(ctx, latestMajorUpgradeSQL, projectID)
 	run, err := scanMajorUpgrade(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
