@@ -91,3 +91,13 @@ func TestAWaitForTheFirewallThatLooksOnceSaysNotYet(t *testing.T) {
 		t.Errorf("answered %v", err)
 	}
 }
+
+// A port its predecessor still holds, or a firewall not up yet, is no failure for a start that looks once.
+func TestAStartOnAHeldPortThatLooksOnceSaysNotYet(t *testing.T) {
+	for _, refused := range []error{errors.New("listen tcp :30001: bind: address already in use"), ErrHostFirewallDown} {
+		err := StartHoldingPort(LookOnce(t.Context()), &refusingStarts{refusals: 1, err: refused}, NewPoller(time.Hour, time.Hour), "c")
+		if !errors.Is(err, ErrNotYet) || errors.Is(err, ErrHostFirewallDown) {
+			t.Errorf("%v: answered %v", refused, err)
+		}
+	}
+}
