@@ -169,6 +169,11 @@ func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.Datab
 		return nil, err
 	}
 	req := retryRequest(inst, ownerPassword)
+	copies, err := s.retryCopies(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	req.Copies = copies
 	if err := s.admitRetryRequest(req); err != nil {
 		return nil, err
 	}
@@ -182,7 +187,7 @@ func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.Datab
 	add, err := s.rebuildProject(ctx, run, req)
 	if err != nil {
 		s.revertRetry(ctx, run)
-		return nil, err
+		return nil, offerFewerCopies(req, err)
 	}
 	return add, nil
 }
@@ -244,9 +249,42 @@ func rollbackProven(inst *domain.DatabaseInstance, removal string) bool {
 	return removed
 }
 
+// fewerCopiesInstead is the way a customer has without us when their copies find no room.
+const fewerCopiesInstead = " Or add another database to this project: it starts with one copy."
+
+// offerFewerCopies adds that way to a retry of several copies that was refused for room.
+func offerFewerCopies(req domain.ProvisioningRequest, err error) error {
+	var refusal *RoomRefusal
+	if req.Copies == nil || *req.Copies < 2 || !errors.As(err, &refusal) {
+		return err
+	}
+	return &RoomRefusal{asked: refusal.asked, cause: refusal.cause, instead: fewerCopiesInstead}
+}
+
+// retryCopies is how many copies the failed database was asked for, as far as the plan allows them now: a plan
+// that changed since does not turn a retry into a refusal. Nil when the row records none.
+func (s *ProvisioningService) retryCopies(ctx context.Context, inst *domain.DatabaseInstance) (*int, error) {
+	if inst.Copies == nil {
+		return nil, nil
+	}
+	tier, err := s.orgTier(ctx, inst.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.tierConfig(ctx, tier)
+	if err != nil {
+		return nil, err
+	}
+	copies := min(*inst.Copies, plan.MaxCopies)
+	for copies > 1 && !domain.ValidCopies(inst.DBType, copies) {
+		copies--
+	}
+	return &copies, nil
+}
+
 // retryRequest is the request the row recorded; a caller cannot widen it. The
-// owner login, pooler and parameter group are not on the row and take their
-// defaults.
+// owner login, the tags and the serverless choice are not on the row and take
+// their defaults.
 func retryRequest(inst *domain.DatabaseInstance, ownerPassword string) domain.ProvisioningRequest {
 	req := domain.ProvisioningRequest{
 		DBType: inst.DBType, DocumentDB: inst.DocumentDB, StorageClass: inst.StorageClass,

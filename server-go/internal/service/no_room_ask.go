@@ -18,9 +18,11 @@ import (
 type RoomRefusal struct {
 	asked string
 	cause error
+	// instead is what the customer can do on their own; empty for most.
+	instead string
 }
 
-func (r *RoomRefusal) Error() string { return domain.NoRoom(r.asked) }
+func (r *RoomRefusal) Error() string { return domain.NoRoom(r.asked) + r.instead }
 func (r *RoomRefusal) Unwrap() error { return r.cause }
 
 // Detail keeps for the log what the cause holds back from the customer.
