@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,6 +91,8 @@ func (f restoreInstances) FindByProjectID(string) (*domain.DatabaseInstance, err
 
 // restoreStore is the backup bucket: one object, or none, and what was signed.
 type restoreStore struct {
+	// mu guards what is recorded: two restores use one store at once.
+	mu      sync.Mutex
 	body    string
 	missing bool
 	// breaksAfter > 0 makes the stream fail after that many bytes.
@@ -102,6 +105,8 @@ type restoreStore struct {
 }
 
 func (s *restoreStore) Download(_ context.Context, bucket, key string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.openedKeys = append(s.openedKeys, bucket+"/"+key)
 	if s.missing {
 		return nil, errors.New("NoSuchKey")
@@ -113,6 +118,8 @@ func (s *restoreStore) Download(_ context.Context, bucket, key string) (io.ReadC
 }
 
 func (s *restoreStore) Head(_ context.Context, bucket, key string) (*storagesvc.StreamedObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.reads = append(s.reads, "head "+bucket+"/"+key)
 	if s.headErr != nil {
 		return nil, s.headErr
@@ -121,6 +128,8 @@ func (s *restoreStore) Head(_ context.Context, bucket, key string) (*storagesvc.
 }
 
 func (s *restoreStore) Get(_ context.Context, bucket, key, rangeHeader string) (*storagesvc.StreamedObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.reads = append(s.reads, "get "+bucket+"/"+key)
 	s.ranges = append(s.ranges, rangeHeader)
 	return &storagesvc.StreamedObject{Body: io.NopCloser(strings.NewReader(s.body)), ContentLength: int64(len(s.body)), ETag: "etag-1"}, nil
@@ -158,14 +167,21 @@ func markOfRestore(cmd []string) string {
 	return mark
 }
 
-type auditRows struct{ rows []domain.AuditEntry }
+type auditRows struct {
+	mu   sync.Mutex // two background loads log at once
+	rows []domain.AuditEntry
+}
 
 func (a *auditRows) LogAudit(_ context.Context, e *domain.AuditEntry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.rows = append(a.rows, *e)
 	return nil
 }
 
 func (a *auditRows) actions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var out []string
 	for _, r := range a.rows {
 		out = append(out, r.Action)
@@ -370,7 +386,13 @@ func TestARestoreWhoseLoadFailsRemovesOnlyTheDatabaseItCreated(t *testing.T) {
 		"the stream fails after every byte":     func(f *restoreFixture) { f.store.breaksAfter = len(restoreObject) },
 		"the stream is shorter than the backup": func(f *restoreFixture) { f.store.body = "PGDMP" },
 		"the object store cannot open": func(f *restoreFixture) {
-			f.restorer.open = func(context.Context, *domain.S3Credentials) (HeldObjectStore, error) { return nil, errors.New("down") }
+			opened := 0
+			f.restorer.open = func(context.Context, *domain.S3Credentials) (HeldObjectStore, error) {
+				if opened++; opened > 1 { // it opened for the head, before the database was made
+					return nil, errors.New("down")
+				}
+				return f.store, nil
+			}
 		},
 		"no loader for the mode": func(f *restoreFixture) {
 			f.restorer.loaders = map[domain.DeploymentMode]DumpLoader{domain.ModeDocker: f.loader}
@@ -535,8 +557,8 @@ func TestWhatIsRestorableAndDownloadableIsStatedPerBackup(t *testing.T) {
 
 func TestAVolumeWithoutRoomIsToldPlainlyAndAnyOtherFailureIsNot(t *testing.T) {
 	for cause, want := range map[string]string{
-		"exited 1: " + heldNoSpaceText: heldRestoreNoSpaceReason,
-		"exited 1: pg_restore: error":  heldRestoreFailedReason,
+		"exited 1: " + heldNoSpaceText: HeldRestoreNoSpaceReason,
+		"exited 1: pg_restore: error":  HeldRestoreFailedReason,
 	} {
 		f := newRestoreFixture(t, heldBackupRecord())
 		f.loader.err = errors.New(cause)

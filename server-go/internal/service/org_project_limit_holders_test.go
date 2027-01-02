@@ -182,9 +182,9 @@ func TestTheReplicaLimitNamesAWayOutThatExists(t *testing.T) {
 	}
 }
 
-// A held backup that does not fit is not something freeing space or a plan choice can end (EXC-1640).
-func TestAHeldBackupWithoutRoomNamesSupport(t *testing.T) {
-	if !strings.HasSuffix(heldRestoreNoSpaceReason, "nothing else was changed; write to support") {
-		t.Errorf("reason = %q", heldRestoreNoSpaceReason)
+// A kept backup that does not fit is not something freeing space or a plan choice can end; its data can be downloaded.
+func TestAKeptBackupWithoutRoomNamesTheDownload(t *testing.T) {
+	if !strings.HasSuffix(HeldRestoreNoSpaceReason, "the backup is still kept. Download it and load it yourself into a database with a larger disk") {
+		t.Errorf("reason = %q", HeldRestoreNoSpaceReason)
 	}
 }

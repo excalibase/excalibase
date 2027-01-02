@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
@@ -36,10 +37,10 @@ const (
 	auditKeyProject         = "projectId"
 	openStoreFormat         = "open the backup store: %w"
 
-	// heldRestoreNoSpaceReason is the failure a customer can act on: the database's volume has no room for the backup.
-	heldRestoreNoSpaceReason = "the database volume has not enough free space to load this backup, so the new database was removed and nothing else was changed; write to support"
-	// heldRestoreFailedReason is all the customer is told of a failed load; the cause is in the log.
-	heldRestoreFailedReason = "the held backup could not be loaded into the new database, so the new database was removed and nothing else was changed"
+	// HeldRestoreNoSpaceReason is the failure a customer can act on: the data does not fit the new database's disk.
+	HeldRestoreNoSpaceReason = "the data of this backup does not fit the disk a new database gets on your plan, so the new database was removed; the backup is still kept. Download it and load it yourself into a database with a larger disk"
+	// HeldRestoreFailedReason is all the customer is told of any other failed load; the cause is in the log.
+	HeldRestoreFailedReason = "the backup could not be loaded into the new database, so the new database was removed; the backup is still kept. Restore it again, or download it"
 )
 
 var (
@@ -118,6 +119,8 @@ type HeldBackupRestorer struct {
 	now        func() time.Time
 	linkOrigin string
 	loaders    map[domain.DeploymentMode]DumpLoader
+	// loadLimit bounds one load, headLimit the look into the file before it.
+	loadLimit, headLimit time.Duration
 }
 
 func NewHeldBackupRestorer(d HeldBackupRestorerDeps) *HeldBackupRestorer {
@@ -126,7 +129,7 @@ func NewHeldBackupRestorer(d HeldBackupRestorerDeps) *HeldBackupRestorer {
 		now = time.Now
 	}
 	return &HeldBackupRestorer{backups: d.Backups, containers: d.Containers, databases: d.Databases, instances: d.Instances,
-		storage: d.Storage, open: d.Open, audit: d.Audit, now: now, linkOrigin: d.LinkOrigin, loaders: map[domain.DeploymentMode]DumpLoader{}}
+		storage: d.Storage, open: d.Open, audit: d.Audit, now: now, linkOrigin: d.LinkOrigin, loaders: map[domain.DeploymentMode]DumpLoader{}, loadLimit: heldRestoreTimeout, headLimit: heldHeadTimeout}
 }
 
 // SetLoader is how a database of the mode is reached; a mode with none restores nothing.
@@ -159,8 +162,12 @@ func (r *HeldBackupRestorer) Restore(ctx context.Context, req HeldRestoreRequest
 	if err != nil {
 		return nil, err
 	}
+	major, err := r.postgresMajorFor(ctx, *backup, format)
+	if err != nil {
+		return nil, err
+	}
 	accepted, err := r.databases.AddRestoringDatabase(ctx, backup.ContainerID, req.ActorID,
-		domain.ProvisioningRequest{DBType: heldEngineOf(format), ProjectName: req.DatabaseName}, r.afterBuild(req, *backup, format))
+		domain.ProvisioningRequest{DBType: heldEngineOf(format), PostgresVersion: major, ProjectName: req.DatabaseName}, r.afterBuild(req, *backup, format))
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +245,7 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 			r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFail, backup.ID, details)
 			return
 		}
-		ctx, cancel := context.WithTimeout(ctx, heldRestoreTimeout)
+		ctx, cancel := context.WithTimeout(ctx, r.loadLimit)
 		defer cancel()
 		if err := r.load(ctx, backup, format, databaseID); err != nil {
 			log.Printf("held backup %s restore into %s failed: %v", backup.ID, databaseID, err)
@@ -255,7 +262,7 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 		if err != nil {
 			log.Printf("held backup %s restore into %s could not activate it: %v", backup.ID, databaseID, err)
 			release()
-			r.fail(ctx, req, backup, databaseID, details, heldRestoreFailedReason)
+			r.fail(ctx, req, backup, databaseID, details, HeldRestoreFailedReason)
 			return
 		}
 		r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFinish, backup.ID, details)
@@ -266,12 +273,15 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 // which they can act on.
 func failureReasonOf(err error) string {
 	if strings.Contains(err.Error(), heldNoSpaceText) {
-		return heldRestoreNoSpaceReason
+		return HeldRestoreNoSpaceReason
 	}
-	return heldRestoreFailedReason
+	return HeldRestoreFailedReason
 }
 
 func (r *HeldBackupRestorer) fail(ctx context.Context, req HeldRestoreRequest, backup storage.RetainedServiceBackup, databaseID string, details map[string]any, reason string) {
+	// The load may have used up its time; its database is removed on a time of its own.
+	ctx, cancel := provisioner.CleanupContext(ctx)
+	defer cancel()
 	if err := r.databases.RemoveFailedRestoredDatabase(ctx, backup.ContainerID, databaseID, reason); err != nil {
 		log.Printf("ERROR: remove the database %s of a failed held backup restore: %v", databaseID, err)
 		details["removeFailed"] = true
