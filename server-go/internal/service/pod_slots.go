@@ -68,7 +68,9 @@ func processRoomLock() func(context.Context, string) (func(), error) {
 // read that fails does not refuse; the resume itself reports what then happens.
 // The caller calls written once RESUMING is on the row: from then on the row keeps the place for every server.
 func (s *PauseService) requirePodSlotsToResume(ctx context.Context, inst *domain.DatabaseInstance) (written func(), err error) {
-	written = func() {}
+	written = func() {
+		// No lock was taken, so there is none to let go.
+	}
 	if s.podSlots == nil || inst.DeploymentMode != domain.ModeK8s || inst.Status == string(domain.StatusResuming) {
 		return written, nil
 	}
