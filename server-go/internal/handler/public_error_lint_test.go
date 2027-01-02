@@ -69,7 +69,7 @@ var ownErrorTextBaseline = map[string]int{
 	"project_auth_mfa.go":            3,
 	"project_auth_providers.go":      2,
 	"provision_decode.go":            2,
-	"provisioning.go":                6,
+	"provisioning.go":                4,
 	"query_activity.go":              3,
 	"read_replicas.go":               3,
 	"read_replicas_promotion.go":     1,

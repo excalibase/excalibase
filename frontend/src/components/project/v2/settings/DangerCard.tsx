@@ -57,7 +57,7 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
       {deletionUnfinished(project) && !deleting && <p role="status" data-testid="deletion-continues" className={NOTE}>{DELETION_CONTINUES}</p>}
       {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p role="alert" data-testid="delete-error" className="break-words text-xs text-bad-text">
-          The project was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
+          {several ? `The database ${several.self.name}` : 'The project'} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} mayDelete={mayDelete} /> : deletionUnfinished(project) ? null : (
@@ -89,11 +89,13 @@ function DeleteNowInstead({ project }: { readonly project: DatabaseInstance }) {
   const [asking, setAsking] = useState(false);
   const navigate = useNavigate();
   const deprovision = useDeprovisionDatabase();
+  const siblings = useKnownSiblings(project.projectId);
+  const what = siblings !== undefined && siblings.others.length > 0 ? `The database ${siblings.self.name}` : 'The project';
   return (
     <>
       {deprovision.error != null && !deprovision.isPending && (
         <p role="alert" data-testid="delete-now-error" className="w-full break-words text-xs text-bad-text">
-          The project was not deleted: {projectOperationMessage(deprovision.error, 'the request was refused')}
+          {what} was not deleted: {projectOperationMessage(deprovision.error, 'the request was refused')}
         </p>
       )}
       <button type="button" className="dng" data-testid="delete-now-btn" disabled={deprovision.isPending} onClick={() => setAsking(true)}>Delete now instead of waiting</button>

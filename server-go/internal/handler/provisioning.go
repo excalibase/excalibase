@@ -411,17 +411,17 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, "project not found", http.StatusNotFound)
 	case errors.Is(err, service.ErrBackupPurgeNotConfigured):
-		httpError(w, safeError(err), http.StatusBadRequest)
+		refuseDelete(w, err, http.StatusBadRequest)
 	case errors.Is(err, service.ErrDeletionProtected):
-		httpError(w, safeError(err), http.StatusBadRequest)
+		refuseDelete(w, err, http.StatusBadRequest)
 	case errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectStatusChanged):
-		httpError(w, safeError(err), http.StatusConflict)
+		refuseDelete(w, err, http.StatusConflict)
 	case errors.Is(err, service.ErrSourceHasReplicas), errors.Is(err, service.ErrDatabaseHoldsProjectApps), errors.Is(err, service.ErrDatabaseHoldsApps), errors.Is(err, service.ErrDatabasesChanged):
-		httpError(w, err.Error(), http.StatusConflict)
+		refuseDelete(w, err, http.StatusConflict)
 	case errors.Is(err, service.ErrReplicaStoreUnsupported):
-		httpError(w, err.Error(), http.StatusServiceUnavailable)
+		refuseDelete(w, err, http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDeletionGraceUnavailable):
-		httpError(w, safeError(err), http.StatusServiceUnavailable)
+		refuseDelete(w, err, http.StatusServiceUnavailable)
 	case errors.As(err, &lastBackup):
 		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"error": lastBackup.Text, "code": codeLastBackupFailed})
 	case errors.Is(err, service.ErrDeletionStopFailed):
