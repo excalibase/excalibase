@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -57,6 +58,7 @@ type ClusterAPI interface {
 type PodAPI interface {
 	ListPods(ctx context.Context, namespace, labelSelector string) ([]corev1.Pod, error)
 	GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error)
+	WatchPod(ctx context.Context, namespace, name string) (watch.Interface, error)
 	UpdatePod(ctx context.Context, namespace string, pod *corev1.Pod) (*corev1.Pod, error)
 	ResizePod(ctx context.Context, namespace string, pod *corev1.Pod) (*corev1.Pod, error)
 }

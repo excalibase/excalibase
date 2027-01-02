@@ -7,6 +7,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
 )
 
 // The pool's actions, as audit and metrics name them.
@@ -155,8 +157,8 @@ func (p *Pool) Cool(ctx context.Context, db Database) error {
 }
 
 // Wake brings a sleeping database back at its full sold size and returns once
-// it serves. Its watchers restart through AfterWake afterwards, in the
-// background and under the same disk lease: the restart is a Helm install that
+// it serves. Its nightly backup resumes and its watchers restart through
+// AfterWake afterwards, in the background and under the same disk lease: the restart is a Helm install that
 // waits for the watcher pod, 14 of the 21 s of a wake on staging, and no client
 // needs it to run a query. A restart that fails goes to WatchersStopped.
 func (p *Pool) Wake(ctx context.Context, db Database) error {
@@ -166,9 +168,12 @@ func (p *Pool) Wake(ctx context.Context, db Database) error {
 	started := p.cfg.Now()
 	lease, err := p.cfg.Leases.Take(ctx, db.Disk(), p.cfg.Holder)
 	if err == nil {
-		err = p.wake(ctx, db, lease, false)
+		err = p.wake(ctx, db, lease)
 	}
 	handOver := err == nil && p.cfg.AfterWake != nil
+	if err == nil && !handOver {
+		err = p.resumeBackups(ctx, db)
+	}
 	if !handOver && lease.Token != 0 {
 		err = p.release(ctx, ActionWake, lease, err)
 	}
@@ -191,6 +196,9 @@ func watchersStopped(db Database, cause error) error {
 // restartAfterWake restarts the watchers under the wake's lease, then gives it back.
 func (p *Pool) restartAfterWake(ctx context.Context, db Database, lease Lease) {
 	defer p.restarts.Done()
+	if err := p.resumeBackups(ctx, db); err != nil {
+		log.Printf("ERROR: serverless warm pool: %s serves with its nightly backup suspended until its next wake: %v", logsafe.Value(db.ProjectID), err)
+	}
 	err := p.afterWake(ctx, db, lease)
 	if err != nil {
 		err = watchersStopped(db, err)
@@ -210,8 +218,32 @@ func (p *Pool) restartAfterWake(ctx context.Context, db Database, lease Lease) {
 // once the database serves: it holds the project, so AfterWake is not run.
 func (p *Pool) WakeOnResume(ctx context.Context, db Database) error {
 	return p.run(ctx, ActionWake, db, func(ctx context.Context, db Database, lease Lease) error {
-		return p.wake(ctx, db, lease, false)
+		if err := p.wake(ctx, db, lease); err != nil {
+			return err
+		}
+		return p.resumeBackups(ctx, db)
 	})
+}
+
+// backupResumeTries bounds the tries to hand a woken database its nightly backup back.
+const backupResumeTries = 3
+
+func (p *Pool) resumeBackups(ctx context.Context, db Database) error {
+	var err error
+	for try := 1; try <= backupResumeTries; try++ {
+		if err = p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, false); err == nil {
+			return nil
+		}
+		if try == backupResumeTries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(p.cfg.Timeouts.Poll):
+		}
+	}
+	return err
 }
 
 func (p *Pool) run(ctx context.Context, action string, db Database, step func(context.Context, Database, Lease) error) error {
@@ -409,7 +441,7 @@ func (p *Pool) stopped(db Database) func(context.Context) (bool, error) {
 // report that size applied before the fence lifts. The disk is checked again
 // right before the fence lifts, and the pod stamped, so no other pod holds it
 // and no stale holder can shrink the pod that now serves.
-func (p *Pool) wake(ctx context.Context, db Database, lease Lease, watchers bool) error {
+func (p *Pool) wake(ctx context.Context, db Database, lease Lease) error {
 	state, err := p.cfg.Steps.Cluster(ctx, db.Namespace, db.Cluster)
 	if err != nil {
 		return err
@@ -430,7 +462,7 @@ func (p *Pool) wake(ctx context.Context, db Database, lease Lease, watchers bool
 	if err := p.cfg.Steps.SetFence(ctx, lease, db, false, p.cfg.Now()); err != nil {
 		return err
 	}
-	return p.serve(ctx, db, lease, watchers)
+	return p.serve(ctx, db, lease)
 }
 
 // growToSold holds the server's turn from the room check until the kubelet
@@ -467,27 +499,12 @@ func (p *Pool) reserveRoom(ctx context.Context, db Database) (func(), error) {
 	return p.cfg.Room.Reserve(ctx, db, pod)
 }
 
-// serve waits for Postgres on the pod, then hands back the backup and, unless a
-// resume does it, the watchers. A watcher restart that fails comes back as
-// ErrWatchersStopped: the database serves, without realtime.
-func (p *Pool) serve(ctx context.Context, db Database, lease Lease, watchers bool) error {
-	err := p.wait(ctx, lease, "postgres to serve", p.cfg.Timeouts.Ready, func(ctx context.Context) (bool, error) {
+// serve waits for Postgres on the pod.
+func (p *Pool) serve(ctx context.Context, db Database, lease Lease) error {
+	return p.wait(ctx, lease, "postgres to serve", p.cfg.Timeouts.Ready, func(ctx context.Context) (bool, error) {
 		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
 		return pod.Ready, err
 	})
-	if err != nil {
-		return err
-	}
-	if err := p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, false); err != nil {
-		return err
-	}
-	if !watchers || p.cfg.AfterWake == nil {
-		return nil
-	}
-	if err := p.afterWake(ctx, db, lease); err != nil {
-		return watchersStopped(db, err)
-	}
-	return nil
 }
 
 // afterWake runs AfterWake while the disk lease is kept: the restart waits for a
@@ -549,11 +566,15 @@ func (p *Pool) target(ctx context.Context, db Database) (Target, error) {
 	return Target{Node: pod.Node, Namespace: db.Namespace, Pod: db.Pod}, nil
 }
 
-// wait polls check until it holds, renewing the lease between polls. A lease
-// that cannot be renewed stops the sequence: someone else may hold the disk.
+// wait checks until it holds, looking again when the pod changes and at least
+// every poll, and renewing the lease in between. A lease that cannot be renewed
+// stops the sequence: someone else may hold the disk.
 func (p *Pool) wait(ctx context.Context, lease Lease, what string, timeout time.Duration, check func(context.Context) (bool, error)) error {
 	deadline := p.cfg.Now().Add(timeout)
-	for {
+	var changes <-chan struct{}
+	stop := func() {}
+	defer func() { stop() }()
+	for watching := false; ; {
 		done, err := check(ctx)
 		if err != nil {
 			return fmt.Errorf("wait for %s: %w", what, err)
@@ -567,9 +588,19 @@ func (p *Pool) wait(ctx context.Context, lease Lease, what string, timeout time.
 		if err := p.cfg.Leases.Renew(ctx, lease); err != nil {
 			return fmt.Errorf("wait for %s: %w", what, err)
 		}
+		// Watched only once there is something to wait for; the watch opens
+		// with the pod as it is, so nothing between check and watch is missed.
+		if !watching {
+			changes, stop = p.cfg.Steps.PodChanges(ctx, lease.Disk.Namespace, lease.Disk.PVC)
+			watching = true
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case _, open := <-changes:
+			if !open {
+				changes = nil
+			}
 		case <-time.After(p.cfg.Timeouts.Poll):
 		}
 	}

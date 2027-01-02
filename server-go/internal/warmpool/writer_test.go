@@ -3,6 +3,7 @@ package warmpool
 import (
 	"context"
 	"errors"
+	"k8s.io/apimachinery/pkg/watch"
 	"strconv"
 	"testing"
 	"time"
@@ -446,4 +447,8 @@ func TestWriterRefusesAPodThatNamesNoCluster(t *testing.T) {
 	if pods.resizes != 0 || pods.updates != 0 {
 		t.Fatal("a pod with no cluster was written")
 	}
+}
+
+func (p *rvPods) WatchPod(context.Context, string, string) (watch.Interface, error) {
+	return nil, errors.New("no watch here")
 }

@@ -63,6 +63,9 @@ type Steps interface {
 	Resize(ctx context.Context, lease Lease, pod string, size Size) error
 	StampPod(ctx context.Context, lease Lease, pod string) error
 	Pod(ctx context.Context, namespace, pod string) (PodState, error)
+	// PodChanges signals each change of the pod until stop is called. A closed
+	// or nil channel tells nothing: the caller polls as well.
+	PodChanges(ctx context.Context, namespace, pod string) (changes <-chan struct{}, stop func())
 	PostgresStopped(ctx context.Context, namespace, pod string) (bool, error)
 	SetBackupsSuspended(ctx context.Context, namespace, projectID string, suspended bool) error
 	StopReplication(ctx context.Context, namespace, projectID string) error
@@ -198,7 +201,8 @@ func podStateOf(pod *corev1.Pod) PodState {
 		Exists:  true,
 		Running: pod.Status.Phase == corev1.PodRunning && pod.DeletionTimestamp == nil,
 		Node:    pod.Spec.NodeName,
-		Settled: true,
+		// The kubelet's sizes are of the spec it last read (EXC-1164).
+		Settled: pod.Status.ObservedGeneration >= pod.Generation,
 	}
 	for _, condition := range pod.Status.Conditions {
 		switch condition.Type {

@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"k8s.io/apimachinery/pkg/watch"
 )
 
 func laterLease() Lease {
@@ -219,4 +220,10 @@ func TestWriterFencesAStaleHolderRacingAClusterOnlyWrite(t *testing.T) {
 			t.Fatalf("round %d: the stale holder wrote the pod after the later write returned: %v from %d", round, pods.inner.tokens, writesBeforeLater)
 		}
 	}
+}
+
+func (p lockedPods) WatchPod(ctx context.Context, ns, name string) (watch.Interface, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inner.WatchPod(ctx, ns, name)
 }
