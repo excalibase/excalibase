@@ -1,5 +1,5 @@
-import { useQueries } from '@tanstack/react-query';
-import { listApps, type App } from '../../api/apps';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { readApps, type App } from '../../api/apps';
 import { listSites, type Site } from '../../api/sites';
 import { allowedSourcesQuery, type AllowedSources } from '../../api/allowedSources';
 import { useAppHostingEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
@@ -17,11 +17,12 @@ export interface LoadedServices { apps?: App[]; sites?: Site[]; appsFailed?: boo
 // The apps and sites of each project, from the lists their own pages read (same cache keys).
 // A list that could not be read is absent, never an empty one.
 export function useProjectServices(projects: readonly DatabaseInstance[]): { byProject: Map<string, LoadedServices>; isLoading: boolean } {
+  const qc = useQueryClient();
   const { enabled: appsOn, isLoading: appsConfigLoading } = useAppHostingEnabled();
   const { enabled: sitesOn, isLoading: sitesConfigLoading } = useSitesEnabled();
   const live = projects.filter((p) => !GONE.has(p.status));
   const apps = useQueries({
-    queries: live.map((p) => ({ queryKey: ['apps', p.projectId], queryFn: () => listApps(p.projectId), enabled: appsOn, retry: false, staleTime: STALE_MS })),
+    queries: live.map((p) => ({ queryKey: ['apps', p.projectId], queryFn: () => readApps(qc, p.projectId), enabled: appsOn, retry: false, staleTime: STALE_MS })),
   });
   const sites = useQueries({
     queries: live.map((p) => ({ queryKey: ['sites', p.projectId], queryFn: () => listSites(p.projectId), enabled: sitesOn, retry: false, staleTime: STALE_MS })),

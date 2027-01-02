@@ -5,6 +5,7 @@ import {
   LifecycleFailedError,
   useDeleteApp,
   useFollowLifecycle,
+  useForgetApp,
   usePauseApp,
   useRefreshApps,
   useResumeApp,
@@ -45,6 +46,7 @@ export function useLifecycleFollow(app: App, followMs: number, onError: (err: un
   const [pending, setPending] = useState<PendingLifecycle | null>(null);
   const follow = useFollowLifecycle(app.projectId, app.id, pending, followMs);
   const refresh = useRefreshApps(app.projectId);
+  const forget = useForgetApp(app.projectId, app.id);
   const outcome = follow.data;
   const followError = follow.error;
 
@@ -60,11 +62,12 @@ export function useLifecycleFollow(app: App, followMs: number, onError: (err: un
     if (outcome.state === 'done' && pending.operation === 'deletion') {
       if (onDeleted) onDeleted();
       else navigate(`/project/${app.projectId}/containers`);
+      void forget();
       return;
     }
     if (outcome.state === 'failed') onError(new LifecycleFailedError(outcome.reason));
     void refresh();
-  }, [outcome, followError, pending, onError, onDeleted, navigate, refresh, app.projectId]);
+  }, [outcome, followError, pending, onError, onDeleted, navigate, refresh, forget, app.projectId]);
 
   return { pending, start: setPending };
 }
