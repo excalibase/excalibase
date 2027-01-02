@@ -64,7 +64,7 @@ func TestTodaysSweepAndAHeldDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, c := true, openJobs(false, true, nil)
-	c.Held = func(context.Context, string) (bool, error) { return held, nil }
+	c.RefusesDelete = func(context.Context, string) (bool, error) { return held, nil }
 	h.svc.deletionClaimer = c
 	h.now = h.now.Add(DeletionGracePeriod + time.Minute)
 	if report := h.svc.RunDueDeletions(context.Background()); h.row(t) == nil || len(report.Failed) != 0 {
@@ -124,7 +124,7 @@ func refusedDeleteChangesNothing(t *testing.T, what string, ask func(s *Provisio
 	}
 	claimer := openJobs(false, false, nil)
 	claimer.Older = func(context.Context) (bool, error) { return c.older, c.silent }
-	claimer.Held = func(context.Context, string) (bool, error) { return c.held, nil }
+	claimer.RefusesDelete = func(context.Context, string) (bool, error) { return c.held, nil }
 	h.svc.deletionClaimer = claimer
 	err := ask(h.svc)
 	row := h.row(t)

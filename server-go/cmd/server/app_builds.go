@@ -63,6 +63,8 @@ type appPreviewArgs struct {
 	database apppreviews.DatabaseAccess
 	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
 	leadership *service.Leadership
+	// refuseRemoving is asked before each of those passes; required.
+	refuseRemoving func(context.Context) error
 }
 
 // appPreviewSweepInterval spaces the passes over idle previews and unfinished removals.
@@ -77,12 +79,12 @@ type appPreviewSweeper interface {
 }
 
 // runAppPreviewSweep removes idle previews and finishes unfinished removals while this replica leads.
-func runAppPreviewSweep(ctx context.Context, sweeper appPreviewSweeper, leadership *service.Leadership, interval time.Duration) {
-	runLeading(ctx, leadership, interval, func(ctx context.Context) {
+func runAppPreviewSweep(ctx context.Context, sweeper appPreviewSweeper, leadership *service.Leadership, interval time.Duration, refuse func(context.Context) error) {
+	runLeading(ctx, leadership, interval, unlessOlder(refuse, func(ctx context.Context) {
 		if report := sweeper.Sweep(ctx); report.Removed > 0 || report.Failed > 0 {
 			log.Printf("app previews: removed=%d failed=%d", report.Removed, report.Failed)
 		}
-	})
+	}))
 }
 
 // appBuildsWanted: the settings are given, a registry that issues, and site git builds running.
@@ -141,7 +143,7 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 		support.PreviewSecrets = sitebuilds.NewVaultPreviewSecrets(args.vault)
 		support.PreviewDatabase = previews
 		previewEnv = newPreviewEnvSyncer(args)
-		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)
+		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval, args.previews.refuseRemoving)
 	}
 	builds.EnableApps(support)
 	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps, previewEnv))
@@ -157,8 +159,8 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 	if args.vault == nil {
 		return nil, errors.New("previews of apps need the vault: a preview's own secrets are kept there")
 	}
-	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil || previews.origins == nil {
-		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing, the project's CORS list and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.refuseRemoving == nil || previews.standing == nil || previews.origins == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing, the project's CORS list, a sweep leader and the question before a removal: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
 		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing, Origins: previews.origins,

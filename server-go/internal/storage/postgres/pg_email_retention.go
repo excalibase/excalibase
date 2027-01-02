@@ -100,6 +100,15 @@ func (s *Store) SweepDeletedAccountEmails(ctx context.Context, cutoff time.Time,
 	return report, nil
 }
 
+// FirstDeletedAccountDue is when the deletion was asked of the account whose address has been due longest at cutoff.
+func (s *Store) FirstDeletedAccountDue(ctx context.Context, cutoff time.Time) (requestedAt time.Time, found bool, err error) {
+	due, err := s.dueAccounts(ctx, cutoff, 1)
+	if err != nil || len(due) == 0 {
+		return time.Time{}, false, err
+	}
+	return due[0].requestedAt, true, nil
+}
+
 type deletedAccount struct {
 	userID      string
 	requestedAt time.Time

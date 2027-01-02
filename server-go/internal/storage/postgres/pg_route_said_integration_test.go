@@ -225,55 +225,31 @@ func TestAChangeDoesNotWakeAJobThatWasTakenBack(t *testing.T) {
 	}
 }
 
-// Today's take-back is being written while the same delete is asked again or changed: it began before the click and is written
-// last. Once it waits for its organization's lock, once it has written and not yet committed.
+// Today's take-back has written and not yet committed while the same delete is asked again or changed: it is written last, so it
+// counts. One that still waits for its organization holds the click up too, and comes first or after it as a whole.
 func TestATakeBackThatWaitedIsStillNewer(t *testing.T) {
 	clicks := map[string]func(r routeTest){
 		"again": func(r routeTest) { r.mustSay("delete", "p", "PENDING_DELETION") },
 		"now":   func(r routeTest) { r.changes("p", map[string]string{"now": "yes"}) },
 	}
 	for click, do := range clicks {
-		for _, written := range []bool{false, true} {
-			t.Run(fmt.Sprint(click, ", take-back written ", written), func(t *testing.T) { takeBackThatWaited(t, do, written) })
-		}
+		t.Run(click, func(t *testing.T) { takeBackThatWaited(t, do) })
 	}
 }
 
-// takeBackThatWaited: today's take-back waits for the organization's lock (or has written and not committed) while the click
-// does; once both are in, the job is taken back.
-func takeBackThatWaited(t *testing.T, do func(r routeTest), written bool) {
+func takeBackThatWaited(t *testing.T, do func(r routeTest)) {
 	r := routeStore(t)
 	r.mustSay("delete", "p", "PENDING_DELETION")
-	inst, err := r.FindByProjectID("p")
+	back, err := r.db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst.Status = "PAUSED"
-	blocker, err := r.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	if written {
-		_, err = blocker.Exec(`UPDATE database_instances SET status = 'PAUSED' WHERE project_id = 'p'`)
-		done <- nil
-	} else {
-		_, err = blocker.Exec(`SELECT pg_advisory_xact_lock($1, hashtext($2))`, orgProjectLimitLockSpace, inst.OrgID)
-		go func() { done <- r.UpdateIfStatusWithinOrgLimit(inst, "PENDING_DELETION", 50) }()
-		time.Sleep(300 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustTx(t, back, `UPDATE database_instances SET status = 'PAUSED' WHERE project_id = 'p'`)
 	do(r)
-	if err := errors.Join(blocker.Commit(), <-done); err != nil {
+	if err := back.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	jobs := r.claimed("new#1", 8)
-	if len(jobs) != 1 {
-		t.Fatalf("claimed %v", jobs)
-	}
-	if back, err := r.TakenBack(t.Context(), jobs[0]); !back || err != nil {
+	if taken, err := r.TakenBack(t.Context(), r.firstClaimed("new#1", 8)); !taken || err != nil {
 		t.Errorf("the project says %s, the customer read 'taken back', and the delete goes on: %v", r.status("p"), err)
 	}
 }
@@ -335,7 +311,7 @@ func TestAHeldDeleteIsHeldForTodaysWayToo(t *testing.T) {
 	r := routeStore(t)
 	r.mustSay("delete", "p", "PENDING_DELETION")
 	mustExec(t, r.Store, `UPDATE due_work SET on_hold = true WHERE project_id = 'p'`)
-	c := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.LifecycleLock), Open: r.OpenRoute, Held: r.HeldRoute, Older: func(context.Context) (bool, error) { return false, nil }}
+	c := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.LifecycleLock), Open: r.OpenRoute, RefusesDelete: r.RefusesDelete, Older: func(context.Context) (bool, error) { return false, nil }}
 	gets := func(when string, op service.ProjectOperation, want bool) {
 		t.Helper()
 		release, claimed, err := c.Claim(t.Context(), "p", op)

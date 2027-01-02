@@ -23,8 +23,8 @@ func TestStaffDropAProtectedProjectBesideItsOpenJob(t *testing.T) {
 		}}
 		svc := newDockerProvSvc(t, store)
 		svc.SetOperationClaimer(&service.OpenJobClaimer{Inner: service.NewInProcessOperationClaimer(),
-			Open: func(context.Context, string) (bool, error) { return true, nil },
-			Held: func(context.Context, string) (bool, error) { return held, nil }})
+			Open:          func(context.Context, string) (bool, error) { return true, nil },
+			RefusesDelete: func(context.Context, string) (bool, error) { return held, nil }})
 		h := NewAdminHandler(svc, store, &adminOrgStore{org: &domain.Org{ID: "org-1", Slug: "acme"}}, &syncAudit{}, nil, "", nil)
 		r := chi.NewRouter()
 		r.Delete("/api/admin/projects/{projectId}", h.ForceDropProject)

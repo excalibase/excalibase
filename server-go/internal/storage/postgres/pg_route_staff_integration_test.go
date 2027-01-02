@@ -168,7 +168,7 @@ func TestASecondTakeBackOfAHeldJobChangesNothing(t *testing.T) {
 	if r.takeBack("p") {
 		t.Error("a second take-back of the same held job answered true")
 	}
-	if held, err := r.HeldRoute(t.Context(), "p"); !held || err != nil {
+	if held, err := r.RefusesDelete(t.Context(), "p"); !held || err != nil {
 		t.Errorf("after two take-backs: held %v, %v", held, err)
 	}
 	if n := r.one(`SELECT count(*) FROM due_work WHERE project_id = 'p'`); n != "1" {

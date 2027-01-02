@@ -16,7 +16,7 @@ func TestARecordedDeleteIsTakenBackBesideItsOpenJob(t *testing.T) {
 	for _, account := range []bool{false, true} {
 		l := newGoesOnLab(t)
 		older, c := true, openJobs(false, true, nil)
-		c.Held = func(context.Context, string) (bool, error) { return true, nil }
+		c.RefusesDelete = func(context.Context, string) (bool, error) { return true, nil }
 		c.Older = func(context.Context) (bool, error) { return older, nil }
 		l.svc.deletionClaimer, l.pauses.claimer = c, c
 		row, at := l.row(t), time.Now().UTC()

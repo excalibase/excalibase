@@ -23,6 +23,7 @@ func startContainerParity(sqlStore storage.PlatformStore, alerts *service.Alerti
 	job := service.NewContainerParityJob(checker, alerts, service.NewLeadership(leaderLock(sqlStore, containerParityLockID)))
 	if sweeper, ok := sqlStore.(service.ContainerSweeper); ok {
 		job.SetSweeper(sweeper)
+		job.SetRemovalGate(removalGateOf(backups))
 	}
 	if purger := serviceBackupPurgerOf(sqlStore, backups, files); purger != nil {
 		job.SetBackupPurger(purger)

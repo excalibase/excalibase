@@ -50,6 +50,7 @@ type ContainerParityJob struct {
 	notifier AlertNotifier
 	sweeper  ContainerSweeper
 	purger   RetainedBackupPurger
+	older    RemovalGate
 }
 
 // NewContainerParityJob builds the job; a nil leader means this replica always leads.
@@ -62,6 +63,9 @@ func (j *ContainerParityJob) SetNotifier(notifier AlertNotifier) { j.notifier = 
 
 // SetSweeper makes each leading run remove marked containers before it checks.
 func (j *ContainerParityJob) SetSweeper(sweeper ContainerSweeper) { j.sweeper = sweeper }
+
+// SetRemovalGate is asked before marked containers are removed: one may be in use again by now.
+func (j *ContainerParityJob) SetRemovalGate(gate RemovalGate) { j.older = gate }
 
 // SetBackupPurger makes each leading run purge the retained service backups that are due.
 func (j *ContainerParityJob) SetBackupPurger(purger RetainedBackupPurger) { j.purger = purger }
@@ -99,7 +103,7 @@ func (j *ContainerParityJob) notify(ctx context.Context, change AlertChange) {
 
 // sweep removes marked containers. A failed sweep is logged and never hides the check.
 func (j *ContainerParityJob) sweep(ctx context.Context) {
-	if j.sweeper == nil {
+	if j.sweeper == nil || j.older.mayRemove(ctx) != nil {
 		return
 	}
 	removed, err := j.sweeper.SweepDeletedContainers(ctx)

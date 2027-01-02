@@ -75,7 +75,7 @@ func TestMainStartsThePoolMonitorWithTheMailer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)") {
+	if !strings.Contains(string(body), "startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender, provSvc.RefuseRemoving)") {
 		t.Error("main does not give the pool pressure monitor the mail sender")
 	}
 }

@@ -25,6 +25,7 @@ type fakeRoutes struct {
 	over  bool
 	// lost: the row is somebody else's.
 	lost                              bool
+	endLost                           bool
 	saveErr, endErr, backErr, askErr  error
 	claimErr, noteErr                 error
 	last, noted                       int64
@@ -70,6 +71,9 @@ func (f *fakeRoutes) SaveRoute(_ context.Context, job storage.RouteJob, work fun
 func (f *fakeRoutes) EndRoute(_ context.Context, _ storage.RouteJob, work func(tx *sql.Tx) error) (bool, error) {
 	if f.endErr != nil {
 		return false, f.endErr
+	}
+	if f.endLost {
+		return false, nil
 	}
 	if err := work(nil); err != nil {
 		return false, err

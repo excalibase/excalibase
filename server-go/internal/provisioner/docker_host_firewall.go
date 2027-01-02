@@ -39,6 +39,9 @@ func WaitHostFirewall(ctx context.Context, docker DockerClient, poller Poller) e
 	err := poller.WaitUntilReady(ctx, "the host firewall", func(ctx context.Context) (bool, error) {
 		return RequireHostFirewall(ctx, docker) == nil, nil
 	})
+	if errors.Is(err, ErrNotYet) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrHostFirewallDown, err)
 	}

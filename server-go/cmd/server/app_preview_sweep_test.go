@@ -32,8 +32,8 @@ func TestAppPreviewSweepRunsOnOneOfTwoReplicas(t *testing.T) {
 	var first, second countingSweep
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	runAppPreviewSweep(ctx, &first, service.NewLeadership(database.Lock(appPreviewSweepLockID)), time.Millisecond)
-	runAppPreviewSweep(ctx, &second, service.NewLeadership(database.Lock(appPreviewSweepLockID)), time.Millisecond)
+	runAppPreviewSweep(ctx, &first, service.NewLeadership(database.Lock(appPreviewSweepLockID)), time.Millisecond, mayRemoveNow)
+	runAppPreviewSweep(ctx, &second, service.NewLeadership(database.Lock(appPreviewSweepLockID)), time.Millisecond, mayRemoveNow)
 	deadline := time.Now().Add(5 * time.Second)
 	for first.passes.Load()+second.passes.Load() < 3 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -45,3 +45,5 @@ func TestAppPreviewSweepRunsOnOneOfTwoReplicas(t *testing.T) {
 		t.Fatalf("the leader swept %d times, want repeated passes", first.passes.Load()+second.passes.Load())
 	}
 }
+
+func mayRemoveNow(context.Context) error { return nil }

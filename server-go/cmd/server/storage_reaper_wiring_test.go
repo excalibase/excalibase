@@ -14,7 +14,7 @@ import (
 
 func TestStorageReaper_StartedWhenStorageIsConfigured(t *testing.T) {
 	svc := storagesvc.NewService(nil, nil, nil)
-	reaper, stop := startStorageReaper(config.AppConfig{}, nil, svc)
+	reaper, stop := startStorageReaper(config.AppConfig{}, nil, svc, nil)
 	if reaper == nil {
 		t.Fatal("storage configured: the reaper must be started")
 	}
@@ -24,7 +24,7 @@ func TestStorageReaper_StartedWhenStorageIsConfigured(t *testing.T) {
 // With no storage service there is no blob plane to sweep; the sweep is
 // absent by construction rather than started and failing every tick.
 func TestStorageReaper_AbsentWhenStorageIsNotConfigured(t *testing.T) {
-	reaper, stop := startStorageReaper(config.AppConfig{}, nil, nil)
+	reaper, stop := startStorageReaper(config.AppConfig{}, nil, nil, nil)
 	if reaper != nil {
 		t.Fatal("no storage service: the reaper must not be started")
 	}

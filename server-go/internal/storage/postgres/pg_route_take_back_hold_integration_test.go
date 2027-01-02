@@ -25,7 +25,7 @@ func TestAHoldOutlivesTheTakeBackOfTheQueue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if held, err := r.HeldRoute(t.Context(), "p"); !held || err != nil {
+	if held, err := r.RefusesDelete(t.Context(), "p"); !held || err != nil {
 		t.Errorf("after the take-back: held %v, %v", held, err)
 	}
 	r.mustSay("delete", "p", "PENDING_DELETION", "*")

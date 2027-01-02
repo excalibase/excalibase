@@ -10,8 +10,8 @@ import (
 
 func openJobs(older, open bool, err error) *OpenJobClaimer {
 	return &OpenJobClaimer{Inner: newInProcessOperationClaimer(), Open: func(context.Context, string) (bool, error) { return open, err },
-		Held:  func(context.Context, string) (bool, error) { return false, nil },
-		Older: func(context.Context) (bool, error) { return older, nil }}
+		RefusesDelete: func(context.Context, string) (bool, error) { return false, nil },
+		Older:         func(context.Context) (bool, error) { return older, nil }}
 }
 
 func TestAProjectWithAnOpenJobIsBusyForEveryOperation(t *testing.T) {

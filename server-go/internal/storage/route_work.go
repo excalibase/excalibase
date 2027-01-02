@@ -14,6 +14,10 @@ const DueProject = "project"
 // share, or a machine that comes back would open the database meanwhile; after it the row is given back to wait in turn.
 const CloseStep = "close"
 
+// RestoreRoute is the restore into the same project. No other click takes its job over, a delete included: the database may be
+// gone while it runs, and the customer reads that the project is busy.
+const RestoreRoute = "restore"
+
 // NoReturnStep is the step of a delete after which nothing can be taken back. Its Save writes that the project is being deleted.
 const NoReturnStep = "no_return"
 

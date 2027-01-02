@@ -114,6 +114,10 @@ func (h *AdminHandler) FinishTeardown(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "this project is not stuck in deletion; delete it through its own routes", http.StatusConflict)
 		return
 	}
+	if err := h.refuseRemoving(r.Context()); err != nil {
+		writeIfPoolBusy(w, err)
+		return
+	}
 	result, err := h.finishContainer(r.Context(), containerID, body.ConfirmDeleteDisk)
 	h.auditFireAndForget(r, &domain.AuditEntry{
 		UserID: auditUserID(r), Action: "admin.finish_teardown", Resource: auditResourceProject, ResourceID: containerID,
@@ -125,6 +129,14 @@ func (h *AdminHandler) FinishTeardown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+// refuseRemoving asks whether our rows may be older than what stands outside; a server wired without the service removes nothing by them.
+func (h *AdminHandler) refuseRemoving(ctx context.Context) error {
+	if h.provSvc == nil {
+		return nil
+	}
+	return h.provSvc.RefuseRemoving(ctx)
 }
 
 func decodeFinishTeardown(w http.ResponseWriter, r *http.Request) (finishTeardownBody, bool) {

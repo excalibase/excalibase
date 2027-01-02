@@ -20,6 +20,9 @@ func StartHoldingPort(ctx context.Context, docker DockerClient, poller Poller, c
 		}
 		return true, last
 	})
+	if errors.Is(err, ErrNotYet) {
+		return err // the next look starts it again
+	}
 	if err != nil && last != nil {
 		return last
 	}

@@ -45,7 +45,7 @@ func storageReapGrace() time.Duration {
 // Returns nil when storage is not configured — there is no blob plane to
 // sweep, so the sweep does not exist rather than running and failing. Cloud
 // replicas elect a leader on their own advisory key so only one sweeps.
-func startStorageReaper(cfg config.AppConfig, sqlStore storage.PlatformStore, storageSvc *storagesvc.Service) (*service.StorageReaper, func()) {
+func startStorageReaper(cfg config.AppConfig, sqlStore storage.PlatformStore, storageSvc *storagesvc.Service, older service.RemovalGate) (*service.StorageReaper, func()) {
 	noop := func() {
 		// nothing started, nothing to stop
 	}
@@ -58,6 +58,7 @@ func startStorageReaper(cfg config.AppConfig, sqlStore storage.PlatformStore, st
 		Storage: storageSvc,
 		Lock:    lock,
 		Grace:   grace,
+		Older:   older,
 	})
 	reaper.Start(context.Background())
 	log.Printf("Storage reaper started (every %s; unconfirmed uploads collected after %s)",

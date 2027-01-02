@@ -16,7 +16,7 @@ func TestARunningProjectIsDeletedBesideItsOpenJob(t *testing.T) {
 	for _, background := range []bool{false, true} {
 		l := newGoesOnLab(t)
 		held, c := true, openJobs(false, true, nil)
-		c.Held = func(context.Context, string) (bool, error) { return held, nil }
+		c.RefusesDelete = func(context.Context, string) (bool, error) { return held, nil }
 		l.svc.deletionClaimer, l.pauses.claimer = c, c
 		if err := l.pauses.Pause(ctx, graceProject, domain.PauseReasonManual); !errors.Is(err, ErrProjectOperationRunning) {
 			t.Errorf("a customer's pause beside the job: %v", err)
@@ -80,9 +80,9 @@ func TestEveryQuestionToTheQueueHasALimit(t *testing.T) {
 		}
 	}
 	c := &OpenJobClaimer{Inner: newInProcessOperationClaimer(),
-		Open:  func(ctx context.Context, _ string) (bool, error) { limited(ctx); return false, nil },
-		Held:  func(ctx context.Context, _ string) (bool, error) { limited(ctx); return false, nil },
-		Older: func(ctx context.Context) (bool, error) { limited(ctx); return false, nil }}
+		Open:          func(ctx context.Context, _ string) (bool, error) { limited(ctx); return false, nil },
+		RefusesDelete: func(ctx context.Context, _ string) (bool, error) { limited(ctx); return false, nil },
+		Older:         func(ctx context.Context) (bool, error) { limited(ctx); return false, nil }}
 	for _, op := range []ProjectOperation{OperationDeletion, OperationRestore} {
 		release, claimed, err := c.Claim(context.Background(), "p", op)
 		if err != nil || !claimed {
@@ -106,7 +106,7 @@ func TestTheLeaseComesBeforeTheLookForAJob(t *testing.T) {
 		}
 		return false, nil
 	}
-	c.Open, c.Held = look, look
+	c.Open, c.RefusesDelete = look, look
 	for _, op := range []ProjectOperation{OperationPause, OperationDeletion} {
 		release, claimed, err := c.Claim(ctx, "p", op)
 		if err != nil || !claimed {

@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -27,6 +28,9 @@ func (p *PostgreSQLProvisioner) waitForClusterReady(ctx context.Context, namespa
 		}
 		if err == nil && clusterPrimaryReady(cluster) {
 			return nil
+		}
+		if looksOnce(ctx) {
+			return errors.Join(fmt.Errorf("%w: cluster %s is not ready", ErrNotYet, clusterName), err)
 		}
 		select {
 		case <-ctx.Done():

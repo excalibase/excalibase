@@ -111,16 +111,25 @@ func runLeading(ctx context.Context, leadership *service.Leadership, interval ti
 	}()
 }
 
+// unlessOlder runs a pass that removes by our rows only when refuse lets it (service.RefuseRemoving).
+func unlessOlder(refuse func(context.Context) error, pass func(context.Context)) func(context.Context) {
+	return func(ctx context.Context) {
+		if refuse(ctx) == nil {
+			pass(ctx)
+		}
+	}
+}
+
 // startPreviewSweep removes previews idle past their lifetime and finishes removals that failed.
-func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership, refuse func(context.Context) error) {
 	if !sitesSvc.KeepsPreviews() {
 		return
 	}
-	runLeading(ctx, leadership, previewSweepInterval, func(ctx context.Context) {
+	runLeading(ctx, leadership, previewSweepInterval, unlessOlder(refuse, func(ctx context.Context) {
 		if report := sitesSvc.SweepPreviews(ctx); report.Removed > 0 || report.Failed > 0 {
 			log.Printf("sites: previews removed=%d failed=%d", report.Removed, report.Failed)
 		}
-	})
+	}))
 }
 
 // newSiteHandler serves Sites and audits its deploy tokens (EXC-620).
@@ -250,17 +259,17 @@ func reconcileServerSitesIfLeading(ctx context.Context, reconciler serverSitesRe
 }
 
 // startHostnameSweep routes custom domains once their DNS is in place and drops abandoned ones.
-func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership, refuse func(context.Context) error) {
 	if !sitesSvc.CustomDomainsAvailable() {
 		return
 	}
-	runLeading(ctx, leadership, hostnameSweepInterval, func(ctx context.Context) {
+	runLeading(ctx, leadership, hostnameSweepInterval, unlessOlder(refuse, func(ctx context.Context) {
 		report := sitesSvc.RefreshPendingHostnames(ctx)
 		if report.Activated > 0 || report.Expired > 0 || report.Failed > 0 {
 			log.Printf("sites: custom domains checked=%d activated=%d expired=%d failed=%d",
 				report.Checked, report.Activated, report.Expired, report.Failed)
 		}
-	})
+	}))
 }
 
 // siteSecretReader reads the project secrets server sites are bound with; with no vault, none are offered.

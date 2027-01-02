@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net"
 	"regexp"
@@ -48,6 +49,9 @@ const (
 	stepLimit = 20 * time.Second
 	// maxLooks times the usual 10 s is a quarter of an hour for a database to start.
 	maxLooks = 90
+	// longExcuses is how often a long copy is begun again because a service of ours, or its command in a pod, broke it off: each
+	// try may take hours. Its own "not ready yet" uses up the same counter, so a step that only waits should be a short one.
+	longExcuses = 6
 	// tryRest is the pause after the first failure of a route that turns round; the second is four times as long.
 	tryRest = 30 * time.Second
 	// backLimit is how long a server tries to give a row back while our database does not answer.
@@ -76,6 +80,9 @@ type Route struct {
 	GoesOn bool
 	// Ended writes the end in the transaction that removes the job.
 	Ended func(ctx context.Context, tx *sql.Tx, job *storage.RouteJob, undone bool) error
+	// After tells the others once the end is saved; it has askLimit. A server that dies just then tells nobody, so nothing may
+	// depend on it alone.
+	After func(ctx context.Context, job *storage.RouteJob, undone bool)
 }
 
 // Names are the steps to plan when a job starts.
@@ -93,6 +100,7 @@ type later struct {
 	counts bool
 	asleep bool
 	hung   bool // a service of ours was silent: such a job gets one of the few places for those that hang
+	broke  bool // a command in a pod broke off: ours or the customer's fault, nobody can tell
 }
 
 func (l later) Error() string { return l.why }
@@ -235,7 +243,7 @@ func (r *Runner) carry(ctx context.Context, at *storage.RouteJob) error {
 func (r *Runner) end(ctx context.Context, route Route, job storage.RouteJob) error {
 	saveCtx, cancel := context.WithTimeout(ctx, askLimit)
 	defer cancel()
-	_, err := r.Store.EndRoute(saveCtx, job, func(tx *sql.Tx) error {
+	ended, err := r.Store.EndRoute(saveCtx, job, func(tx *sql.Tx) error {
 		if route.Ended == nil {
 			return nil
 		}
@@ -244,7 +252,19 @@ func (r *Runner) end(ctx context.Context, route Route, job storage.RouteJob) err
 	if err != nil {
 		return r.failed(ctx, route, job, notSaved(saveCtx, err))
 	}
+	if ended && route.After != nil {
+		tellAfter(ctx, route, job)
+	}
 	return nil
+}
+
+// tellAfter runs what comes after a saved end. Nothing in it can bring the job back, so an internal error is only written down.
+func tellAfter(ctx context.Context, route Route, job storage.RouteJob) {
+	tellCtx, cancel := context.WithTimeout(ctx, askLimit)
+	defer cancel()
+	if err := safely(func() error { route.After(tellCtx, &job, job.Undoing); return nil }); err != nil {
+		log.Printf("route %s of %s has ended, telling the others: %s", job.Route, job.ProjectID, logsafe.Note(err.Error()))
+	}
 }
 
 // nextStep is the first one not done, or while undoing the last one done.
@@ -307,7 +327,7 @@ func unanswered(heard *ours.Record, err error) error {
 		return later{in: 10 * time.Second, why: "a service of ours does not answer: " + what + ": " + err.Error(), hung: true}
 	}
 	if what := heard.Broken(); what != "" {
-		return Later(10*time.Second, what+" broke off: "+err.Error())
+		return later{in: 10 * time.Second, why: what + " broke off: " + err.Error(), counts: true, broke: true}
 	}
 	return err
 }
@@ -399,6 +419,20 @@ func (r *Runner) save(ctx context.Context, step Step, job *storage.RouteJob) err
 	return nil
 }
 
+// mostLooks is how often the step may be looked at again after this answer.
+func (r *Runner) mostLooks(ctx context.Context, wait *later, step *Step) int {
+	most := looksOf(step)
+	if wait.hung && r.away(ctx) == nil {
+		// It is well again. A no that only this job gets would be excused for ever, so that has an end too.
+		// A later kind of work that sets its own Looks must be seen against this: excuses use up the same counter.
+		wait.counts, most = true, max(most, maxLooks)
+	}
+	if (wait.hung || wait.broke) && step != nil && step.Limit > stepLimit {
+		most = longExcuses
+	}
+	return most
+}
+
 // failed decides between again, later and round.
 func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, cause error) error {
 	var wait later
@@ -414,12 +448,7 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 		return errors.Join(cause, r.putBack(ctx, job, time.Second, "somebody with a newer number was here"))
 	case errors.As(cause, &wait):
 		job.Hung = wait.hung // the others answered
-		most := looksOf(nextStep(route, job))
-		if wait.hung && r.away(ctx) == nil {
-			// It is well again. A no that only this job gets would be excused for ever, so that has an end too.
-			// A later kind of work that sets its own Looks must be seen against this: excuses use up the same counter.
-			wait.counts, most = true, max(most, maxLooks)
-		}
+		most := r.mostLooks(ctx, &wait, nextStep(route, job))
 		if wait.counts {
 			job.Looks++
 		}

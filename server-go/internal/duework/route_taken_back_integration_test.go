@@ -155,7 +155,7 @@ func TestTheRealTakeBackBesideAJob(t *testing.T) {
 			r := inTheSevenDays(t, c.sets)
 			svc := service.NewProvisioningService(r.store, provisioner.NewFactory(), nil)
 			svc.SetOrgStore(r.store)
-			claimer := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.store.LifecycleLock), Open: r.store.OpenRoute, Held: r.store.HeldRoute,
+			claimer := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.store.LifecycleLock), Open: r.store.OpenRoute, RefusesDelete: r.store.RefusesDelete,
 				Older: func(context.Context) (bool, error) { return c.older, nil }}
 			svc.SetOperationClaimer(claimer)
 			before, said := r.things("p"), r.ask(`SELECT status FROM database_instances`)
