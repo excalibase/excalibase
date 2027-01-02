@@ -300,6 +300,10 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 		httpError(w, refusal.Error(), status)
 		return
 	}
+	if err := h.svc.RefuseReplacing(r.Context()); err != nil {
+		writeIfPoolBusy(w, err)
+		return
+	}
 	// Only a running database is backed up before it is replaced.
 	if inst.Status == string(domain.StatusActive) {
 		if err := h.svc.RequireRestoreBackupRoom(r.Context(), inst); err != nil {

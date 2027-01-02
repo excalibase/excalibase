@@ -183,3 +183,59 @@ func TestTheNextRowIsTakenAsSoonAsAPlaceIsFree(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// besideNote lets another server do its whole first start, and a click, just before our n-th word with the note.
+type besideNote struct {
+	*fakeNote
+	before int
+	other  func()
+}
+
+func (n *besideNote) word() {
+	if n.before--; n.before == 0 {
+		n.other()
+	}
+}
+
+func (n *besideNote) Seen(ctx context.Context) (int64, error) { n.word(); return n.fakeNote.Seen(ctx) }
+
+func (n *besideNote) Raise(ctx context.Context, number int64) error {
+	n.word()
+	return n.fakeNote.Raise(ctx, number)
+}
+
+// Two first servers at once: whichever makes the note, neither takes our new database for an older one, also when the other has
+// given out a number in between, and the note keeps that number.
+func TestTwoFirstServersAgreeOnOneNote(t *testing.T) {
+	for at := 1; at <= 4; at++ {
+		firstBesideAnother(t, at)
+	}
+}
+
+// firstBesideAnother starts our first server while another one comes before our word number at with the note.
+func firstBesideAnother(t *testing.T, at int) {
+	t.Helper()
+	store, note := &fakeRoutes{}, &fakeNote{seen: WitnessMissing}
+	other, began := &Gate{Store: store, Witness: note}, false
+	ours := &Gate{Store: store, Witness: &besideNote{fakeNote: note, before: at, other: func() {
+		began = true
+		for range 2 { // its start, then the look after its first click
+			if err := other.Open(context.Background()); err != nil {
+				t.Errorf("before our word %d: the other server: %v", at, err)
+			}
+			store.last = 5
+		}
+	}}}
+	if older, err := ours.Older(context.Background()); older || err != nil {
+		t.Errorf("the other server came before our word %d: older %v, %v", at, older, err)
+	}
+	if began == (at == 4) {
+		t.Errorf("word %d with the note was said: %v", at, began)
+	}
+	if !began {
+		return
+	}
+	if older, err := ours.Older(context.Background()); older || err != nil || note.seen != 5 || store.noted != 5 {
+		t.Errorf("the other server came before our word %d: later older %v, %v, note %d, ours %d", at, older, err, note.seen, store.noted)
+	}
+}

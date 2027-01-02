@@ -2,6 +2,8 @@ package duework
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -70,5 +72,28 @@ func TestTheQueuesNoteOnAFullDisk(t *testing.T) {
 	}
 	if err := note.Raise(ctx, 9); err != nil {
 		t.Error(err)
+	}
+}
+
+// The try at the start leaves the note as it is and no file beside it; a folder that is not there is told.
+func TestTheTryToWriteTheFileChangesNothing(t *testing.T) {
+	ctx, note := context.Background(), &FileNote{Path: filepath.Join(t.TempDir(), "queue-note")}
+	for _, want := range []int64{WitnessMissing, 7} {
+		if want > 0 {
+			if err := note.Raise(ctx, want); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := note.MayWrite(ctx)
+		if seen, seenErr := note.Seen(ctx); err != nil || seenErr != nil || seen != want {
+			t.Errorf("tried with %d: %v; seen %d, %v", want, err, seen, seenErr)
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Dir(note.Path)); len(left) != 1 {
+		t.Errorf("%d files are left", len(left))
+	}
+	gone := &FileNote{Path: filepath.Join(t.TempDir(), "no-such-folder", "queue-note")}
+	if err := gone.MayWrite(ctx); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no folder: %v", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"sync"
 	"time"
 )
@@ -26,8 +27,8 @@ type call struct {
 // Record is what one run of a step heard of our services.
 type Record struct {
 	mu    sync.Mutex
-	ended func() error     // the step's own context: why it ended, or nil
-	calls map[string]*call // by request, so an answer to another one does not excuse it
+	ended func() error       // the step's own context: why it ended, or nil
+	calls map[string][]*call // by request, so an answer to another one does not excuse it; several when asked at once
 	cut   string
 }
 
@@ -35,7 +36,7 @@ type key struct{}
 
 // Watch gives a step's context its record.
 func Watch(step context.Context) (context.Context, *Record) {
-	r := &Record{ended: step.Err, calls: map[string]*call{}}
+	r := &Record{ended: step.Err, calls: map[string][]*call{}}
 	return context.WithValue(step, key{}, r), r
 }
 
@@ -43,9 +44,11 @@ func Watch(step context.Context) (context.Context, *Record) {
 func (r *Record) Lost() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, c := range r.calls {
-		if c.lost || !c.moved.IsZero() && !c.sending && time.Since(c.moved) >= silence {
-			return c.what
+	for _, alike := range r.calls {
+		for _, c := range alike {
+			if c.lost || !c.moved.IsZero() && !c.sending && time.Since(c.moved) >= silence {
+				return c.what
+			}
 		}
 	}
 	return ""
@@ -102,10 +105,8 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c := &call{what: t.what, moved: time.Now()}
 	r.mu.Lock()
 	name := req.Method + " " + req.URL.Host + req.URL.RequestURI()
-	for old := r.calls[name]; old != nil && !old.over; old = r.calls[name] {
-		name += " again" // the same request at the same time: its answer says nothing about this one
-	}
-	r.calls[name] = c
+	// It takes the place of those that ended. One still under way stays: the answer to this one says nothing about it.
+	r.calls[name] = append(slices.DeleteFunc(r.calls[name], func(old *call) bool { return old.over }), c)
 	r.mu.Unlock()
 	trace := &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { r.set(c, func(c *call) { c.moved = time.Now() }) },

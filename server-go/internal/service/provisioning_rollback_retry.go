@@ -207,7 +207,7 @@ func isFailedRestore(inst *domain.DatabaseInstance) bool {
 // answers with the projects it finished. Projects run side by side, each backing
 // off on its own while it keeps failing.
 func (s *ProvisioningService) RetryFailedRollbacks(ctx context.Context) []string {
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return nil
 	}
 	s.retryEscalator.tellOpenOrgDeletes(ctx)

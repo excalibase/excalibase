@@ -33,7 +33,7 @@ func (s *ProvisioningService) recordRetainedBackups(_ context.Context, inst *dom
 // PurgeDueRetainedBackups deletes the kept backups of every deleted project
 // whose retention has ended. A failed purge keeps its record for the next pass.
 func (s *ProvisioningService) PurgeDueRetainedBackups(ctx context.Context) RetainedBackupSweepReport {
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return RetainedBackupSweepReport{}
 	}
 	var report RetainedBackupSweepReport

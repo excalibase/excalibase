@@ -111,6 +111,7 @@ GET /api/admin/monitoring/containers/{name}
 GET /api/admin/monitoring/host
 GET /api/admin/network/attacks
 GET /api/admin/projects
+GET /api/admin/queue/
 GET /api/admin/service-accounts/
 GET /api/admin/service-accounts/{name}/tokens
 GET /api/admin/signing-key/status
@@ -374,6 +375,9 @@ POST /api/admin/db-isolation/{projectId}/isolate
 POST /api/admin/db-isolation/{projectId}/restore
 POST /api/admin/monitoring/alert-settings/test
 POST /api/admin/projects/{projectId}/finish-teardown
+POST /api/admin/queue/accept
+POST /api/admin/queue/{projectId}/hold
+POST /api/admin/queue/{projectId}/start
 POST /api/admin/service-accounts/
 POST /api/admin/signing-key/emergency
 POST /api/admin/signing-key/mirror-legacy

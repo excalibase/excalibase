@@ -99,7 +99,7 @@ func savePause(t *testing.T, db *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pgstore.StartRouteTx(t.Context(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "pause", Steps: []string{"stop"}}); err != nil {
+	if _, err := pgstore.StartRouteTx(t.Context(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "pause", Steps: []string{"stop"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

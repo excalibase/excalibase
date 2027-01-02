@@ -45,5 +45,7 @@ func serviceBackupPurgerOf(sqlStore storage.PlatformStore, backups service.Backu
 	var remover service.ServiceBackupObjectRemover = service.NewBackupLocationRemover(backups, service.AWSObjectDeleterFactory(backupUsePathStyle()))
 	// Without file storage a due files record is refused, so the row stays instead of going unpurged (EXC-944).
 	remover = service.NewHeldFilesRemover(files, remover)
-	return service.NewServiceBackupPurger(retained, remover)
+	purger := service.NewServiceBackupPurger(retained, remover)
+	purger.Older = removalGateOf(backups)
+	return purger
 }

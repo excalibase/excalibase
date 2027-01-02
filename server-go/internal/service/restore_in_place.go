@@ -423,7 +423,7 @@ const leaseTryLimit = 10 * time.Second
 func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseInstance, run string, tried *bool) error {
 	claimCtx, cancel := context.WithTimeout(ctx, leaseTryLimit)
 	defer cancel()
-	release, claimed, err := r.projects.Claim(claimCtx, inst.ProjectID, OperationRestore)
+	release, claimed, err := r.projects.Claim(claimCtx, inst.ProjectID, OperationRestoreEnd)
 	if err != nil {
 		return fmt.Errorf("take the lease of %s again: %w", inst.ProjectID, err)
 	}

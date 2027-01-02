@@ -250,6 +250,12 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Refused before the protection is off: a refusal changes nothing.
+	if err := h.provSvc.RefuseDeletion(r.Context(), projectID); err != nil {
+		writeDeprovisionError(w, err)
+		return
+	}
+
 	// Force=true clears deletion_protection so service.Deprovision proceeds.
 	// We persist the cleared flag because rolling back on a partial-deprovision
 	// failure is correct: protection should not silently re-enable. A row a
@@ -420,7 +426,7 @@ func (h *AdminHandler) clearDeletionProtection(inst *domain.DatabaseInstance) er
 	if domain.IsDeletionStatus(inst.Status) || inst.DeletionProtection == nil || !*inst.DeletionProtection {
 		return nil
 	}
-	return h.provSvc.SetDeletionProtection(inst.ProjectID, false)
+	return h.provSvc.UnprotectToDelete(inst.ProjectID)
 }
 
 func extractUserID(r *http.Request) string {

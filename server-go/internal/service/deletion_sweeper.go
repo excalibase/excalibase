@@ -128,7 +128,7 @@ func (s *DeletionSweeper) tick(parent context.Context) {
 	if !leader {
 		return
 	}
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return
 	}
 	deletions := s.work.RunDueDeletions(ctx)

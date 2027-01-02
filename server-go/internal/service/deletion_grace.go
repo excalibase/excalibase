@@ -282,6 +282,9 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if err := s.refuseGrace(inst, opts); err != nil {
 		return true, nil, err
 	}
+	if err := s.RefuseDeletion(ctx, projectID); err != nil {
+		return true, nil, err
+	}
 	if inst.NoDatabase {
 		scheduled, err := s.scheduleWithoutDatabase(ctx, projectID, opts)
 		return true, scheduled, err
@@ -291,6 +294,16 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 		return true, scheduled, err
 	}
 	return false, nil, nil
+}
+
+// RefuseDeletion is asked before a delete stops or changes anything, so a refused one leaves a running project running.
+func (s *ProvisioningService) RefuseDeletion(ctx context.Context, projectID string) error {
+	if asked, ok := s.claimer().(interface {
+		RefuseDeletion(ctx context.Context, projectID string) error
+	}); ok {
+		return asked.RefuseDeletion(ctx, projectID)
+	}
+	return nil
 }
 
 // scheduleOpenUpgrade gives a project whose upgrade nobody is driving its grace
@@ -549,7 +562,7 @@ func (s *ProvisioningService) cancelDeletion(ctx context.Context, projectID stri
 		return err
 	}
 	ctx = watchLease(ctx)
-	release, err := s.holdLifecycleFor(ctx, projectID, OperationDeletionChange)
+	release, err := s.holdLifecycleFor(ctx, projectID, OperationDeletionBack)
 	if err != nil {
 		return err
 	}
@@ -697,7 +710,7 @@ type DeletionSweepReport struct {
 // RunDueDeletions hard-deletes every project whose grace period has ended,
 // and retries a scheduled deletion whose teardown stopped part way.
 func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweepReport {
-	if !s.older.mayRemove(ctx) {
+	if s.older.mayRemove(ctx) != nil {
 		return DeletionSweepReport{}
 	}
 	var report DeletionSweepReport

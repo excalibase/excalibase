@@ -54,6 +54,8 @@ const (
 	backLimit = 2 * time.Minute
 	// stepGrace is how long a step whose time is up may take to say so.
 	stepGrace = 10 * time.Second
+	// takenBackRest is longer than the queue's watch needs to end a job nobody wants any more.
+	takenBackRest = 5 * time.Minute
 	// askLimit ends a question to our own database, the project's lease or the account.
 	askLimit = 20 * time.Second
 )
@@ -201,6 +203,16 @@ func (r *Runner) carry(ctx context.Context, at *storage.RouteJob) error {
 		return r.putBack(ctx, job, 2*time.Second, "another change of this project is still running")
 	}
 	defer release()
+	// Under the lease, so nobody of today's way is just changing the project.
+	askCtx, asked := context.WithTimeout(ctx, askLimit)
+	back, err := r.Store.TakenBack(askCtx, job)
+	asked()
+	switch {
+	case err != nil:
+		return r.putBack(ctx, job, 5*time.Second, "our database could not be asked whether the job is still wanted")
+	case back:
+		return r.failed(ctx, route, job, storage.ErrTakenBack)
+	}
 	for ctx.Err() == nil {
 		if !held(ctx) {
 			return r.putBack(ctx, job, 0, "the project's lease was lost")
@@ -390,9 +402,13 @@ func (r *Runner) save(ctx context.Context, step Step, job *storage.RouteJob) err
 // failed decides between again, later and round.
 func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, cause error) error {
 	var wait later
+	spent := false
 	switch {
 	case errors.Is(cause, errLost):
 		return cause
+	case errors.Is(cause, storage.ErrTakenBack):
+		// Neither a failure nor an undo: the customer goes on with what is there. The queue's watch ends it and tells staff.
+		return errors.Join(cause, r.putBack(ctx, job, takenBackRest, cause.Error()))
 	case errors.Is(cause, storage.ErrOldNumber):
 		// Another claim was there. When the row is still ours the next claim brings a higher number; no failure.
 		return errors.Join(cause, r.putBack(ctx, job, time.Second, "somebody with a newer number was here"))
@@ -411,7 +427,7 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 			job.Asleep = wait.asleep
 			return r.putBack(ctx, job, wait.in, wait.why)
 		}
-		job.Looks, cause = 0, fmt.Errorf("%w: not ready after all this time: %s", ErrRefused, wait.why)
+		spent, cause = true, fmt.Errorf("%w: not ready after all this time: %s", ErrRefused, wait.why)
 	case ctx.Err() != nil:
 		return r.putBack(ctx, job, 0, "the server stopped")
 	}
@@ -422,6 +438,9 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 	if why := r.away(ctx); why != nil {
 		job.Hung = true
 		return errors.Join(cause, r.putBack(ctx, job, 10*time.Second, "a service of ours does not answer: "+why.Error()))
+	}
+	if spent {
+		job.Looks = 0 // only now: an outage just at the last look would give all of them again
 	}
 	return r.again(ctx, route, job, cause)
 }

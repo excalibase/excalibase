@@ -36,8 +36,8 @@ type RestoreTargetSettler interface {
 // SettleAbandonedRestore removes the target a restore into a new project left. Every step can run again, so a
 // pass cut anywhere is finished by the next one.
 func (s *ProvisioningService) SettleAbandonedRestore(ctx context.Context, job domain.RestoreJob) (bool, error) {
-	if !s.older.mayRemove(ctx) {
-		return false, ErrPlatformDatabaseOlder
+	if err := s.older.mayRemove(ctx); err != nil {
+		return false, err
 	}
 	if job.NewProjectID == "" || job.NewProjectID == job.SourceProjectID {
 		return false, fmt.Errorf("restore job %s names no new project", job.ID)

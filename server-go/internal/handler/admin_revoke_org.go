@@ -241,6 +241,9 @@ func (h *AdminHandler) stillOrdered(ctx context.Context, run revokeRun) error {
 	if h.orgDeletes == nil || !run.ordered {
 		return nil
 	}
+	if err := h.provSvc.RefuseRemoving(ctx); err != nil {
+		return fmt.Errorf("%w: %v", errDeleteStopped, err) // the order may have been taken back since
+	}
 	ids, err := h.orgDeletes(ctx)
 	if err == nil && !slices.Contains(ids, run.org.ID) {
 		return errTakenBack

@@ -86,6 +86,11 @@ func (g *Gate) Accept(ctx context.Context) error {
 	if err := g.Store.Accepted(ctx); err != nil {
 		return err
 	}
+	return g.NoteAccepted(ctx)
+}
+
+// NoteAccepted writes the note outside again after an accept. Until it is there the queue stops again at its next look.
+func (g *Gate) NoteAccepted(ctx context.Context) error {
 	_, noted, err := g.Store.Numbers(ctx)
 	if err != nil {
 		return err

@@ -35,6 +35,9 @@ func TestNoPassRemovesAnythingWhileTheDatabaseIsOlder(t *testing.T) {
 			if gone := h.row(t) == nil; gone != (name == "all well") {
 				t.Errorf("the project is gone: %v", gone)
 			}
+			if err := h.svc.RefuseRemoving(ctx); (err == nil) != (name == "all well") {
+				t.Errorf("who removes outside the service was told %v", err)
+			}
 			f := newCreateFixture(t)
 			row := f.startCut(t, postgresCreate())
 			f.dieAt(t, row, domain.StageWaitingForReady, true, true)
@@ -87,10 +90,14 @@ func asksFirst(fn *ast.FuncDecl) (asks bool) {
 	if !ok {
 		return false
 	}
-	ast.Inspect(first.Cond, func(n ast.Node) bool {
+	look := func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		asks = asks || ok && sel.Sel.Name == "mayRemove"
 		return true
-	})
+	}
+	ast.Inspect(first.Cond, look)
+	if first.Init != nil {
+		ast.Inspect(first.Init, look)
+	}
 	return asks
 }

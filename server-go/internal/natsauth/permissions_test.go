@@ -62,8 +62,8 @@ func TestPermissionsForProvisioning(t *testing.T) {
 
 	// Control plane is write-only on the bus; it must not read tenant CDC.
 	assertDenies(t, "provisioning sub", perms.Subscribe, "cdc.>")
-	if len(perms.Subscribe) != 1 || perms.Subscribe[0] != "_INBOX_svc-provisioning.>" {
-		t.Errorf("provisioning subscribe = %v, want only its own inbox", perms.Subscribe)
+	if len(perms.Subscribe) != 2 || !slices.Contains(perms.Subscribe, "_INBOX_svc-provisioning.>") || !slices.Contains(perms.Subscribe, "work.changed") {
+		t.Errorf("provisioning subscribe = %v, want only its own inbox and the queue's bell", perms.Subscribe)
 	}
 }
 

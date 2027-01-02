@@ -10,6 +10,7 @@ import (
 
 func openJobs(older, open bool, err error) *OpenJobClaimer {
 	return &OpenJobClaimer{Inner: newInProcessOperationClaimer(), Open: func(context.Context, string) (bool, error) { return open, err },
+		Held:  func(context.Context, string) (bool, error) { return false, nil },
 		Older: func(context.Context) (bool, error) { return older, nil }}
 }
 
@@ -24,8 +25,10 @@ func TestAProjectWithAnOpenJobIsBusyForEveryOperation(t *testing.T) {
 			t.Errorf("%s kept the lease after its refusal", op)
 		}
 	}
-	if release, claimed, err := openJobs(false, true, nil).Claim(ctx, "p", OperationDeletion); !claimed || err != nil || release == nil {
-		t.Errorf("a delete is refused: %v", err)
+	for _, op := range []ProjectOperation{OperationDeletion, OperationDeletionBack} {
+		if release, claimed, err := openJobs(false, true, nil).Claim(ctx, "p", op); !claimed || err != nil || release == nil {
+			t.Errorf("%s is refused: %v", op, err)
+		}
 	}
 	silent := openJobs(false, false, errors.New("silent"))
 	if _, claimed, err := silent.Claim(ctx, "p", OperationPause); claimed || err == nil {

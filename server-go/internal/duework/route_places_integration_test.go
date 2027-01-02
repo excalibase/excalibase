@@ -61,7 +61,7 @@ func TestOneCustomerWithFiftyJobsBesideAnotherWithOne(t *testing.T) {
 	for i := range 50 {
 		r.wait(fmt.Sprint("big", i), "READY")
 	}
-	most := r.ask(`SELECT max(n) FROM (SELECT count(DISTINCT b.project) n FROM calls a JOIN calls b ON b.project LIKE 'big%' AND b.at <= a.at AND b.ended > a.at WHERE a.project LIKE 'big%' GROUP BY a.id) x`)
+	most := r.ask(`SELECT max(n) FROM (SELECT count(DISTINCT b.project) n FROM calls a JOIN calls b ON b.project LIKE 'big%' AND b.id <= a.id AND b.over > a.id WHERE a.project LIKE 'big%' GROUP BY a.id) x`)
 	if n, err := strconv.Atoi(most); err != nil || n > 5 {
 		t.Errorf("the big customer had %s places over all servers, want at most 5", most)
 	}

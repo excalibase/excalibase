@@ -49,6 +49,8 @@ type RegistrySweeper struct {
 	// deletion can still be cancelled keeps its images.
 	live appregistry.ProjectExists
 	now  func() time.Time
+	// Older is asked before a sweep: our database may lack the last deploy, and its image would go.
+	Older RemovalGate
 	// countSweep records whether a pass judged anything.
 	countSweep func(ok bool)
 }
@@ -115,6 +117,9 @@ func (s *RegistrySweeper) sweepIfLeader(ctx context.Context, leader LeaderChecke
 // Sweep is one pass over every repository. A repository it cannot judge is
 // left whole: deleting on a guess could take a running image.
 func (s *RegistrySweeper) Sweep(ctx context.Context) (RegistrySweepReport, error) {
+	if err := s.Older.mayRemove(ctx); err != nil {
+		return RegistrySweepReport{}, err
+	}
 	repositories, err := s.registry.Repositories(ctx)
 	if err != nil {
 		return RegistrySweepReport{}, err

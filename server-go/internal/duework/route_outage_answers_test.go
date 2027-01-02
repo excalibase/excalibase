@@ -197,3 +197,57 @@ func TestTheSameQuestionTwiceAtOnceAndOnlyOneIsAnswered(t *testing.T) {
 		return errors.Join(<-first, second)
 	}}))
 }
+
+// Two alike at once, the second refused; the step asks once more and is answered. What fails after that is the job's.
+func TestAskedTwiceAtOnceAndThenAnsweredExcusesNothing(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch n.Add(1) % 3 {
+		case 1:
+			time.Sleep(100 * time.Millisecond)
+		case 2:
+			w.WriteHeader(503)
+		}
+	}))
+	defer srv.Close()
+	wantTurned(t, three(t, Step{Name: "a", Do: func(ctx context.Context, _ *routeJob) error {
+		first := make(chan error)
+		go func() { first <- get(ctx, watched(), srv.URL) }()
+		time.Sleep(20 * time.Millisecond)
+		_ = get(ctx, watched(), srv.URL) // refused for now
+		<-first
+		_ = get(ctx, watched(), srv.URL) // answered
+		return errors.New("the backup is broken")
+	}}))
+}
+
+// An outage just when the looks are spent, of our database or of a service, does not give all of them again.
+func TestAnOutageAtTheLastLookGivesNoNewOnes(t *testing.T) {
+	srv := httptest.NewServer(answers(500))
+	defer srv.Close()
+	for _, who := range []string{"our database", "a service"} {
+		route := Route{Name: "restore", Tries: 3, Steps: []Step{{Name: "a", Do: func(ctx context.Context, _ *routeJob) error { return get(ctx, watched(), srv.URL) }}}}
+		f := newJob(route)
+		f.job.Looks = maxLooks
+		r := oneRoute(f, route)
+		asked := 0
+		r.Ours = []func(context.Context) error{func(context.Context) error {
+			if asked++; who == "a service" && asked == 2 { // well when asked first, away a moment later
+				return errors.New("away")
+			}
+			return nil
+		}}
+		if who == "our database" {
+			f.askErr = errors.New("away")
+		}
+		_ = goOn(t, r, f)
+		if f.job.Undoing || f.job.Failures != 0 {
+			t.Errorf("%s: the outage itself was counted", who)
+		}
+		f.askErr = nil
+		_ = goOn(t, r, f)
+		if !f.job.Undoing {
+			t.Errorf("%s: the looks began again: %d", who, f.job.Looks)
+		}
+	}
+}

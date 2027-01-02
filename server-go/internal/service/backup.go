@@ -37,6 +37,8 @@ type BackupService struct {
 	// inPlace replaces a project's database from its own backups; nil on a
 	// platform wired without it.
 	inPlace *InPlaceRestore
+	// older is asked before a database is replaced (SetRemovalGate).
+	older RemovalGate
 	// archives says which major a restore point was written on (EXC-668).
 	archives *MajorUpgradeArchives
 	// runsSince, scheduleOf and standingNow serve Standing (EXC-1335).
@@ -112,6 +114,17 @@ func (s *BackupService) CheckInPlaceRestorePoint(ctx context.Context, projectID 
 	}
 	if view.PostgresVersion != inst.PostgresVersion {
 		return restorePointBeforeUpgrade(inst)
+	}
+	return nil
+}
+
+// SetRemovalGate says when no database may be replaced.
+func (s *BackupService) SetRemovalGate(gate RemovalGate) { s.older = gate }
+
+// RefuseReplacing is asked by the click before a restore's job is filed: the job itself would only fail later.
+func (s *BackupService) RefuseReplacing(ctx context.Context) error {
+	if err := s.older.mayRemove(ctx); err != nil {
+		return err
 	}
 	return nil
 }

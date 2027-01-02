@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -29,42 +31,53 @@ const (
 // server would keep its locks: all servers wait for the claim's, a customer's click for the row's.
 const endIdleTx = `SET LOCAL idle_in_transaction_session_timeout = '10s'`
 
+// startRoute saves a new job, or takes over an open one that is replaced or was taken back. It holds takenBack word for word.
+const startRoute = `
+		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
+		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), GREATEST(clock_timestamp(), (SELECT stopped_at + interval '1 microsecond' FROM route_noted)), clock_timestamp(), nextval('route_number'),
+			GREATEST(now(), (SELECT state_since FROM database_instances WHERE project_id = $1)))
+		ON CONFLICT (kind, project_id) DO UPDATE SET
+			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
+			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
+			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = EXCLUDED.said_at
+		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)
+		RETURNING xmin = pg_current_xact_id()::xid`
+
 // StartRouteTx saves the job in the caller's transaction, before the caller writes the project's status (the job row is
 // always locked first). The same order again joins the open one; another order of the same route (a restore of another
 // backup), or one that is being undone, is busy; ChangeRouteTx in the same transaction then changes it. replaces names the
 // open routes it takes the row over from; "*" is all, and only that one (a delete) sees their data, each name as "was.name":
-// a last backup of the job before it is never its own.
-func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replaces ...string) error {
+// a last backup of the job before it is never its own. A job that was taken back beside the queue (takenBack) is nobody's any
+// more: every click of a kind on the queue begins anew over it. started: the click writes the project's state in this same transaction, or it is not its
+// word. Not started, it joined: the state is the job's by now, so the click writes none. It would put a project whose database is
+// gone back among those that can be kept, and it could hide a take-back that is just being written.
+func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replaces ...string) (started bool, err error) {
 	if job.ProjectID == "" || job.OrgID == "" || job.Route == "" || len(job.Steps) == 0 {
-		return errors.New("a route needs a project, an organization and its steps")
+		return false, errors.New("a route needs a project, an organization and its steps")
 	}
 	data, err := json.Marshal(job.Data)
 	if err != nil {
-		return fmt.Errorf(routeDataFailed, err)
+		return false, fmt.Errorf(routeDataFailed, err)
 	}
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number)
-		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), clock_timestamp(), clock_timestamp(), nextval('route_number'))
-		ON CONFLICT (kind, project_id) DO UPDATE SET
-			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
-			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
-			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number
-		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6))`, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...)))
-	if err != nil {
-		return fmt.Errorf("start route: %w", err)
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return err
+	var own bool
+	err = tx.QueryRowContext(ctx, startRoute, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...))).Scan(&own)
+	switch {
+	case err == nil && !own: // the trigger of state_since knows the click's own row by the number of its whole transaction
+		return false, errors.New("a route may not start inside a savepoint")
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return false, fmt.Errorf("start route: %w", err)
 	}
 	var same bool
 	if err := tx.QueryRowContext(ctx, `SELECT route = $2 AND NOT undoing AND data @> COALESCE($3::jsonb, '{}') FROM due_work
 		WHERE kind = 'project' AND project_id = $1`, job.ProjectID, job.Route, nullJSON(data)).Scan(&same); err != nil {
-		return fmt.Errorf("read open route: %w", err)
+		return false, fmt.Errorf("read open route: %w", err)
 	}
 	if !same {
-		return ErrRouteBusy
+		return false, ErrRouteBusy
 	}
-	return nil
+	return false, nil
 }
 
 func nullJSON(b []byte) any {
@@ -73,6 +86,9 @@ func nullJSON(b []byte) any {
 	}
 	return string(b)
 }
+
+// lockClaims is one short lock over all servers.
+const lockClaims = `SELECT pg_advisory_xact_lock(hashtext('claim routes'))`
 
 // fromTheClock makes the next number at least the milliseconds since 1970, far above what claims count up to.
 const fromTheClock = `SELECT setval('route_number', greatest((extract(epoch FROM clock_timestamp()) * 1000)::bigint, (SELECT last_value FROM route_number)))`
@@ -116,7 +132,8 @@ func noteStop(ctx context.Context, tx *sql.Tx, stopped bool) error {
 	if _, err := tx.ExecContext(ctx, fromTheClock); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE route_noted SET stopped_at = clock_timestamp() WHERE stopped_at IS NULL`)
+	// every job there now was begun before the stop, every click from now on after it
+	_, err := tx.ExecContext(ctx, `UPDATE route_noted SET stopped_at = GREATEST(clock_timestamp(), (SELECT max(begun_at) FROM due_work WHERE kind = 'project')) WHERE stopped_at IS NULL`)
 	return err
 }
 
@@ -134,7 +151,7 @@ func (s *Store) ClaimRoutes(ctx context.Context, claim storage.RouteClaim) ([]st
 	if _, err := tx.ExecContext(ctx, endIdleTx); err != nil {
 		return nil, fmt.Errorf(claimRoutesFailed, err)
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('claim routes'))`); err != nil {
+	if _, err := tx.ExecContext(ctx, lockClaims); err != nil {
 		return nil, fmt.Errorf(claimRoutesFailed, err)
 	}
 	if err := noteStop(ctx, tx, claim.Stopped); err != nil {
@@ -177,7 +194,8 @@ func scanRoutes(rows *sql.Rows) ([]storage.RouteJob, error) {
 	return jobs, rows.Err()
 }
 
-func (s *Store) ownRoute(ctx context.Context, work func(tx *sql.Tx) error, query string, args ...any) (bool, error) {
+// ownRoute writes to the holder's own row and does work with it; first, when given, is asked before anything is written.
+func (s *Store) ownRoute(ctx context.Context, first, work func(tx *sql.Tx) error, query string, args ...any) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf(saveRouteFailed, err)
@@ -185,6 +203,11 @@ func (s *Store) ownRoute(ctx context.Context, work func(tx *sql.Tx) error, query
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, endIdleTx); err != nil {
 		return false, fmt.Errorf(saveRouteFailed, err)
+	}
+	if first != nil {
+		if err := first(tx); err != nil {
+			return false, err
+		}
 	}
 	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -210,39 +233,48 @@ func (s *Store) SaveRoute(ctx context.Context, job storage.RouteJob, work func(t
 	if err != nil {
 		return false, err
 	}
-	return s.ownRoute(ctx, stillThere(ctx, job, work), `UPDATE due_work SET done = $3, undoing = $4, data = COALESCE($5::jsonb, '{}'), failures = $6, looks = 0, hung = FALSE, attempts = 1, moved_at = clock_timestamp(), updated_at = clock_timestamp()
+	return s.ownRoute(ctx, func(tx *sql.Tx) error { return stillWanted(ctx, tx, job) }, afterStep(ctx, job, work), `UPDATE due_work SET done = $3, undoing = $4, data = COALESCE($5::jsonb, '{}'), failures = $6, looks = 0, hung = FALSE, attempts = 1, moved_at = clock_timestamp(), updated_at = clock_timestamp()
 		WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner, pq.Array(job.Done), job.Undoing, nullJSON(data), job.Failures)
 }
 
-// stillThere refuses a step that removes its own job with the project's rows: what comes after it would never be done. The
-// project's rows go in the route's end, with EndRoute.
-func stillThere(ctx context.Context, job storage.RouteJob, work func(tx *sql.Tx) error) func(tx *sql.Tx) error {
-	if work == nil {
+// afterStep looks at what a step's own writes left. A step may not remove its own job with the project's rows: what comes after
+// it would never be done; they go in the route's end, with EndRoute. And from the step without return on, the project says that
+// it is being deleted, also to an older server that knows no job: nobody may read "taken back" of a database that is gone.
+func afterStep(ctx context.Context, job storage.RouteJob, work func(tx *sql.Tx) error) func(tx *sql.Tx) error {
+	noReturn := !job.Undoing && slices.Contains(job.Done, storage.NoReturnStep)
+	if work == nil && !noReturn {
 		return nil
 	}
 	return func(tx *sql.Tx) error {
-		if err := work(tx); err != nil {
-			return err
+		if work != nil {
+			if err := work(tx); err != nil {
+				return err
+			}
 		}
 		var there bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1)`, job.ProjectID).Scan(&there); err != nil {
+		var status string
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1),
+			COALESCE((SELECT status FROM database_instances WHERE project_id = $1), '')`, job.ProjectID).Scan(&there, &status); err != nil {
 			return err
 		}
 		if !there {
 			return errors.New("the step removed its own job")
 		}
-		return nil
+		if noReturn && status != "" && !domain.IsDeletionStatus(status) {
+			return fmt.Errorf("the step %s has to write that the project is being deleted, it says %s", storage.NoReturnStep, status)
+		}
+		return saidAgain(ctx, tx, job.ProjectID)
 	}
 }
 
 // EndRoute removes the row and writes the end in one transaction.
 func (s *Store) EndRoute(ctx context.Context, job storage.RouteJob, work func(tx *sql.Tx) error) (bool, error) {
-	return s.ownRoute(ctx, work, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner)
+	return s.ownRoute(ctx, func(tx *sql.Tx) error { return stillWanted(ctx, tx, job) }, work, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner)
 }
 
 // PutBackRoute frees the row.
 func (s *Store) PutBackRoute(ctx context.Context, job storage.RouteJob, in time.Duration, note string) (bool, error) {
-	return s.ownRoute(ctx, nil, `UPDATE due_work SET lease_owner = NULL, lease_expires_at = NULL, attempts = 0, failures = $3, hung = $8, looks = $6, last_error = $4,
+	return s.ownRoute(ctx, nil, nil, `UPDATE due_work SET lease_owner = NULL, lease_expires_at = NULL, attempts = 0, failures = $3, hung = $8, looks = $6, last_error = $4,
 		moved_at = CASE WHEN $7 THEN clock_timestamp() + make_interval(secs => $5) ELSE moved_at END,
 		due_at = clock_timestamp() + make_interval(secs => $5), updated_at = clock_timestamp()
 		WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner, job.Failures, note, in.Seconds(), job.Looks, job.Asleep, job.Hung)
@@ -257,13 +289,14 @@ func (s *Store) FreeClaim(ctx context.Context, owner string) error {
 
 // ExtendRoute renews the lease.
 func (s *Store) ExtendRoute(ctx context.Context, job storage.RouteJob, lease time.Duration) (bool, error) {
-	return s.ownRoute(ctx, nil, `UPDATE due_work SET lease_expires_at = clock_timestamp() + make_interval(secs => $3)
+	return s.ownRoute(ctx, nil, nil, `UPDATE due_work SET lease_expires_at = clock_timestamp() + make_interval(secs => $3)
 		WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp()`, job.ProjectID, job.Owner, lease.Seconds())
 }
 
-// Numbers reads the highest number given out and the highest one noted outside.
+// Numbers reads the highest number given out and the highest one noted outside. A sequence nobody has asked yet says 1,
+// as it does after its first number: it has given out none.
 func (s *Store) Numbers(ctx context.Context) (last, noted int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT (SELECT last_value FROM route_number), (SELECT number FROM route_noted)`).Scan(&last, &noted)
+	err = s.db.QueryRowContext(ctx, `SELECT (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM route_number), (SELECT number FROM route_noted)`).Scan(&last, &noted)
 	return last, noted, err
 }
 
@@ -276,35 +309,43 @@ func (s *Store) NoteNumber(ctx context.Context, number int64) error {
 // Accepted takes the present state as right: numbers go on from the clock.
 func (s *Store) Accepted(ctx context.Context) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('claim routes'))`); err != nil {
+		if _, err := tx.ExecContext(ctx, lockClaims); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, fromTheClock); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE route_noted SET number = (SELECT last_value FROM route_number), stopped_at = NULL`)
-		return err
+		return acceptTx(ctx, tx)
 	})
 }
 
+func acceptTx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, fromTheClock); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE route_noted SET number = (SELECT last_value FROM route_number), stopped_at = NULL`)
+	return err
+}
+
+// changeRoute adds to an open job that nobody has taken back. It holds takenBack word for word.
+const changeRoute = `WITH open AS (SELECT data @> COALESCE($3::jsonb, '{}') AS same, COALESCE(lease_expires_at > clock_timestamp(), FALSE) AS alive FROM due_work
+			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT undoing AND NOT $4 = ANY(done) AND NOT EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at) FOR UPDATE),
+		changed AS (UPDATE due_work SET data = data || COALESCE($3::jsonb, '{}'), due_at = clock_timestamp(), moved_at = clock_timestamp(), number = nextval('route_number'),
+			attempts = CASE WHEN open.alive THEN GREATEST(attempts - 1, 0) ELSE attempts END,
+			lease_owner = NULL, lease_expires_at = CASE WHEN open.alive THEN NULL ELSE lease_expires_at END
+			FROM open WHERE kind = 'project' AND project_id = $1 AND NOT open.same)
+		SELECT EXISTS (SELECT 1 FROM open)`
+
 // ChangeRouteTx adds to the data of an open route and makes it due now: "delete now" while the seven days run, another choice
-// for the backups, another day. Not once its step until is done, or while it is undone: false, nothing changed. A server that
-// is at the job loses it, also one whose lease has run out while it could not reach us, so it can neither save what it read
-// before nor put the job back to sleep. Saying the same again changes nothing. A death stays counted, and the rest after it
-// stands: only a living server's claim is taken back.
+// for the backups, another day. Not once its step until is done, while it is undone, or when it was taken back beside the queue:
+// false, nothing changed, and the caller starts anew. It is no new word of the job (said_at): a take-back that is just being
+// written must stay the newer one. A server that is at the job loses it, also one whose lease has run out while it could not
+// reach us, so it can neither save what it read before nor put the job back to sleep. Saying the same again changes nothing. A
+// death stays counted, and the rest after it stands: only a living server's claim is taken back.
 func ChangeRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, until string, data map[string]string) (bool, error) {
 	more, err := json.Marshal(data)
 	if err != nil {
 		return false, fmt.Errorf(routeDataFailed, err)
 	}
 	var changed bool
-	err = tx.QueryRowContext(ctx, `WITH open AS (SELECT data @> COALESCE($3::jsonb, '{}') AS same, COALESCE(lease_expires_at > clock_timestamp(), FALSE) AS alive FROM due_work
-			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT undoing AND NOT $4 = ANY(done) FOR UPDATE),
-		changed AS (UPDATE due_work SET data = data || COALESCE($3::jsonb, '{}'), due_at = clock_timestamp(), moved_at = clock_timestamp(), number = nextval('route_number'),
-			attempts = CASE WHEN open.alive THEN GREATEST(attempts - 1, 0) ELSE attempts END,
-			lease_owner = NULL, lease_expires_at = CASE WHEN open.alive THEN NULL ELSE lease_expires_at END
-			FROM open WHERE kind = 'project' AND project_id = $1 AND NOT open.same)
-		SELECT EXISTS (SELECT 1 FROM open)`, projectID, route, nullJSON(more), until).Scan(&changed)
+	err = tx.QueryRowContext(ctx, changeRoute, projectID, route, nullJSON(more), until).Scan(&changed)
 	return changed, err
 }
 
@@ -316,10 +357,21 @@ func (s *Store) OpenTooLong(ctx context.Context, than time.Duration) (projects [
 }
 
 // TakeBackRouteTx removes an open route unless its step noReturn is done. A server that is just doing that step can then
-// not save it, and what comes after it never begins. The caller starts the way back in the same transaction.
+// not save it, and what comes after it never begins. The caller starts the way back in the same transaction, and like every
+// click it locks the job row before the project's row, as a save does.
 func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn string) (bool, error) {
 	var number int64
-	err := tx.QueryRowContext(ctx, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done)
+	var fresh bool
+	// What staff hold stays held: the row stays as one taken back, so a new click takes it over and nobody claims it.
+	// A second take-back of a held job answers false, as for a job nobody holds.
+	err := tx.QueryRowContext(ctx, `WITH held AS (SELECT project_id, said_at > '-infinity' AS fresh FROM due_work
+			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done) AND on_hold FOR UPDATE)
+		UPDATE due_work d SET said_at = '-infinity' FROM held WHERE d.kind = 'project' AND d.project_id = held.project_id
+		RETURNING held.fresh, nextval('route_number')`, projectID, route, noReturn).Scan(&fresh, &number)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err == nil && fresh, err
+	}
+	err = tx.QueryRowContext(ctx, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT $3 = ANY(done)
 		RETURNING nextval('route_number')`, projectID, route, noReturn).Scan(&number)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -327,10 +379,11 @@ func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn
 	return err == nil, err
 }
 
-// lockForDelete locks what a delete of the project removes, an open job first, as every click does, then the database row.
+// lockForDelete locks what a delete of the project removes: the org, then an open job, then the database row. A click of a kind
+// on the queue that writes a deletion takes them in the same order, the org before StartRouteTx.
 // It answers the row's container.
 func lockForDelete(tx *sql.Tx, projectID string) (container sql.NullString, err error) {
-	// The org first, as an add and a deletion's claim take it.
+	// As an add and a deletion's claim take it.
 	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
 		return container, fmt.Errorf("lock the org before a delete: %w", err)
 	}

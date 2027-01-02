@@ -94,6 +94,10 @@ func writeJSONStatus(w http.ResponseWriter, code int, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// errNotPossibleNow is what a delete, a restore or a delete taken back is answered while our own database may be older than
+// the work done outside it (EXC-1479). Nothing is deleted meanwhile, and staff have been told.
+const errNotPossibleNow = "this is not possible right now; nothing was changed and nothing is deleted meanwhile, try again later"
+
 // writeIfPoolBusy answers 503 with Retry-After when err says the platform
 // database could not give the operation a connection in time; the request was
 // not judged, so it is neither a conflict nor a server fault.
@@ -106,6 +110,10 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 		return true
 	}
 	if writeIfCountFailed(w, err) {
+		return true
+	}
+	if errors.Is(err, service.ErrPlatformDatabaseOlder) || errors.Is(err, service.ErrOlderNotKnown) {
+		httpError(w, errNotPossibleNow, http.StatusServiceUnavailable)
 		return true
 	}
 	if !errors.Is(err, storage.ErrPoolBusy) {

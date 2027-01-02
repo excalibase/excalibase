@@ -159,6 +159,14 @@ func newAppRegistryParts(cfg config.AppConfig, sqlStore storage.PlatformStore, i
 	return appRegistryParts{client: client, sweeper: sweeper}, nil
 }
 
+// asking gives the sweeper the gate it asks before it removes an image.
+func (p appRegistryParts) asking(gate service.RemovalGate) appRegistryParts {
+	if p.sweeper != nil {
+		p.sweeper.Older = gate
+	}
+	return p
+}
+
 // startRegistrySweeper deletes built images nothing will run again, daily on
 // the leading replica; only an issuing registry holds images of ours.
 func startRegistrySweeper(lock storage.LeaderLock, parts appRegistryParts) func() {

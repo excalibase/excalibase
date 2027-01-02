@@ -131,7 +131,7 @@ func TestAPauseAndAResumeReplaceEachOther(t *testing.T) {
 			}
 			if c[0] == "pause" {
 				r.want("p", standing)
-				if n := r.ask(`SELECT count(*) FROM calls WHERE step = 'stop'`); n != "0" {
+				if r.ask(`SELECT count(*) FROM calls WHERE step = 'stop'`) != "0" {
 					t.Error("the pause that was replaced stopped the database")
 				}
 			}
@@ -252,7 +252,7 @@ func (r *rig) takeBack(p, org string) (taken bool) {
 		if taken, err = postgres.TakeBackRouteTx(ctx, tx, p, "delete", "close"); err != nil || !taken {
 			return err
 		}
-		if err := postgres.StartRouteTx(ctx, tx, storage.RouteJob{ProjectID: p, OrgID: org, Route: "resume", Steps: r.routes()["resume"].Names()}); err != nil {
+		if _, err := postgres.StartRouteTx(ctx, tx, storage.RouteJob{ProjectID: p, OrgID: org, Route: "resume", Steps: r.routes()["resume"].Names()}); err != nil {
 			return err
 		}
 		return setStatus(ctx, tx, p, "RESUME_ASKED", "")
@@ -313,7 +313,7 @@ func TestAnOpenDeleteIsChangedUntilItsLastSecond(t *testing.T) {
 // deleteOrChange is the click: a new delete, or another choice for the one that is open.
 func (r *rig) deleteOrChange(steps []string, data map[string]string) error {
 	return r.tx(func(tx *sql.Tx) error {
-		err := postgres.StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "delete", Steps: steps, Data: data}, "*")
+		_, err := postgres.StartRouteTx(context.Background(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "delete", Steps: steps, Data: data}, "*")
 		if !errors.Is(err, postgres.ErrRouteBusy) {
 			return err
 		}

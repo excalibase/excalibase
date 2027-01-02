@@ -5,18 +5,21 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // EXC-946 on a real platform database: a delete or a cancel the store refuses has stopped and started nothing.
 
 // addingClaimer adds a database to the project's container the first time the operation on claims the
-// project: after the delete's early check and before the deletion is recorded.
+// project: after the delete's early check and before the deletion is recorded. A test that uses it asks wasAsked
+// before anything else, so that a claim under another name cannot pass for a refusal or hide one.
 type addingClaimer struct {
 	ProjectOperationClaimer
 	add   func() error
@@ -25,12 +28,34 @@ type addingClaimer struct {
 	done  bool
 }
 
+func (c *addingClaimer) wasAsked(t *testing.T) {
+	t.Helper()
+	if !c.done {
+		t.Fatalf("nobody claimed the project for %q, so no database was added at that moment", c.on)
+	}
+	if c.added != nil {
+		t.Fatalf("the add just before the stop: %v", c.added)
+	}
+}
+
 func (c *addingClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
 	if op == c.on && !c.done {
 		c.done = true
 		c.added = c.add()
 	}
 	return c.ProjectOperationClaimer.Claim(ctx, projectID, op)
+}
+
+// askedForAndNotStopped is the moment between a delete's first check and its stop: the delete is asked for, the project runs.
+func askedForAndNotStopped(pg *postgres.Store, projectID string) error {
+	row, err := pg.FindByProjectID(projectID)
+	if err != nil {
+		return err
+	}
+	if row.DeletionScheduledAt == nil || row.Status != rowActive || row.PauseReason != "" {
+		return fmt.Errorf("the delete is asked for at %v, the project is %s for %q", row.DeletionScheduledAt, row.Status, row.PauseReason)
+	}
+	return nil
 }
 
 func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlone(t *testing.T) {
@@ -49,10 +74,14 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 			svc, pg, _, legacy, container := legacyBeingScheduled(t, false)
 			claims := newInProcessOperationClaimer()
 			svc.SetOperationClaimer(claims)
+			// Only the pause has this claimer, so the delete's own claims before it add nothing.
 			claimer := &addingClaimer{ProjectOperationClaimer: claims, add: func() error {
+				if err := askedForAndNotStopped(pg, legacy.ProjectID); err != nil {
+					return err
+				}
 				_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addRequestFor(svc, container.ID))
 				return err
-			}, on: OperationPause}
+			}, on: OperationDeletion}
 			dbPauser := &fakePauser{}
 			pauses := NewPauseService(PauseServiceConfig{
 				Instances: pg,
@@ -69,9 +98,7 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 
 			err := schedule(svc, legacy.ProjectID)
 
-			if claimer.added != nil {
-				t.Fatalf("the add before the pause: %v", claimer.added)
-			}
+			claimer.wasAsked(t)
 			if !errors.Is(err, ErrDatabaseHoldsProjectApps) {
 				t.Fatalf("schedule: got %v, want ErrDatabaseHoldsProjectApps", err)
 			}
@@ -82,6 +109,9 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 			row, _ := pg.FindByProjectID(legacy.ProjectID)
 			if row.Status != rowActive || row.PauseReason != "" {
 				t.Fatalf("first database %s (pause reason %q), want it ACTIVE as it was", row.Status, row.PauseReason)
+			}
+			if held, err := pg.DatabasesInProject(context.Background(), container.ID); err != nil || held != 2 {
+				t.Fatalf("the project holds %d databases, %v, want the first and the added one", held, err)
 			}
 		})
 	}
@@ -107,9 +137,7 @@ func TestADeletionOfAnOpenUpgradeRefusedForADatabaseAddedBeforeItsStopLeavesEver
 
 	_, err := svc.ScheduleDeletion(context.Background(), legacy.ProjectID, DeprovisionOptions{})
 
-	if claimer.added != nil {
-		t.Fatalf("the add before the stop: %v", claimer.added)
-	}
+	claimer.wasAsked(t)
 	if !errors.Is(err, ErrDatabaseHoldsProjectApps) {
 		t.Fatalf("schedule: got %v, want ErrDatabaseHoldsProjectApps", err)
 	}
