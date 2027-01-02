@@ -398,6 +398,7 @@ func stopName(status, to string, had, by StoppedBy) StoppedBy {
 	return by
 }
 
+// transition keeps the time of a stop that is asked for again: the credit check waits for a stop only for half an hour from when it began.
 func (s *PostgresAppStore) transition(projectID, id string, from []string, to string, by StoppedBy, serving string) (*App, error) {
 	if err := ValidateProjectID(projectID); err != nil {
 		return nil, err
@@ -436,8 +437,9 @@ func (s *PostgresAppStore) transition(projectID, id string, from []string, to st
 		return nil, err
 	}
 	if _, err := tx.Exec(
-		`UPDATE apps SET status = $3, doc = doc || jsonb_build_object('status', $3::text, 'stoppedBy', $4::text), updated_at = now()
-		 WHERE project_id = $1 AND id = $2`, projectID, id, to, string(name)); err != nil {
+		`UPDATE apps SET status = $3, doc = doc || jsonb_build_object('status', $3::text, 'stoppedBy', $4::text),
+		 updated_at = CASE WHEN status = $5 AND $3 = $5 THEN updated_at ELSE now() END
+		 WHERE project_id = $1 AND id = $2`, projectID, id, to, string(name), StatusPausing); err != nil {
 		return nil, fmt.Errorf("record app status: %w", err)
 	}
 	if !nameOnly {

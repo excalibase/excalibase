@@ -25,7 +25,8 @@ func startAppRolloutSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore
 		}
 	}
 	lock := leaderLock(sqlStore, appRolloutSweepLockID)
-	return deploys.StartRolloutSweeper(context.Background(), service.NewLeadership(lock), appRolloutSweepInterval)
+	return releaseAll(deploys.StartStopFinisher(context.Background()),
+		deploys.StartRolloutSweeper(context.Background(), service.NewLeadership(lock), appRolloutSweepInterval))
 }
 
 const (

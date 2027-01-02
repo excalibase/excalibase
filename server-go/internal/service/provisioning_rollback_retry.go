@@ -210,6 +210,7 @@ func (s *ProvisioningService) RetryFailedRollbacks(ctx context.Context) []string
 	if !s.older.mayRemove(ctx) {
 		return nil
 	}
+	s.retryEscalator.tellOpenOrgDeletes(ctx)
 	all, err := s.store.FindAll()
 	if err != nil {
 		log.Printf("ERROR: list projects to retry failed rollbacks: %v", err)

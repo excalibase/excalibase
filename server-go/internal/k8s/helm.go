@@ -146,6 +146,7 @@ func (c *Client) UninstallHelmChart(ctx context.Context, namespace, releaseName 
 	uninstall.Wait = true
 	deadline, _ := ctx.Deadline()
 	uninstall.Timeout = time.Until(deadline)
+	keepRecordUnlessGone(actionConfig)
 
 	// A release that is already gone is the state the caller asked for, so a
 	// retried teardown succeeds instead of stalling on the first step.
@@ -153,7 +154,7 @@ func (c *Client) UninstallHelmChart(ctx context.Context, namespace, releaseName 
 	switch {
 	case err == nil || errors.Is(err, driver.ErrReleaseNotFound):
 		return nil
-	case ctx.Err() != nil:
+	case timeOver(ctx) != nil:
 		return fmt.Errorf("uninstall %s: not seen to be gone in time: %w (%v)", releaseName, ctx.Err(), err)
 	default:
 		return fmt.Errorf("uninstall %s: %w", releaseName, err)

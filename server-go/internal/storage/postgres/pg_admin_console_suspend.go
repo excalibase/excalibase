@@ -118,6 +118,15 @@ func (a *AdminConsole) OrgDeletesOrdered(ctx context.Context) ([]string, error) 
 	return ids, err
 }
 
+// OrgDeletesOpen lists those of them that were ordered longer ago than longerThan.
+func (a *AdminConsole) OrgDeletesOpen(ctx context.Context, longerThan time.Duration) ([]string, error) {
+	var ids []string
+	err := a.db.QueryRowContext(ctx, `SELECT COALESCE(array_agg(o.id ORDER BY s.suspended_at, o.id), '{}')
+		FROM abuse_suspensions s JOIN orgs o ON o.owner_id = s.user_id AND o.id = ANY(s.delete_orgs)
+		WHERE s.suspended_at < now() - make_interval(secs => $1)`, longerThan.Seconds()).Scan(pq.Array(&ids))
+	return ids, err
+}
+
 // RecordSuspendedApps keeps the apps a suspension is about to stop, with their replicas. On an account released
 // meanwhile a running app is not recorded: a row left behind would start it at a later release.
 func (a *AdminConsole) RecordSuspendedApps(ctx context.Context, userID string, apps []adminconsole.SuspendedApp) error {

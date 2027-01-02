@@ -53,7 +53,8 @@ func (s *AppDeployService) ResumeAppsStoppedForDeletion(ctx context.Context, pro
 	detached := context.WithoutCancel(ctx)
 	for _, app := range marked {
 		appID := app.ID
-		s.async(func() { s.startAgain(detached, projectID, appID) })
+		// A run of its own: the lease of the one that gave the deletion up is gone before the copies are.
+		s.async(func() { s.startAgain(watchLease(detached), projectID, appID) })
 	}
 	return nil
 }

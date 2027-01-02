@@ -5,6 +5,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // newRetryEscalator alerts the platform admins, through the alert path the
@@ -20,5 +21,9 @@ func wireRetryEscalator(cfg config.AppConfig, sqlStore storage.PlatformStore, de
 	escalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(escalator)
 	fnHandler.SetRolloutAlerter(escalator)
+	if sqlStore != nil {
+		console := pgstore.NewAdminConsole(sqlStore.DB())
+		escalator.SetOrgDeletesOpen(console.OrgDeletesOpen, console.OrgDeletesOrdered)
+	}
 	return escalator
 }
