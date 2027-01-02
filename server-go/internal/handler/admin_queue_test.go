@@ -113,7 +113,7 @@ func TestStaffSeeTheListBeforeTheyLetItGoOn(t *testing.T) {
 		if w := d.ask("POST", "/accept", body, "platform_admin"); w.Code != want {
 			t.Errorf("%.60s: %d %s, want %d", body, w.Code, w.Body, want)
 		}
-		if asked := len(d.queue.did) == 1; asked != (want == http.StatusOK || want == http.StatusConflict) {
+		if (len(d.queue.did) == 1) != (want == http.StatusOK || want == http.StatusConflict) {
 			t.Errorf("%.60s: did %v", body, d.queue.did)
 		}
 	}

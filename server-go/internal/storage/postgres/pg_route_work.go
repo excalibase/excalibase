@@ -31,6 +31,18 @@ const (
 // server would keep its locks: all servers wait for the claim's, a customer's click for the row's.
 const endIdleTx = `SET LOCAL idle_in_transaction_session_timeout = '10s'`
 
+// startRoute saves a new job, or takes over an open one that is replaced or was taken back. It holds takenBack word for word.
+const startRoute = `
+		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
+		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), GREATEST(clock_timestamp(), (SELECT stopped_at + interval '1 microsecond' FROM route_noted)), clock_timestamp(), nextval('route_number'),
+			GREATEST(now(), (SELECT state_since FROM database_instances WHERE project_id = $1)))
+		ON CONFLICT (kind, project_id) DO UPDATE SET
+			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
+			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
+			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = EXCLUDED.said_at
+		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)
+		RETURNING xmin = pg_current_xact_id()::xid`
+
 // StartRouteTx saves the job in the caller's transaction, before the caller writes the project's status (the job row is
 // always locked first). The same order again joins the open one; another order of the same route (a restore of another
 // backup), or one that is being undone, is busy; ChangeRouteTx in the same transaction then changes it. replaces names the
@@ -48,16 +60,7 @@ func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replace
 		return false, fmt.Errorf(routeDataFailed, err)
 	}
 	var own bool
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
-		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), GREATEST(clock_timestamp(), (SELECT stopped_at + interval '1 microsecond' FROM route_noted)), clock_timestamp(), nextval('route_number'),
-			GREATEST(now(), (SELECT state_since FROM database_instances WHERE project_id = $1)))
-		ON CONFLICT (kind, project_id) DO UPDATE SET
-			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
-			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
-			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = EXCLUDED.said_at
-		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR `+takenBack+`
-		RETURNING xmin = pg_current_xact_id()::xid`, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...))).Scan(&own)
+	err = tx.QueryRowContext(ctx, startRoute, job.ProjectID, job.Route, job.OrgID, pq.Array(job.Steps), nullJSON(data), pq.Array(append([]string{}, replaces...))).Scan(&own)
 	switch {
 	case err == nil && !own: // the trigger of state_since knows the click's own row by the number of its whole transaction
 		return false, errors.New("a route may not start inside a savepoint")
@@ -321,6 +324,15 @@ func acceptTx(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// changeRoute adds to an open job that nobody has taken back. It holds takenBack word for word.
+const changeRoute = `WITH open AS (SELECT data @> COALESCE($3::jsonb, '{}') AS same, COALESCE(lease_expires_at > clock_timestamp(), FALSE) AS alive FROM due_work
+			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT undoing AND NOT $4 = ANY(done) AND NOT EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at) FOR UPDATE),
+		changed AS (UPDATE due_work SET data = data || COALESCE($3::jsonb, '{}'), due_at = clock_timestamp(), moved_at = clock_timestamp(), number = nextval('route_number'),
+			attempts = CASE WHEN open.alive THEN GREATEST(attempts - 1, 0) ELSE attempts END,
+			lease_owner = NULL, lease_expires_at = CASE WHEN open.alive THEN NULL ELSE lease_expires_at END
+			FROM open WHERE kind = 'project' AND project_id = $1 AND NOT open.same)
+		SELECT EXISTS (SELECT 1 FROM open)`
+
 // ChangeRouteTx adds to the data of an open route and makes it due now: "delete now" while the seven days run, another choice
 // for the backups, another day. Not once its step until is done, while it is undone, or when it was taken back beside the queue:
 // false, nothing changed, and the caller starts anew. It is no new word of the job (said_at): a take-back that is just being
@@ -333,13 +345,7 @@ func ChangeRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, until stri
 		return false, fmt.Errorf(routeDataFailed, err)
 	}
 	var changed bool
-	err = tx.QueryRowContext(ctx, `WITH open AS (SELECT data @> COALESCE($3::jsonb, '{}') AS same, COALESCE(lease_expires_at > clock_timestamp(), FALSE) AS alive FROM due_work
-			WHERE kind = 'project' AND project_id = $1 AND route = $2 AND NOT undoing AND NOT $4 = ANY(done) AND NOT `+takenBack+` FOR UPDATE),
-		changed AS (UPDATE due_work SET data = data || COALESCE($3::jsonb, '{}'), due_at = clock_timestamp(), moved_at = clock_timestamp(), number = nextval('route_number'),
-			attempts = CASE WHEN open.alive THEN GREATEST(attempts - 1, 0) ELSE attempts END,
-			lease_owner = NULL, lease_expires_at = CASE WHEN open.alive THEN NULL ELSE lease_expires_at END
-			FROM open WHERE kind = 'project' AND project_id = $1 AND NOT open.same)
-		SELECT EXISTS (SELECT 1 FROM open)`, projectID, route, nullJSON(more), until).Scan(&changed)
+	err = tx.QueryRowContext(ctx, changeRoute, projectID, route, nullJSON(more), until).Scan(&changed)
 	return changed, err
 }
 

@@ -131,7 +131,7 @@ func TestAPauseAndAResumeReplaceEachOther(t *testing.T) {
 			}
 			if c[0] == "pause" {
 				r.want("p", standing)
-				if n := r.ask(`SELECT count(*) FROM calls WHERE step = 'stop'`); n != "0" {
+				if r.ask(`SELECT count(*) FROM calls WHERE step = 'stop'`) != "0" {
 					t.Error("the pause that was replaced stopped the database")
 				}
 			}

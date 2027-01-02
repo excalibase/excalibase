@@ -114,7 +114,7 @@ func TestEverySweepIsGivenTheGate(t *testing.T) {
 	}
 	svc := &service.ProvisioningService{}
 	svc.SetRemovalGate(func(context.Context) (bool, error) { return true, nil })
-	if gate := removalGateOf(svc); gate == nil {
+	if removalGateOf(svc) == nil {
 		t.Error("the provisioning service hands out no gate")
 	}
 }

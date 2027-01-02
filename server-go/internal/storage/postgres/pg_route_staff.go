@@ -15,6 +15,11 @@ import (
 // queuePage is how many jobs the staff's page shows; the counts are over all of them.
 const queuePage = 200
 
+// queueJobs is the page: the oldest jobs first. It holds takenBack word for word.
+const queueJobs = `SELECT project_id, org_id, route, steps, done, undoing, on_hold, COALESCE(lease_expires_at > clock_timestamp(), FALSE), EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at),
+				attempts, failures, last_error, begun_at, moved_at, due_at
+			FROM due_work WHERE kind = 'project' ORDER BY begun_at, project_id LIMIT $1`
+
 // RouteQueue is what staff see: the oldest open jobs, and what waits for their answer while the queue is stopped.
 func (s *Store) RouteQueue(ctx context.Context) (q storage.Queue, err error) {
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
@@ -27,9 +32,7 @@ func (s *Store) RouteQueue(ctx context.Context) (q storage.Queue, err error) {
 		if err := tx.QueryRowContext(ctx, `SELECT (SELECT stopped_at FROM route_noted), (SELECT count(*) FROM due_work WHERE kind = 'project')`).Scan(&q.StoppedAt, &q.Open); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT project_id, org_id, route, steps, done, undoing, on_hold, COALESCE(lease_expires_at > clock_timestamp(), FALSE), `+takenBack+`,
-				attempts, failures, last_error, begun_at, moved_at, due_at
-			FROM due_work WHERE kind = 'project' ORDER BY begun_at, project_id LIMIT $1`, queuePage)
+		rows, err := tx.QueryContext(ctx, queueJobs, queuePage)
 		if err != nil {
 			return err
 		}

@@ -282,8 +282,10 @@ func TestANewDatabaseBesideTheNoteOfAnUnusedQueueIsNotOlder(t *testing.T) {
 		return older
 	}
 	first := pgstore.New(t)
-	if older(first) || older(first) {
-		t.Fatal("the first database is older than its own note")
+	for range 2 {
+		if older(first) {
+			t.Fatal("the first database is older than its own note")
+		}
 	}
 	if seen, err := note.Seen(ctx); err != nil || seen != 0 {
 		t.Errorf("noted %d, %v, before any job; want 0", seen, err)

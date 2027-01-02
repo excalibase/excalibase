@@ -229,7 +229,7 @@ func firstBesideAnother(t *testing.T, at int) {
 	if older, err := ours.Older(context.Background()); older || err != nil {
 		t.Errorf("the other server came before our word %d: older %v, %v", at, older, err)
 	}
-	if last := at == 4; began == last {
+	if began == (at == 4) {
 		t.Errorf("word %d with the note was said: %v", at, began)
 	}
 	if !began {
