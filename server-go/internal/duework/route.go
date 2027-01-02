@@ -19,6 +19,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
+	"github.com/excalibase/provisioning-poc/internal/ours"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -89,6 +90,7 @@ type later struct {
 	why    string
 	counts bool
 	asleep bool
+	hung   bool // a service of ours was silent: such a job gets one of the few places for those that hang
 }
 
 func (l later) Error() string { return l.why }
@@ -258,6 +260,7 @@ func limited(ctx context.Context, step Step, do func(context.Context, *storage.R
 	quiet := time.AfterFunc(still, cancel)
 	defer quiet.Stop()
 	doCtx = context.WithValue(doCtx, movingKey{}, func() { quiet.Reset(still) })
+	doCtx, heard := ours.Watch(doCtx)
 	theirs := *job
 	theirs.Data = maps.Clone(job.Data)
 	ended := make(chan error, 1)
@@ -271,12 +274,28 @@ func limited(ctx context.Context, step Step, do func(context.Context, *storage.R
 		select {
 		case err = <-ended:
 		case <-time.After(min(still, stepGrace)):
-			return fmt.Errorf("%w: %s", errHung, step.Name)
+			return unanswered(heard, fmt.Errorf("%w: %s", errHung, step.Name))
 		}
 	}
 	*job = theirs
 	if err != nil && doCtx.Err() != nil && ctx.Err() == nil {
-		return fmt.Errorf("%w: %s: %w", errHung, step.Name, err)
+		err = fmt.Errorf("%w: %s: %w", errHung, step.Name, err)
+	}
+	return unanswered(heard, err)
+}
+
+// unanswered makes the error of a step Away when a service of ours gave it no answer, whatever the step says of it: that is
+// known here also when the service is back. An outright no and a wait the step asked for itself stay what they are.
+func unanswered(heard *ours.Record, err error) error {
+	var wait later
+	if err == nil || errors.Is(err, ErrRefused) || errors.Is(err, storage.ErrOldNumber) || errors.As(err, &wait) && !wait.counts {
+		return err
+	}
+	if what := heard.Lost(); what != "" {
+		return later{in: 10 * time.Second, why: "a service of ours does not answer: " + what + ": " + err.Error(), hung: true}
+	}
+	if what := heard.Broken(); what != "" {
+		return Later(10*time.Second, what+" broke off: "+err.Error())
 	}
 	return err
 }
@@ -378,11 +397,17 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 		// Another claim was there. When the row is still ours the next claim brings a higher number; no failure.
 		return errors.Join(cause, r.putBack(ctx, job, time.Second, "somebody with a newer number was here"))
 	case errors.As(cause, &wait):
-		job.Hung = false // it answered
+		job.Hung = wait.hung // the others answered
+		most := looksOf(nextStep(route, job))
+		if wait.hung && r.away(ctx) == nil {
+			// It is well again. A no that only this job gets would be excused for ever, so that has an end too.
+			// A later kind of work that sets its own Looks must be seen against this: excuses use up the same counter.
+			wait.counts, most = true, max(most, maxLooks)
+		}
 		if wait.counts {
 			job.Looks++
 		}
-		if job.Looks <= looksOf(nextStep(route, job)) {
+		if !wait.counts || job.Looks <= most {
 			job.Asleep = wait.asleep
 			return r.putBack(ctx, job, wait.in, wait.why)
 		}

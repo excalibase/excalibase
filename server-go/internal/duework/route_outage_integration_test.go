@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,6 +140,31 @@ func TestAnOutageOfTheClusterChangesNoEnd(t *testing.T) {
 	r.must(`UPDATE machines SET up = true WHERE name = 'cluster'`)
 	for name, end := range ends {
 		r.wait(name, end)
+	}
+	if n := r.ask(`SELECT max(((row)::due_work).failures) || ' ' || bool_or(((row)::due_work).undoing) FROM history`); n != "0 false" {
+		t.Errorf("our outage counted: failures, undone = %s", n)
+	}
+}
+
+// Every step of every route meets an outage that is over before the runner can ask. The steps are read from the lists, so one
+// added later whose builder went round our clients turns this red.
+func TestEveryStepInAnOutageThatIsOverAtOnce(t *testing.T) {
+	r := newRig(t)
+	r.pretend.blips, r.pretend.forgets = true, os.Getenv("FORGETS")
+	ends := map[string]string{"create": "READY", "delete": "GONE", "pause": "PAUSED", "resume": "READY", "restore": "READY"}
+	for name := range ends {
+		if name != "create" {
+			r.ready(name)
+		}
+		r.mustClick(name, name, "o-"+name)
+	}
+	r.must(`DELETE FROM world WHERE project = 'resume' AND thing IN ('database', 'port')`)
+	defer run(r.server("a", r.runner(r.store), noWitness{}))()
+	for name, end := range ends {
+		until(t, name+" ends", func() bool {
+			r.must(`UPDATE due_work SET due_at = clock_timestamp() WHERE lease_owner IS NULL AND due_at > clock_timestamp()`)
+			return r.status(name) == end
+		})
 	}
 	if n := r.ask(`SELECT max(((row)::due_work).failures) || ' ' || bool_or(((row)::due_work).undoing) FROM history`); n != "0 false" {
 		t.Errorf("our outage counted: failures, undone = %s", n)
