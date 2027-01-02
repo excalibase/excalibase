@@ -278,7 +278,7 @@ function internalPortsError(raw: string, httpPort: string): string | undefined {
   if (parts.some((part) => !wholeNumberIn(part, 1024, 65535))) {
     return 'Internal ports are whole numbers between 1024 and 65535, separated by commas.';
   }
-  if (parts.includes(httpPort.trim())) return 'An internal port cannot be the HTTP port.';
+  if (parts.includes(httpPort.trim())) return `Port ${httpPort.trim()} is already the HTTP port. If the app serves no web pages, choose Internal service as its kind. The project's other apps reach it once the private network is on, in the project's settings. Otherwise choose another internal port.`;
   if (new Set(parts.map(Number)).size !== parts.length) return 'Each internal port may be listed once.';
   return undefined;
 }

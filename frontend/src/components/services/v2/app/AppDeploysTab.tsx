@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiErrorMessage, useDeployApp, useRedeployApp, type App, type Deploy } from '../../../../api/apps';
+import { apiErrorMessage, isDeployInProgress, useDeployApp, useRedeployApp, type App, type Deploy } from '../../../../api/apps';
 import { isTrustRequired } from '../../../../api/trust';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
 import { currentDeploy } from '../../../containers/currentDeploy';
@@ -52,6 +52,11 @@ function LiveState({ app, deploys, canDevelop, onError }: Props & { readonly can
   return (
     <div className="space-y-2 rounded-lg border border-border-primary bg-surface-card p-4" data-testid="app-live-state">
       <p className="text-sm"><span className={`font-semibold ${toneText[status.tone]}`}>Live state: {status.label}</span></p>
+      {status.label === 'Running' && !app.internal && !app.healthCheckPath && (
+        <p className="text-xs text-text-tertiary" data-testid="running-means">
+          Running means that the live version answered on its port when it was deployed. Your pages are not checked. If they show an error, read the app&apos;s logs. To have a page checked, set a health check path in Settings and deploy again.
+        </p>
+      )}
       <StopNote app={app} />
       {canDevelop && (
         <div className="flex flex-wrap items-center gap-2">
@@ -70,6 +75,9 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const [asking, setAsking] = useState<{ row: DeployRowView; action: DeployAction } | null>(null);
   const newest = currentDeploy(deploys);
+  // The list carries it once the version is back; until then the answer to the click does.
+  const justAsked = newest && newest.id === redeploy.data?.id && isDeployInProgress(newest.status) ? redeploy.data : undefined;
+  const settingsNote = deploys.find((deploy) => deploy.settingsNote)?.settingsNote ?? justAsked?.settingsNote;
   const error = deployApp.error ?? redeploy.error ?? lifecycleError;
   const confirm = () => {
     if (asking) redeploy.mutate(asking.action.id);
@@ -84,6 +92,7 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
       <DiskStopBanner reason={diskStopReason(app, newest)} />
       <EnvCodeNotice app={app} />
       <RestartsBanner app={app} />
+      {settingsNote && <Notice testId="settings-note">{settingsNote}</Notice>}
       {newest && <DeployReportPanel deploy={newest} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>

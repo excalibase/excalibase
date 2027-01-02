@@ -139,7 +139,8 @@ func redeployApp(ctx context.Context, c *call, in redeployAppArgs) (any, error) 
 	}
 	var raw struct {
 		deployResultView
-		Spec struct {
+		SettingsNote string `json:"settingsNote"`
+		Spec         struct {
 			URL string `json:"url"`
 		} `json:"spec"`
 	}
@@ -147,7 +148,11 @@ func redeployApp(ctx context.Context, c *call, in redeployAppArgs) (any, error) 
 		return nil, err
 	}
 	raw.URL = raw.Spec.URL
-	return map[string]any{"deploy": raw.deployResultView, "next": "call get_deploy_status with this deploy's id until it is succeeded or failed"}, nil
+	out := map[string]any{resultDeploy: raw.deployResultView, "next": "call get_deploy_status with this deploy's id until it is succeeded or failed"}
+	if raw.SettingsNote != "" {
+		out["note"] = raw.SettingsNote
+	}
+	return out, nil
 }
 
 func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, error) {

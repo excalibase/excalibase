@@ -45,6 +45,7 @@ func appMoreRouteCases() []routeCase {
 	return []routeCase{
 		routeSetAppSecret(),
 		routeRedeployApp(),
+		routeRedeployAppSaysWhatTheNextDeployRuns(),
 		routeSwitchBackApp(),
 		routeSwitchBackAppRestart(),
 		routePromoteDeploy(),
@@ -81,6 +82,25 @@ func routeSetAppSecret() routeCase {
 	}
 }
 
+func routeRedeployAppSaysWhatTheNextDeployRuns() routeCase {
+	const note = "The app's settings are unchanged and still name ghcr.io/a/web:2, so the next deploy runs that image again."
+	deploy := redeployedDeploy()
+	deploy.SettingsNote = note
+	return routeCase{
+		name: "redeploy_app with settings that name another image", tool: "redeploy_app",
+		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1"},
+		setup: func(f *fakeRoutes) {
+			f.on(http.MethodPost, projectsA+"/apps/web/deploys/d1/redeploy", 202, realJSON(deploy, plantedFields))
+		},
+		expect: []string{"POST " + projectsA + "/apps/web/deploys/d1/redeploy"},
+		check: func(t *testing.T, _ []recordedCall, out map[string]any) {
+			if out["note"] != note {
+				t.Errorf("note = %v", out["note"])
+			}
+		},
+	}
+}
+
 func routeRedeployApp() routeCase {
 	return routeCase{
 		name: "redeploy_app", tool: "redeploy_app", args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1"},
@@ -90,6 +110,9 @@ func routeRedeployApp() routeCase {
 		expect: []string{"POST " + projectsA + "/apps/web/deploys/d1/redeploy"},
 		check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 			deploy, _ := out["deploy"].(map[string]any)
+			if _, ok := out["note"]; ok {
+				t.Errorf("a note without need: %v", out["note"])
+			}
 			if deploy["id"] != "d2" || deploy["redeployOf"] != "d1" || deploy["status"] != "pending" || deploy["url"] != "https://web.example.test" {
 				t.Fatalf("deploy = %v", deploy)
 			}

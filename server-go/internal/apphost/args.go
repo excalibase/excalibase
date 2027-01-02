@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,14 +17,24 @@ const (
 	MaxTotalArgBytes = 8 * 1024
 )
 
-func validateArgs(args []string) error {
+// validateStartArgs lets a word after the first be empty: --save "" is how Redis is told to save nothing (EXC-1624).
+func validateStartArgs(args []string) error {
+	if len(args) > 0 && args[0] == "" {
+		return errors.New("the first word of the start command is empty; name what to start, or leave the command out to use the image's own")
+	}
+	return validateWords(args, true)
+}
+
+func validateArgs(args []string) error { return validateWords(args, false) }
+
+func validateWords(args []string, emptyAllowed bool) error {
 	if len(args) > MaxArgs {
 		return fmt.Errorf("an app may be started with at most %d arguments", MaxArgs)
 	}
 	total := 0
 	for i, arg := range args {
 		switch {
-		case arg == "":
+		case arg == "" && !emptyAllowed:
 			return fmt.Errorf("argument %d is empty", i+1)
 		case len(arg) > MaxArgLength:
 			return fmt.Errorf("argument %d exceeds %d bytes", i+1, MaxArgLength)

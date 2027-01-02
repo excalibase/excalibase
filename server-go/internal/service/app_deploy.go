@@ -307,7 +307,8 @@ func (s *AppDeployService) RedeployApp(ctx context.Context, projectID, appID, de
 
 // GetDeploy reads one deploy of the app, for a caller polling it until it finishes.
 func (s *AppDeployService) GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error) {
-	if _, err := s.lookupApp(projectID, appID); err != nil {
+	app, err := s.lookupApp(projectID, appID)
+	if err != nil {
 		return nil, err
 	}
 	deploy, err := s.deploys.Get(projectID, appID, deployID)
@@ -317,7 +318,7 @@ func (s *AppDeployService) GetDeploy(projectID, appID, deployID string) (*apphos
 	if deploy == nil {
 		return nil, apphost.ErrDeployNotFound
 	}
-	return deploy, nil
+	return s.oneWithSettingsNote(app, deploy)
 }
 
 // underLease applies a deploy while holding the app's lease, and starts its
@@ -806,12 +807,9 @@ func (s *AppDeployService) clearActive(appID string, entry *activeRollout) {
 }
 
 func (s *AppDeployService) ListDeploys(projectID, appID string, limit int) ([]*apphost.Deploy, error) {
-	app, err := s.apps.Get(projectID, appID)
+	app, err := s.lookupApp(projectID, appID)
 	if err != nil {
-		return nil, fmt.Errorf("look up app: %w", err)
-	}
-	if app == nil {
-		return nil, apphost.ErrAppNotFound
+		return nil, err
 	}
 	deploys, err := s.deploys.ListByApp(projectID, appID, limit)
 	if err != nil {
@@ -820,7 +818,7 @@ func (s *AppDeployService) ListDeploys(projectID, appID string, limit int) ([]*a
 	if deploys == nil {
 		deploys = []*apphost.Deploy{}
 	}
-	return deploys, nil
+	return s.withSettingsNote(app, deploys), nil
 }
 
 // fail leaves the app ACTIVE while anything, such as the previous version, is

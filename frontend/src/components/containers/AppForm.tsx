@@ -172,11 +172,13 @@ function DiskFields({ values, errors, onChange }: DiskFieldsProps) {
 
 // ExposureChoice picks a public web app (a URL through the edge) or an internal
 // service reached only by this project's apps (EXC-525).
-function ExposureChoice({
+export function ExposureChoice({
   internal,
+  disabled = false,
   onChange,
 }: {
   readonly internal: boolean;
+  readonly disabled?: boolean;
   readonly onChange: (internal: boolean) => void;
 }) {
   const option = (value: boolean, label: string, hint: string, testId: string) => (
@@ -185,6 +187,7 @@ function ExposureChoice({
         type="radio"
         name="app-exposure"
         checked={internal === value}
+        disabled={disabled}
         onChange={() => onChange(value)}
         data-testid={testId}
         className="mt-1"

@@ -225,6 +225,8 @@ export interface Deploy {
   source?: DeploySource;
   commitSha?: string;
   redeployOf?: string;
+  // On the newest deploy when it put an earlier version back and the settings still name another (EXC-1624).
+  settingsNote?: string;
   status: DeployStatus;
   failureReason?: string;
   // endedBy 'pause': the app was paused before this deploy was finished (EXC-1595). Any other aborted deploy is a canary.

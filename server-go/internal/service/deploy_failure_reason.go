@@ -175,7 +175,23 @@ func deployFailureReason(deployID string, err error, namespaces ...string) strin
 // built the image: the customer chose no name for it and cannot make it public (EXC-1386).
 func (s *AppDeployService) failureReason(deploy *apphost.Deploy, err error, namespace string) string {
 	log.Printf("deploy %s %s failed: %v", deploy.ID, refOf(deploy.ID), err)
-	return customerReason(deploy.ID, err, s.internal.Names(deploy.Config.Image), namespace)
+	return withLogHint(deploy, err, customerReason(deploy.ID, err, s.internal.Names(deploy.Config.Image), namespace))
+}
+
+// withLogHint adds what the log of the new copies points at, where the copies ran and did not get ready. Out of memory,
+// an image or a disk is a known reason and stays alone.
+func withLogHint(deploy *apphost.Deploy, err error, reason string) string {
+	if !errors.Is(err, k8s.ErrAppRollout) || deploy.Spec.Report == nil {
+		return reason
+	}
+	var silent *k8s.PortSilentError
+	if !errors.As(err, &silent) && reason != deployFailureSentences[domain.FailureCrashing] && reason != deployFailureSentences[domain.FailureTimeout] {
+		return reason
+	}
+	if hint := apphost.LogHint(deploy.Spec.Report.LogTail); hint != "" {
+		return reason + " " + hint
+	}
+	return reason
 }
 
 // restoreWhy is customerReason as the end of a sentence about the version put back.

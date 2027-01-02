@@ -28,7 +28,7 @@ func NewPortNotice(port int32, imagePorts []int32) *PortNotice {
 		return notice
 	}
 	notice.Message = fmt.Sprintf("Your app runs, but nothing answers on port %d yet. %s If it is still starting, wait.",
-		port, tryImagePort(notice.ImagePorts))
+		port, portHint(imagePorts, notice.ImagePorts))
 	return notice
 }
 
@@ -36,7 +36,7 @@ func NewPortNotice(port int32, imagePorts []int32) *PortNotice {
 func PortFailure(port int32, imagePorts []int32) string {
 	hint := checkThePort
 	if others := otherPorts(port, imagePorts); others != nil {
-		hint = tryImagePort(others)
+		hint = portHint(imagePorts, others)
 	}
 	return fmt.Sprintf("Your app did not answer on port %d, although it was running. %s", port, hint)
 }
@@ -51,6 +51,35 @@ func otherPorts(port int32, imagePorts []int32) []int32 {
 		return nil
 	}
 	return slices.Clone(imagePorts[:min(len(imagePorts), maxNamedPorts)])
+}
+
+// servicePorts are ports that databases, caches and queues use by custom; webPorts are ones that web pages use.
+var (
+	servicePorts = []int32{1433, 3306, 4222, 5432, 5672, 6379, 9092, 11211, 27017}
+	webPorts     = []int32{80, 443, 3000, 8000, 8080, 8443}
+)
+
+// servicePort is the first port that usually serves no web page, or 0 when the image names none or a web port too.
+func servicePort(ports []int32) int32 {
+	if slices.ContainsFunc(ports, func(port int32) bool { return slices.Contains(webPorts, port) }) {
+		return 0
+	}
+	if i := slices.IndexFunc(ports, func(port int32) bool { return slices.Contains(servicePorts, port) }); i >= 0 {
+		return ports[i]
+	}
+	return 0
+}
+
+// portHint is what to change, from all the ports the image names, of which named are said (EXC-1624).
+func portHint(imagePorts, named []int32) string {
+	port := servicePort(imagePorts)
+	if port == 0 {
+		return tryImagePort(named)
+	}
+	return fmt.Sprintf("Its image names port %d, which is usually a database, a cache or a queue and not a web page. "+
+		"If so, in Studio change its kind to Internal service with the internal port %d and deploy again. "+
+		"The project's other apps reach it once the private network is on, in the project's settings. Otherwise %s",
+		port, port, lowerFirst(tryImagePort(named)))
 }
 
 func tryImagePort(ports []int32) string {
