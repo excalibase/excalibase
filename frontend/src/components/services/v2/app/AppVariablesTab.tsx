@@ -7,6 +7,7 @@ import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { Notice, headRow, tableClass, tableWrap, td, th } from '../sections';
 import { SharedVariablesCard } from './SharedVariablesCard';
 import { VariableForm } from './VariableForm';
+import { draftKey, useVariableDrafts } from './variableDrafts';
 import { addVariable, describeVariables, editVariable, removeVariable, type EditResult, type VariableDraft } from './variableEdits';
 
 interface Props {
@@ -32,6 +33,9 @@ export function AppVariablesTab({ projectId, app }: Props) {
   const [formKey, setFormKey] = useState(0);
   const databases = useDatabaseOptions(projectId, instance);
   const databaseName = databases[0]?.ref;
+  const key = draftKey(projectId, app.id);
+  const kept = useVariableDrafts((state) => state.typed[key]);
+  const keep = useVariableDrafts((state) => state.keep);
   const rows = describeVariables(app.env);
 
   const save = (result: EditResult, done: () => void) => {
@@ -40,12 +44,11 @@ export function AppVariablesTab({ projectId, app }: Props) {
       return;
     }
     setError(null);
-    update.mutate({ ...result.submission, version: app.version }, {
-      onSuccess: done,
-      onError: (err) => setError(apiErrorMessage(err, 'The variable was not saved')),
-    });
+    // The promise, not mutate's callbacks: those are dropped when the tab is left before the answer, and the text stayed.
+    update.mutateAsync({ ...result.submission, version: app.version })
+      .then(done, (err: unknown) => setError(apiErrorMessage(err, 'The variable was not saved')));
   };
-  const add = (draft: VariableDraft) => save(addVariable(app, draft, databaseName), () => setFormKey((k) => k + 1));
+  const add = (draft: VariableDraft) => save(addVariable(app, draft, databaseName), () => { keep(key, undefined); setFormKey((k) => k + 1); });
   const edit = (name: string, draft: VariableDraft) => save(editVariable(app, name, draft, databaseName), () => setEditing(null));
   const remove = () => {
     const name = deleting;
@@ -90,7 +93,7 @@ export function AppVariablesTab({ projectId, app }: Props) {
           onSubmit={(draft) => edit(editingRow.name, draft)} onCancel={() => { setEditing(null); setError(null); }}
         />
       )}
-      {canDevelop && !editingRow && <VariableForm key={formKey} databases={databases} busy={update.isPending} error={error ?? undefined} onSubmit={add} />}
+      {canDevelop && !editingRow && <VariableForm key={formKey} databases={databases} draft={kept} onDraft={(typed) => keep(key, typed)} busy={update.isPending} error={error ?? undefined} onSubmit={add} />}
       {!canDevelop && error && <p role="alert" className="text-xs text-bad-text">{error}</p>}
       <SharedVariablesCard projectId={projectId} />
       <ConfirmModal

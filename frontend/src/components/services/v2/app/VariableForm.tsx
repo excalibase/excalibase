@@ -10,6 +10,9 @@ interface Props {
   readonly initial?: { readonly kind: 'Reference' | 'Secret' | 'Plain'; readonly value: string; readonly reference?: PickedReference };
   // The project's databases, this app's own first, so a variable can follow one of them.
   readonly databases?: readonly DatabaseOption[];
+  // What was typed before this form was last left, and where each change of it is kept.
+  readonly draft?: TypedVariable;
+  readonly onDraft?: (typed: TypedVariable | undefined) => void;
   readonly busy: boolean;
   readonly error?: string;
   readonly onSubmit: (draft: VariableDraft) => void;
@@ -22,7 +25,7 @@ export interface PickedReference {
   readonly variable: string;
 }
 
-interface TypedVariable {
+export interface TypedVariable {
   readonly name: string;
   readonly value: string;
   readonly secret: boolean;
@@ -32,15 +35,19 @@ interface TypedVariable {
 const field = 'flex min-w-0 flex-1 flex-col gap-1 text-xs text-text-tertiary';
 
 // One form for a new variable and for changing one. Secrets are typed, sent once and never filled back in.
-export function VariableForm({ editing, initial, databases = [], busy, error, onSubmit, onCancel }: Props) {
-  const [typed, setTyped] = useState<TypedVariable>({
+export function VariableForm({ editing, initial, databases = [], draft, onDraft, busy, error, onSubmit, onCancel }: Props) {
+  const [typed, setTyped] = useState<TypedVariable>(draft ?? {
     name: editing ?? '',
     secret: initial ? initial.kind === 'Secret' : true,
     value: initial?.kind === 'Plain' ? initial.value : '',
     reference: initial?.reference,
   });
   const { name, secret, value, reference } = typed;
-  const set = (patch: Partial<TypedVariable>) => setTyped({ ...typed, ...patch });
+  const set = (patch: Partial<TypedVariable>) => {
+    const next = { ...typed, ...patch };
+    setTyped(next);
+    onDraft?.(next.name === '' && next.value === '' && !next.reference ? undefined : next);
+  };
   const referencing = reference !== undefined;
   const title = editing ? `Edit ${editing}` : 'Add a variable';
   // The app's own database is its variable alone, so a pick made before the other databases are known still holds.

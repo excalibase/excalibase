@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from './api/client';
+import { useAuthStore } from './stores/auth-store';
 import { database, plane, renderTab, resetPlane } from './components/services/v2/dbTabTestKit';
 import { LifecycleCard } from './components/project/v2/settings/LifecycleCard';
 import { DeleteDatabaseModal } from './components/containers/DeleteDatabaseModal';
@@ -64,4 +65,21 @@ describe('the variables of an app', () => {
   test('19 a name without a value says that it is empty', async () => { step(); await userEvent.type(screen.getByLabelText('New variable name'), 'FLAG'); await userEvent.click(screen.getByRole('button', { name: 'Add variable' })); expect(await screen.findByText('Plain value · empty')).toBeInTheDocument(); });
   test('21 the editor opened before the databases are known: a save keeps the database', async () => { openApp([ref('stats')]); let go: () => void = () => undefined; const was = vi.mocked(api.get).getMockImplementation()!; vi.mocked(api.get).mockImplementation(((u: string) => (u === '/projects' ? new Promise((r) => { go = () => r(was(u)); }) : was(u))) as never); panel('variables'); await userEvent.click(await screen.findByRole('button', { name: 'Edit DATABASE_URL' })); await act(async () => { go(); await new Promise((r) => setTimeout(r, 100)); }); await userEvent.click(await screen.findByRole('button', { name: 'Save variable' })); await waitFor(() => expect(api.patch).toHaveBeenCalled()); expect((vi.mocked(api.patch).mock.calls[0][1] as { env: unknown[] }).env).toEqual([ref('stats')]); });
   test('22 a reference moved from the second database back to the first', async () => { openApp([ref('stats')]); panel('variables'); await userEvent.click(await screen.findByRole('button', { name: 'Edit DATABASE_URL' })); const o = await screen.findByRole('option', { name: 'app → DATABASE_URL' }); await userEvent.selectOptions(screen.getByLabelText('Reference a database variable'), o); await userEvent.click(screen.getByRole('button', { name: 'Save variable' })); await waitFor(() => expect(api.patch).toHaveBeenCalled()); expect((vi.mocked(api.patch).mock.calls[0][1] as { env: unknown[] }).env).toEqual([ref('app')]); });
+});
+describe.each([
+  { count: 'one database', project: 'p1', own: 'app' },
+  { count: 'two databases, the app on the second', project: 'p2', own: 'stats' },
+])('typed variables: $count', ({ project, own }) => {
+  beforeEach(() => {
+    if (project === 'p1') one();
+    plane.routes[`/projects/${project}/apps/web`] = app('web', project, [ref(own)]);
+    plane.routes[`/projects/${project}/apps/blog`] = app('blog', project, []);
+    plane.routes[`/projects/${project}/apps/web/deploys*`] = [];
+    plane.routes[`/projects/${project}/apps/blog/deploys*`] = [];
+  });
+  const shown = (tab: string, id = 'web') => renderTab(<AppPanel projectId={project} appId={id} tab={tab} onTab={vi.fn()} onClose={vi.fn()} />);
+  test('11 typed, other tab, back: still there, and the other tab says so', async () => { const v = shown('variables'); const f = await form(); await userEvent.type(within(f).getByLabelText('Name'), 'LOG'); await userEvent.type(within(f).getByLabelText('Value'), 'debug'); v.unmount(); const o = shown('deploys'); expect(await screen.findByText(/LOG is not added yet/)).toBeInTheDocument(); o.unmount(); shown('variables'); const g = await form(); expect(within(g).getByLabelText('Name')).toHaveValue('LOG'); expect(within(g).getByLabelText('Value')).toHaveValue('debug'); });
+  test('12 what was typed for one app is not shown on another', async () => { const v = shown('variables'); await userEvent.type(within(await form()).getByLabelText('Name'), 'LOG2'); v.unmount(); shown('variables', 'blog'); expect(within(await form()).getByLabelText('Name')).toHaveValue(''); });
+  test('13 a typed secret is gone after another person signs in', async () => { const v = shown('variables'); await userEvent.type(within(await form()).getByLabelText('Value'), 's3cret'); v.unmount(); act(() => useAuthStore.setState({ user: { id: '2', username: 'b', email: 'b', role: 'user' } } as never)); shown('variables'); expect(within(await form()).getByLabelText('Value')).toHaveValue(''); });
+  test('20 HONEST saved variable empties the form and leaves no note', async () => { const v = shown('variables'); const f = await form(); await userEvent.type(within(f).getByLabelText('Name'), 'OKAY'); await userEvent.type(within(f).getByLabelText('Value'), 'x'); await userEvent.click(within(f).getByRole('button', { name: 'Add variable' })); await waitFor(async () => expect(within(await form()).getByLabelText('Name')).toHaveValue('')); v.unmount(); shown('deploys'); await new Promise((r) => setTimeout(r, 150)); expect(screen.queryByText(/not added yet/)).toBeNull(); });
 });

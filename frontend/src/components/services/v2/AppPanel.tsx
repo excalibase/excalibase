@@ -9,6 +9,7 @@ import { LazyPart } from '../../ui/v2/LazyPart';
 import { AppDeploysTab } from './app/AppDeploysTab';
 import { AppSettingsTab } from './app/AppSettingsTab';
 import { AppVariablesTab } from './app/AppVariablesTab';
+import { draftKey, useVariableDrafts } from './app/variableDrafts';
 import { appCardStatus } from './cardStatus';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
@@ -64,6 +65,7 @@ interface AppPanelProps {
 export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProps) {
   const { data: app, error } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, POLL_MS);
+  const typed = useVariableDrafts((state) => state.typed[draftKey(projectId, appId)]);
   useAppFollowsDeploys(projectId, appId, currentDeploy(deploys));
   if (error || !app) {
     return (
@@ -74,6 +76,12 @@ export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProp
   }
   return (
     <PanelFrame title={app.name} subtitle={app.image} status={appCardStatus(app, deploys)} mark={APPS_STAGE.stage} note={APPS_STAGE.note} tabsLabel="App" tabs={tabsFor('app')} tab={tab} onTab={onTab} onClose={onClose} idPrefix="app">
+      {typed && tab !== 'variables' && (
+        <p role="status" className="mb-4 text-sm text-warn-text">
+          The variable {typed.name || 'you typed'} is not added yet, so a deploy does not include it.{' '}
+          <button type="button" className="underline" onClick={() => onTab('variables')}>Open Variables</button>
+        </p>
+      )}
       <TabBody tab={tab} projectId={projectId} app={app} deploys={deploys} onClose={onClose} />
     </PanelFrame>
   );
