@@ -36,7 +36,8 @@ var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDelet
 // through, unless staff hold the job: it takes over any open one, whose row goes with the project's rows.
 func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
 	if replaces[op] {
-		if err := c.Older.mayRemove(ctx); err != nil {
+		// A delete taken back removes nothing: refused for a note that is only silent, the project would go when its day comes.
+		if err := c.Older.mayRemove(ctx); err != nil && (op != OperationDeletionBack || !errors.Is(err, ErrOlderNotKnown)) {
 			return nil, false, err
 		}
 	}

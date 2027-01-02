@@ -52,7 +52,7 @@ func TestWhatRemovesIsRefusedForTheRightReason(t *testing.T) {
 		claimer := openJobs(false, false, nil)
 		claimer.Older = func(context.Context) (bool, error) { return c.older, c.silent }
 		refused := map[string]error{"before a stop": claimer.RefuseDeletion(ctx, "p")}
-		for _, op := range []ProjectOperation{OperationDeletion, OperationDeletionChange, OperationDeletionBack, OperationRestore, OperationRollbackRetry, OperationMajorUpgrade, OperationRetryFailed} {
+		for _, op := range []ProjectOperation{OperationDeletion, OperationDeletionChange, OperationRestore, OperationRollbackRetry, OperationMajorUpgrade, OperationRetryFailed} {
 			_, claimed, err := claimer.Claim(ctx, "p", op)
 			if refused[string(op)] = err; claimed {
 				t.Errorf("%s, %s: got the project", name, op)
