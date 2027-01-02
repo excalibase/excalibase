@@ -31,6 +31,14 @@ func stillWanted(ctx context.Context, tx *sql.Tx, job storage.RouteJob) error {
 	return nil
 }
 
+// lockWanted is how a save and an end begin.
+func lockWanted(ctx context.Context, tx *sql.Tx, job storage.RouteJob) error {
+	if err := lockJob(ctx, tx, job.ProjectID); err != nil {
+		return err
+	}
+	return stillWanted(ctx, tx, job)
+}
+
 // saidAgain lets the job's own write of the project's state count as its word.
 func saidAgain(ctx context.Context, tx *sql.Tx, projectID string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE due_work SET said_at = GREATEST(said_at, (SELECT state_since FROM database_instances WHERE project_id = $1))

@@ -156,16 +156,15 @@ func TestAJobJustStartedIsWanted(t *testing.T) {
 	}
 }
 
-// A cancel that had to wait, for its organization or for the project's row, is a cancel all the same.
+// A cancel that had to wait, for its organization or for the project's row, is a cancel all the same. The delete gets its job here
+// without the locks a click takes first: with them it waits its turn behind the cancel.
 func TestACancelThatHadToWaitCounts(t *testing.T) {
 	for _, wait := range []string{"org", "row"} {
-		for _, later := range []int{0, 1} { // steps of the job that are saved while the cancel waits
-			t.Run(fmt.Sprint(wait, later), func(t *testing.T) { cancelThatWaited(t, wait, later) })
-		}
+		t.Run(wait, func(t *testing.T) { cancelThatWaited(t, wait) })
 	}
 }
 
-func cancelThatWaited(t *testing.T, wait string, later int) {
+func cancelThatWaited(t *testing.T, wait string) {
 	r := routeStore(t)
 	r.state("p", "PENDING_DELETION") // recorded, without a job yet
 	inst, err := r.FindByProjectID("p")
@@ -187,7 +186,9 @@ func cancelThatWaited(t *testing.T, wait string, later int) {
 	r.waitForAWaiter()
 	time.Sleep(20 * time.Millisecond)
 	if wait == "org" {
-		r.deleteStarted(later)
+		if err := r.inTx(t.Context(), func(tx *sql.Tx) error { r.startsDelete(tx); return nil }); err != nil {
+			t.Fatal(err)
+		}
 	} else {
 		r.startsDelete(blocker)
 		mustTx(t, blocker, `UPDATE due_work SET said_at = clock_timestamp()`)
@@ -198,35 +199,19 @@ func cancelThatWaited(t *testing.T, wait string, later int) {
 	if err := <-done; err != nil {
 		t.Fatalf("the customer is told %v", err)
 	}
-	mustExec(t, r.Store, `UPDATE due_work SET lease_owner = NULL, lease_expires_at = NULL`)
 	ok, err := r.deletes(r.firstClaimed("b#1", 1))
 	if ok || r.status("p") != "PAUSED" {
 		t.Errorf("the step after the cancel: %v %v, the project is %s", ok, err, r.status("p"))
 	}
 }
 
-// startsDelete starts the delete of p in tx, as its click does.
+// startsDelete starts the delete of p in tx, without the locks before it.
 func (r routeTest) startsDelete(tx *sql.Tx) {
 	r.t.Helper()
-	if ok, err := StartRouteTx(r.t.Context(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "delete", Steps: []string{"work", "end"}}); !ok || err != nil {
+	if ok, err := startLocked(r.t.Context(), tx, storage.RouteJob{ProjectID: "p", OrgID: "o", Route: "delete", Steps: []string{"work", "end"}}); !ok || err != nil {
 		r.t.Fatal(ok, err)
 	}
 	mustTx(r.t, tx, `UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = 'p'`)
-}
-
-// deleteStarted starts the delete of p in a transaction of its own and, with later 1, saves its first step.
-func (r routeTest) deleteStarted(later int) {
-	r.t.Helper()
-	if err := r.inTx(r.t.Context(), func(tx *sql.Tx) error { r.startsDelete(tx); return nil }); err != nil {
-		r.t.Fatal(err)
-	}
-	if later == 0 {
-		return
-	}
-	job := r.firstClaimed("a#1", 1)
-	if ok, err := r.SaveRoute(r.t.Context(), job, func(*sql.Tx) error { return nil }); !ok || err != nil {
-		r.t.Fatal(ok, err)
-	}
 }
 
 func mustTx(t *testing.T, tx *sql.Tx, q string, args ...any) {

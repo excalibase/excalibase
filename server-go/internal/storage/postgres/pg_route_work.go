@@ -43,8 +43,7 @@ const startRoute = `
 		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)
 		RETURNING xmin = pg_current_xact_id()::xid`
 
-// StartRouteTx saves the job in the caller's transaction, before the caller writes the project's status (the job row is
-// always locked first). The same order again joins the open one; another order of the same route (a restore of another
+// StartRouteTx saves the job in the caller's transaction, before the caller writes the project's status (lockJob says why). The same order again joins the open one; another order of the same route (a restore of another
 // backup), or one that is being undone, is busy; ChangeRouteTx in the same transaction then changes it. replaces names the
 // open routes it takes the row over from; "*" is all, and only that one (a delete) sees their data, each name as "was.name":
 // a last backup of the job before it is never its own. A job that was taken back beside the queue (takenBack) is nobody's any
@@ -52,6 +51,14 @@ const startRoute = `
 // word. Not started, it joined: the state is the job's by now, so the click writes none. It would put a project whose database is
 // gone back among those that can be kept, and it could hide a take-back that is just being written.
 func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replaces ...string) (started bool, err error) {
+	if err := lockJob(ctx, tx, job.ProjectID); err != nil {
+		return false, err
+	}
+	return startLocked(ctx, tx, job, replaces...)
+}
+
+// startLocked is StartRouteTx without the locks before it.
+func startLocked(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replaces ...string) (started bool, err error) {
 	if job.ProjectID == "" || job.OrgID == "" || job.Route == "" || len(job.Steps) == 0 {
 		return false, errors.New("a route needs a project, an organization and its steps")
 	}
@@ -233,7 +240,7 @@ func (s *Store) SaveRoute(ctx context.Context, job storage.RouteJob, work func(t
 	if err != nil {
 		return false, err
 	}
-	return s.ownRoute(ctx, func(tx *sql.Tx) error { return stillWanted(ctx, tx, job) }, afterStep(ctx, job, work), `UPDATE due_work SET done = $3, undoing = $4, data = COALESCE($5::jsonb, '{}'), failures = $6, looks = 0, hung = FALSE, attempts = 1, moved_at = clock_timestamp(), updated_at = clock_timestamp()
+	return s.ownRoute(ctx, func(tx *sql.Tx) error { return lockWanted(ctx, tx, job) }, afterStep(ctx, job, work), `UPDATE due_work SET done = $3, undoing = $4, data = COALESCE($5::jsonb, '{}'), failures = $6, looks = 0, hung = FALSE, attempts = 1, moved_at = clock_timestamp(), updated_at = clock_timestamp()
 		WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner, pq.Array(job.Done), job.Undoing, nullJSON(data), job.Failures)
 }
 
@@ -269,7 +276,7 @@ func afterStep(ctx context.Context, job storage.RouteJob, work func(tx *sql.Tx) 
 
 // EndRoute removes the row and writes the end in one transaction.
 func (s *Store) EndRoute(ctx context.Context, job storage.RouteJob, work func(tx *sql.Tx) error) (bool, error) {
-	return s.ownRoute(ctx, func(tx *sql.Tx) error { return stillWanted(ctx, tx, job) }, work, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner)
+	return s.ownRoute(ctx, func(tx *sql.Tx) error { return lockWanted(ctx, tx, job) }, work, `DELETE FROM due_work WHERE kind = 'project' AND project_id = $1 AND lease_owner = $2`, job.ProjectID, job.Owner)
 }
 
 // PutBackRoute frees the row.
@@ -344,6 +351,9 @@ func ChangeRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, until stri
 	if err != nil {
 		return false, fmt.Errorf(routeDataFailed, err)
 	}
+	if err := lockJob(ctx, tx, projectID); err != nil {
+		return false, err
+	}
 	var changed bool
 	err = tx.QueryRowContext(ctx, changeRoute, projectID, route, nullJSON(more), until).Scan(&changed)
 	return changed, err
@@ -357,9 +367,11 @@ func (s *Store) OpenTooLong(ctx context.Context, than time.Duration) (projects [
 }
 
 // TakeBackRouteTx removes an open route unless its step noReturn is done. A server that is just doing that step can then
-// not save it, and what comes after it never begins. The caller starts the way back in the same transaction, and like every
-// click it locks the job row before the project's row, as a save does.
+// not save it, and what comes after it never begins. The caller starts the way back in the same transaction.
 func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn string) (bool, error) {
+	if err := lockJob(ctx, tx, projectID); err != nil {
+		return false, err
+	}
 	var number int64
 	var fresh bool
 	// What staff hold stays held: the row stays as one taken back, so a new click takes it over and nobody claims it.
@@ -379,16 +391,23 @@ func TakeBackRouteTx(ctx context.Context, tx *sql.Tx, projectID, route, noReturn
 	return err == nil, err
 }
 
-// lockForDelete locks what a delete of the project removes: the org, then an open job, then the database row. A click of a kind
-// on the queue that writes a deletion takes them in the same order, the org before StartRouteTx.
-// It answers the row's container.
-func lockForDelete(tx *sql.Tx, projectID string) (container sql.NullString, err error) {
-	// As an add and a deletion's claim take it.
-	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
-		return container, fmt.Errorf("lock the org before a delete: %w", err)
+// lockJob is the one order of the locks: the organization, then the project's open job. The project's own row comes after them.
+// Every click, every save and the removal of a project begin with it, so none of them waits for another that waits for it. A
+// transaction that has the project's row already may not come here.
+func lockJob(ctx context.Context, tx *sql.Tx, projectID string) error {
+	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
+		return fmt.Errorf("lock the org of %s: %w", projectID, err)
 	}
-	if _, err := tx.Exec(`SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1 FOR UPDATE`, projectID); err != nil {
-		return container, fmt.Errorf("lock the open job of %s: %w", projectID, err)
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1 FOR UPDATE`, projectID); err != nil {
+		return fmt.Errorf("lock the open job of %s: %w", projectID, err)
+	}
+	return nil
+}
+
+// lockForDelete locks what a delete of the project removes and answers the row's container.
+func lockForDelete(tx *sql.Tx, projectID string) (container sql.NullString, err error) {
+	if err := lockJob(context.Background(), tx, projectID); err != nil {
+		return container, err
 	}
 	err = tx.QueryRow(`SELECT container_id FROM database_instances WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&container)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
