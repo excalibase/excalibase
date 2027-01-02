@@ -9,17 +9,21 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/duework"
+	"github.com/excalibase/provisioning-poc/internal/ours"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -49,9 +53,10 @@ type world struct {
 	db     *sql.DB
 	server string
 	// kill is step:point:times; the process kills itself there.
-	kill string
-	slow time.Duration
-	fail string // step:times
+	kill    string
+	slow    time.Duration
+	pretend pretend
+	fail    string // step:times
 }
 
 func (w *world) must(q string, args ...any) {
@@ -88,7 +93,7 @@ func (w *world) step(ctx context.Context, project, name string, undo bool, first
 		return err
 	}
 	defer func() { _, _ = w.db.Exec(`UPDATE calls SET ended = clock_timestamp() WHERE id = $1`, id) }()
-	if err := w.cluster(ctx); err != nil {
+	if err := w.asks(ctx, project+"/"+tag); err != nil {
 		return err
 	}
 	if w.saysNo(project, name, tag, undo) {
@@ -481,13 +486,47 @@ func (f fileWitness) Raise(_ context.Context, n int64) error {
 
 func always(context.Context) bool { return true }
 
-// cluster says whether the pretend cluster answers.
-func (w *world) cluster(ctx context.Context) error {
-	var away bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machines WHERE name = 'cluster' AND NOT up)`).Scan(&away); err != nil {
+// pretend is the cluster behind a real connection: 503 while it is away, and once for every step when blips is set.
+type pretend struct {
+	once  sync.Once
+	srv   *httptest.Server
+	blips bool
+	met   sync.Map
+	// forgets names a step whose builder made a client of its own.
+	forgets string
+}
+
+func (w *world) cluster(ctx context.Context) error { return w.asks(ctx, "") }
+
+func (w *world) asks(ctx context.Context, who string) error {
+	p := &w.pretend
+	p.once.Do(func() {
+		p.srv = httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			var away bool
+			_ = w.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM machines WHERE name = 'cluster' AND NOT up)`).Scan(&away)
+			if p.blips && r.URL.Path != "/" {
+				_, before := p.met.LoadOrStore(r.URL.Path, true)
+				away = away || !before
+			}
+			if away {
+				out.WriteHeader(http.StatusServiceUnavailable)
+			}
+		}))
+	})
+	client := &http.Client{Transport: ours.Transport("the cluster", http.DefaultTransport)}
+	if p.forgets != "" && strings.HasSuffix(who, "/"+p.forgets) {
+		client = http.DefaultClient
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.srv.URL+"/"+who, nil)
+	if err != nil {
 		return err
 	}
-	if away {
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
 		return errors.New("the cluster does not answer")
 	}
 	return nil
