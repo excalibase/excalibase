@@ -2,40 +2,29 @@ import { useRef, useState } from 'react';
 import { apiErrorMessage, useResizeAppDisk, type App, type AppDisk } from '../../api/apps';
 import {
   MIN_DISK_MI,
-  formatDiskBytes,
   sizeToBytes,
   splitDiskSize,
   toDiskSize,
   type DiskUnit,
 } from '../../utils/diskSize';
-import { isAppRunning } from './appCopy';
 import { inputClass } from './EnvVarEditor';
 import { secondaryButton } from './ContainerBits';
 import { cn } from '../../utils/cn';
 
 interface AppDiskResizeProps {
   readonly app: App & { disk: AppDisk };
-  readonly usedBytes?: number;
 }
 
-function resizeHint(running: boolean, usedBytes?: number): string {
-  const units = `Whole Mi (at least ${MIN_DISK_MI}Mi) or whole Gi, up to the plan's cap.`;
-  if (running) return `${units} Stop the container to make its disk smaller.`;
-  if (usedBytes === undefined) return `${units} It can be made smaller while stopped.`;
-  return `${units} It can be made smaller while stopped, but not below what it holds: ${formatDiskBytes(usedBytes)}.`;
-}
+const HINT = `Whole Mi (at least ${MIN_DISK_MI}Mi) or whole Gi, up to the plan's cap. A disk can only grow; choose a larger size.`;
 
-// Growing works any time; lowering copies the disk, so the server only does it while stopped.
-export function AppDiskResize({ app, usedBytes }: AppDiskResizeProps) {
+export function AppDiskResize({ app }: AppDiskResizeProps) {
   const resize = useResizeAppDisk(app.projectId, app.id);
   const initial = splitDiskSize(app.disk.size);
   const [amount, setAmount] = useState(initial.amount);
   const [unit, setUnit] = useState<DiskUnit>(initial.unit);
-  const running = isAppRunning(app);
   const current = sizeToBytes(app.disk.size);
   const target = toDiskSize(amount, unit);
-  const lowering = target !== null && current !== null && target.bytes < current;
-  const valid = target !== null && target.bytes !== current && !(lowering && running);
+  const valid = target !== null && (current === null || target.bytes > current);
   // isPending re-renders a tick late, so a second click can land before the button disables.
   const inFlight = useRef(false);
   const submit = () => {
@@ -73,11 +62,11 @@ export function AppDiskResize({ app, usedBytes }: AppDiskResizeProps) {
           className={secondaryButton}
           data-testid="disk-resize"
         >
-          {lowering ? 'Make disk smaller' : 'Resize disk'}
+          Resize disk
         </button>
       </div>
       <p className="text-xs text-text-tertiary" data-testid="disk-resize-hint">
-        {resizeHint(running, usedBytes)}
+        {HINT}
       </p>
       {resize.error && (
         <p role="alert" className="text-xs text-red-400">

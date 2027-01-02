@@ -238,18 +238,17 @@ func TestAppResizeDisk(t *testing.T) {
 		}
 	}
 	cases := map[error]int{
-		fmt.Errorf("%w: bad", apphost.ErrInvalidDisk):                  http.StatusBadRequest,
-		fmt.Errorf("%w: 5Gi", service.ErrAppDiskSameSize):              http.StatusBadRequest,
-		fmt.Errorf("%w: it holds 600Mi", service.ErrAppDiskBelowUsage): http.StatusConflict,
-		service.ErrAppDiskLowerNeedsStop:                               http.StatusConflict,
-		fmt.Errorf("%w: cp: No space left", k8s.ErrAppDiskJob):         http.StatusServiceUnavailable,
-		fmt.Errorf("%w: up to 20Gi", apphost.ErrDiskAbovePlan):         http.StatusConflict,
-		service.ErrAppHasNoDisk:                                        http.StatusConflict,
-		fmt.Errorf("%w: local-path", k8s.ErrAppDiskNotExpandable):      http.StatusConflict,
-		service.ErrProjectOperationRunning:                             http.StatusConflict,
-		apphost.ErrAppNotFound:                                         http.StatusNotFound,
-		fmt.Errorf("%w: store down", service.ErrOrgTierUnresolved):     http.StatusInternalServerError,
-		errors.New("pq: connection refused 10.0.0.1"):                  http.StatusInternalServerError,
+		fmt.Errorf("%w: bad", apphost.ErrInvalidDisk):              http.StatusBadRequest,
+		fmt.Errorf("%w: 5Gi", service.ErrAppDiskSameSize):          http.StatusBadRequest,
+		service.ErrAppDiskOnlyGrows:                                http.StatusConflict,
+		fmt.Errorf("%w: cp: No space left", k8s.ErrAppDiskJob):     http.StatusServiceUnavailable,
+		fmt.Errorf("%w: up to 20Gi", apphost.ErrDiskAbovePlan):     http.StatusConflict,
+		service.ErrAppHasNoDisk:                                    http.StatusConflict,
+		fmt.Errorf("%w: local-path", k8s.ErrAppDiskNotExpandable):  http.StatusConflict,
+		service.ErrProjectOperationRunning:                         http.StatusConflict,
+		apphost.ErrAppNotFound:                                     http.StatusNotFound,
+		fmt.Errorf("%w: store down", service.ErrOrgTierUnresolved): http.StatusInternalServerError,
+		errors.New("pq: connection refused 10.0.0.1"):              http.StatusInternalServerError,
 	}
 	for err, want := range cases {
 		deployer.growErr = err

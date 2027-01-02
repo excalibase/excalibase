@@ -228,26 +228,6 @@ func (r carriesEarlierName) AppWorkloadName(context.Context, string, string, str
 	return r.name, nil
 }
 
-// A start that lowers the disk writes the app: the name its copies carry must not take the new one's place.
-func TestResumeApp_LoweringTheDiskOfARenamedAppKeepsItsNewName(t *testing.T) {
-	f := diskLifecycleFixture(t)
-	setAppStatus(f, apphost.StatusStopped)
-	f.svc.runtime = carriesEarlierName{f.kube, "earlier"}
-	f.svc.SetDiskJobs(testDiskJobOptions)
-	f.svc.SetDiskLimits(fixedDiskLimit{maxBytes: 1 << 30})
-	f.kube.AppDiskUsages = map[string]k8s.AppDiskUsage{f.key(): {UsedBytes: 100 * mebibyte, SizeBytes: 5 << 30}}
-	if _, err := f.svc.ResumeApp(context.Background(), f.app.ProjectID, f.app.ID, "dev-1"); err != nil {
-		t.Fatal(err)
-	}
-	app, err := f.apps.Get(f.app.ProjectID, f.app.ID)
-	if err != nil || app.Name != f.app.Name || app.Disk.Size != "1Gi" {
-		t.Errorf("stored app %+v (%v), want it still named %s on a 1Gi disk", app, err, f.app.Name)
-	}
-	if route := f.kube.RestoredRoutes[f.key()]; route == nil || route.Name != "earlier" {
-		t.Errorf("routed as %+v, want the name its copies carry", route)
-	}
-}
-
 // hangsOnName is a cluster that never says which name an app's copies carry.
 type hangsOnName struct {
 	*k8s.MockClient

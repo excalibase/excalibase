@@ -32,7 +32,7 @@ function mount(overrides: Partial<App & { disk: AppDisk }> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <AppDiskResize app={{ ...app, ...overrides }} usedBytes={1024 ** 3} />
+      <AppDiskResize app={{ ...app, ...overrides }} />
     </QueryClientProvider>,
   );
 }
@@ -54,18 +54,14 @@ describe('AppDiskResize', () => {
     expect(screen.getByTestId('disk-resize')).toBeDisabled();
   });
 
-  test('a running container cannot be made smaller and says why', () => {
-    mount({ status: 'ACTIVE' });
+  test.each(['ACTIVE', 'PAUSED', 'FAILED'] as const)('a smaller size cannot be sent while the container is %s, and the hint says what to do', (status) => {
+    mount({ status });
     setSize('2');
     expect(screen.getByTestId('disk-resize')).toBeDisabled();
-    expect(screen.getByTestId('disk-resize-hint')).toHaveTextContent(/stop the container/i);
-  });
-
-  test('a stopped container offers to shrink down to what the disk holds', () => {
-    mount();
-    setSize('2');
-    expect(screen.getByTestId('disk-resize')).toHaveTextContent('Make disk smaller');
-    expect(screen.getByTestId('disk-resize-hint')).toHaveTextContent('1Gi');
+    expect(screen.getByTestId('disk-resize')).toHaveTextContent('Resize disk');
+    expect(screen.getByTestId('disk-resize-hint')).toHaveTextContent('A disk can only grow; choose a larger size.');
+    setSize('6');
+    expect(screen.getByTestId('disk-resize')).toBeEnabled();
   });
 
   test('switching units sends the size in that unit', async () => {

@@ -59,7 +59,7 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, k8s.ErrAppRollout):
 		writePublicError(w, err, outsideFailed(w))
 	case errors.Is(err, service.ErrAppOverPlan), errors.Is(err, service.ErrAppDiskDeleteUnconfirmed),
-		errors.Is(err, service.ErrAppDiskUsageAbovePlan), errors.Is(err, apphost.ErrDiskAbovePlan),
+		errors.Is(err, apphost.ErrDiskAbovePlan),
 		errors.Is(err, storagebudget.ErrExceeded):
 		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, k8s.ErrAppDiskJob):

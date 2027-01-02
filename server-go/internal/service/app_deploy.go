@@ -104,7 +104,7 @@ type AppDeployService struct {
 	quotaTiers TierConfigSource
 	// diskLimits caps an app's disk by its organisation's plan.
 	diskLimits apphost.DiskLimits
-	// diskJobs runs the disk usage probe and the copy that lowers a disk.
+	// diskJobs runs the disk usage probe and opens a new disk.
 	diskJobs k8s.DiskJobOptions
 	// appRoutes is set when app hosting is on and the platform routes apps.
 	appRoutes bool
@@ -156,8 +156,6 @@ type AppDeployService struct {
 	gapMeters   map[string]*gapMeter
 	gapPoll     time.Duration
 	gapLifetime time.Duration
-	// enforcing lets one plan-change sweep run at a time.
-	enforcing sync.Mutex
 	// standbyDefault and standbyMax are minutes: how long a blue-green switch keeps the old copies warm
 	// when the app asks for none, and the most it may ask for; zero is the built-in value (EXC-918).
 	standbyDefault, standbyMax int
@@ -339,7 +337,7 @@ func (s *AppDeployService) underLease(ctx context.Context, projectID, appID stri
 		return nil, err
 	}
 	// Once the lease is held the deploy finishes even if the caller hangs up:
-	// a disk move inside it must not stop half way.
+	// a new disk inside it must not stay half made.
 	deploy, startWatch, err := apply(app)
 	release()
 	if startWatch != nil {
@@ -495,16 +493,10 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	if readDigest != "" && !strings.Contains(cfg.Image, "@") {
 		target.Image = apphost.PinImage(cfg.Image, readDigest)
 	}
-	fitted, err := s.fitDiskToPlan(ctx, namespace, app)
-	if errors.Is(err, ErrAppDiskUsageAbovePlan) {
-		s.stopOverPlan(ctx, deploy, namespace, name, err)
+	if err := s.checkDiskFitsPlan(ctx, app); err != nil {
+		s.failOverPlan(ctx, deploy, app, namespace, name, err)
 		return deploy, nil, nil
 	}
-	if err != nil {
-		s.fail(ctx, deploy, err, namespace, name)
-		return deploy, nil, nil
-	}
-	target.Disk = fitted.Disk
 	workload, err := k8s.RenderAppWorkload(namespace, target, s.resolver, render)
 	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)

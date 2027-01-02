@@ -537,7 +537,7 @@ export function lifecycleOutcome(pending: PendingLifecycle, app: App | null): Li
 export const getAppDisk = async (projectId: string, appId: string): Promise<AppDiskStatus> =>
   (await api.get<AppDiskStatus>(`${appsBase(projectId)}/${appId}/disk`)).data;
 
-// Grows, or lowers a stopped app's disk; the server holds it to the plan cap.
+// Grows the app's disk; the server holds it to the plan cap.
 export const resizeAppDisk = async (
   projectId: string,
   appId: string,

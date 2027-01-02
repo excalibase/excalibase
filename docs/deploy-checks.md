@@ -53,7 +53,7 @@ A claim that is `ReadWriteOnce` is mounted by one node, not one pod. If a pod is
 
 This protects new disks only. Every disk made before this became the rule keeps `ReadWriteOnce` and the replacement-pod race above; the guarantee does not reach them until they are moved.
 
-Existing claims keep `ReadWriteOnce`: the access mode of a claim cannot change. A disk moves to a new claim whenever the platform copies it (lowering a disk already does, and the copy makes the new claim `ReadWriteOncePod`). Moving every existing disk is a separate, planned change: stop the app, copy the disk to a new generation of the same size, switch, delete the old claim. It is not done silently.
+Existing claims keep `ReadWriteOnce`: the access mode of a claim cannot change. A disk that was made smaller by an earlier version lives on a claim of its own, which is `ReadWriteOncePod`; an app's disk can only grow now. Moving every existing disk is a separate, planned change: stop the app, copy the disk to a new generation of the same size, switch, delete the old claim. It is not done silently.
 
 ## Disk apps: getting ready before the switch
 

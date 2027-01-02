@@ -46,6 +46,10 @@ describe('plainFailureReason', () => {
       /disk holds more than the plan allows, so it was stopped\. What is on the disk is kept\. Write to support\./,
     ],
     [
+      'the disk is larger than the plan allows: it is 2Gi and the plan allows 1Gi. What is on the disk is kept. Write to support',
+      /disk is larger than the plan allows, so this version was not deployed\. What is on the disk is kept\. Write to support\./,
+    ],
+    [
       'render app workload: "API_KEY" is a secret and no resolver was given',
       /database and secret variables cannot be supplied/i,
     ],

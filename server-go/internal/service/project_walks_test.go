@@ -65,7 +65,6 @@ func projectWalks(t *testing.T, dir string) []string {
 var knownProjectWalks = []string{
 	"app_blue_green.go RetireExpiredStandbys",
 	"app_canary_sweep.go SweepCanaries",
-	"app_disk.go EnforceDiskCaps",
 	"app_free_limits.go enforceAppLimits",
 	"app_namespace_quota.go SyncAllProjectQuotas",
 	"archive_timeout_reconcile.go ReconcileArchiveTimeouts",

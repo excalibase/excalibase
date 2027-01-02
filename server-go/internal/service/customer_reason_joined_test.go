@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -31,59 +30,22 @@ func namesNoCopy(t *testing.T, what, got string) {
 	}
 }
 
-// secondStopFails lets the stop before the measuring pass and fails the one after it.
-type secondStopFails struct {
-	*k8s.MockClient
-	calls int
-	fail  error
-}
-
-func (s *secondStopFails) WaitForAppPodsGone(ctx context.Context, ns, id string, d time.Duration) error {
-	s.calls++
-	if s.calls > 1 {
-		return s.fail
-	}
-	return s.MockClient.WaitForAppPodsGone(ctx, ns, id, d)
-}
-
-// A second step fails after a refusal: the refusal is read, the failure behind it is not.
-func TestAnOverPlanDiskWhoseSecondStopFailsShowsOnlyTheRefusal(t *testing.T) {
+// A start that was cut off is refused, and stopping what it left fails too: the refusal is read, the failure behind it
+// is not, and the app stays as it was for the next try.
+func TestAnOverPlanDiskWhoseStopFailsShowsOnlyTheRefusal(t *testing.T) {
 	for name, fail := range map[string]error{
 		"a client error":           errors.New("list app pods: " + clientFault),
 		"copies that do not stop":  fmt.Errorf("%w after 1m0s: %s", k8s.ErrAppPodsRemain, podNames),
 		"a cluster that says much": errors.New(strings.Repeat(clientFault, 5000)),
 	} {
-		svc, deploys, kube, app := overPlanDeploy(t, 1<<30, 3<<30)
-		runtime := &secondStopFails{MockClient: kube, fail: fail}
-		svc.runtime = runtime
-		d, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if runtime.calls < 2 {
-			t.Fatalf("%s: %d stops, the second never ran", name, runtime.calls)
-		}
-		got := deploys.getByID(d.ID).FailureReason
+		f := overPlanStart(t, apphost.StatusResuming)
+		f.kube.AppPodsGoneErr = fail
+		_, err := f.svc.ResumeApp(context.Background(), f.app.ProjectID, f.app.ID, "dev")
+		got := lifecycleFailureReason("a1", OperationResume, err, false)
 		namesNoCopy(t, name, got)
-		if !strings.Contains(got, "it holds 3Gi and the plan allows 1Gi") {
-			t.Errorf("%s: %q lost the refusal", name, got)
+		if got != aboveThePlan || f.status() != apphost.StatusResuming {
+			t.Errorf("%s: %q, app %s", name, got, f.status())
 		}
-	}
-}
-
-func TestAnOverPlanDiskWhoseFirstStopFailsNamesNothingInner(t *testing.T) {
-	for _, which := range []string{"pause", "wait"} {
-		svc, deploys, kube, app := overPlanDeploy(t, 1<<30, 3<<30)
-		if which == "pause" {
-			kube.AppPauseErr = errors.New(clientFault)
-		} else {
-			kube.AppPodsGoneErr = fmt.Errorf("list app pods: %s", clientFault)
-		}
-		d, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
-		if err != nil {
-			t.Fatal(err)
-		}
-		namesNothingInner(t, which, deploys.getByID(d.ID).FailureReason)
 	}
 }
 
@@ -112,7 +74,7 @@ func TestARefusalBringsNothingThatIsJoinedOrWrappedToIt(t *testing.T) {
 	refusals := map[string]error{
 		"disk above the plan":   apphost.CheckDiskWithinPlan(&apphost.AppDisk{MountPath: "/data", Size: "3Gi"}, 1<<30),
 		"no disks on the plan":  apphost.CheckDiskWithinPlan(&apphost.AppDisk{MountPath: "/data", Size: "3Gi"}, 0),
-		"disk holds too much":   domain.Refuse(ErrAppDiskUsageAbovePlan, "it holds %s and the plan allows %s", "3Gi", "1Gi"),
+		"disk holds too much":   domain.Refuse(apphost.ErrDiskAbovePlan, "it is %s and the plan allows %s", "3Gi", "1Gi"),
 		"too many copies":       &overPlanError{tier: domain.Free, allowed: 1},
 		"no route":              routeErr,
 		"the platform's words":  said("the deploy was interrupted; deploy again"),

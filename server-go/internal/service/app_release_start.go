@@ -26,7 +26,7 @@ const secondLook = defaultDeployLeaseWait - 10*time.Second
 // not say. startRefused are those that last until the customer changes the plan or the disk. A full cluster is neither.
 var (
 	startFailed  = []error{k8s.ErrAppRollout, k8s.ErrAppNotPaused, k8s.ErrAppDiskJob}
-	startRefused = []error{ErrAppOverPlan, ErrAppDiskUsageAbovePlan, apphost.ErrDiskAbovePlan, storagebudget.ErrExceeded}
+	startRefused = []error{ErrAppOverPlan, apphost.ErrDiskAbovePlan, storagebudget.ErrExceeded}
 )
 
 // markFailedStart tells a release that its start was a try, and not "later".

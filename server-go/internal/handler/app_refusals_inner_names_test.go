@@ -91,7 +91,7 @@ func TestCanaryPromoteAndAbortNameNothingInner(t *testing.T) {
 
 func TestEveryDiskRefusalKeepsItsSentence(t *testing.T) {
 	for _, refusal := range []error{apphost.ErrDiskAbovePlan, service.ErrAppHasNoDisk, k8s.ErrAppDiskNotExpandable,
-		service.ErrAppDiskBelowUsage, service.ErrAppDiskLowerNeedsStop, service.ErrAppDiskUsageAbovePlan, storagebudget.ErrExceeded,
+		service.ErrAppDiskOnlyGrows, storagebudget.ErrExceeded,
 		k8s.ErrAppDiskUsageUnavailable, k8s.ErrAppDiskBusy, storage.ErrProjectBusy} {
 		rec := httptest.NewRecorder()
 		NewAppDeployHandler(newFakeAppDeployer()).writeDiskError(rec, errors.Join(fmt.Errorf("step: %w", refusal), errors.New(appInnerText)))

@@ -18,7 +18,7 @@ import (
 func TestWhatCountsAsAFailedStart(t *testing.T) {
 	release := apphost.ForRelease(context.Background())
 	// Only what the customer ends by a change of plan or disk is a refusal; a disk job that failed is ours.
-	for err, want := range map[error]bool{ErrAppOverPlan: true, ErrAppDiskUsageAbovePlan: true, apphost.ErrDiskAbovePlan: true,
+	for err, want := range map[error]bool{ErrAppOverPlan: true, apphost.ErrDiskAbovePlan: true,
 		storagebudget.ErrExceeded: true, k8s.ErrAppDiskJob: false, k8s.ErrAppRollout: false, k8s.ErrAppNotPaused: false, k8s.ErrAppNotDeployed: false} {
 		if got := errors.Is(markFailedStart(release, fmt.Errorf("start: %w", err)), apphost.ErrStartRefused); got != want {
 			t.Errorf("%v is refused = %v, want %v", err, got, want)

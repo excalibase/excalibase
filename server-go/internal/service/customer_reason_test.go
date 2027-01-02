@@ -183,7 +183,7 @@ func TestAFailedStepShowsOnlyWordsWrittenForTheCustomer(t *testing.T) {
 	}{
 		"our refusal":            {said("the deploy was interrupted; deploy again"), "interrupted"},
 		"a suspended org":        {fmt.Errorf("the app was busy: %w", orgguard.ErrOrgSuspended), orgguard.ErrOrgSuspended.Error()},
-		"a disk over the plan":   {domain.Refuse(ErrAppDiskUsageAbovePlan, "it holds 3Gi and the plan allows 1Gi"), "3Gi"},
+		"a disk over the plan":   {domain.Refuse(apphost.ErrDiskAbovePlan, "it is 3Gi and the plan allows 1Gi"), "3Gi"},
 		"a secret with no value": {domain.Refuse(k8s.ErrRenderApp, "resolve secret for %q: no value is stored", "KEY"), `"KEY": no value is stored`},
 		"a secret not readable":  {fmt.Errorf("%w: %w", domain.Refuse(k8s.ErrRenderApp, "resolve secret for %q: it could not be read", "KEY"), leaking), `resolve secret for "KEY"`},
 		"a single host's limit":  {domain.Refuse(k8s.ErrUnsupportedWorkload, "exactly one container is run"), "one container"},

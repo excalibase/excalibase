@@ -119,6 +119,10 @@ Costs and limits, to tell customers:
 - **Partial images are withheld, never sent.** A table that is not FULL (an owner ran `ALTER TABLE ... REPLICA IDENTITY DEFAULT` over SQL) delivers inserts only; the watcher counts what it withholds (`cdc_documentdb_events_withheld_total`). `documentdb.enablePreImages` stays off, so `collMod changeStreamPreAndPostImages` through the gateway leaves tables FULL.
 - **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project, and the set-up step refuses on Kubernetes when the cluster has no room for it.
 
+#### An app's disk can only grow (EXC-1643)
+
+`POST /api/projects/{project}/apps/{app}/disk` takes a larger size, up to the plan's `maxAppDiskSize`; a smaller one is refused with 409. An app whose disk is above its plan, after a move to a smaller plan or an edit of the plan, is not deployed and not started: the version that runs keeps running, a stopped app stays stopped, and the disk and its files stay. Its owner reads to write to support. To help them, move the organisation to a plan that holds the disk, or raise `maxAppDiskSize`; the next deploy or start then works. Do not remove a disk of the app by hand: a second one left by an earlier version goes with the app.
+
 #### Prepared switch for apps with a disk (EXC-917)
 
 Always on. A deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.

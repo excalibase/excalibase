@@ -24,7 +24,6 @@ func joinedRefusals() map[string]error {
 	return map[string]error{
 		"over plan":         joined(domain.Refuse(service.ErrAppOverPlan, "the FREE plan allows at most 1")),
 		"disk above plan":   joined(apphost.ErrDiskAbovePlan),
-		"disk holds more":   joined(service.ErrAppDiskUsageAbovePlan),
 		"budget":            joined(storagebudget.ErrExceeded),
 		"version":           fmt.Errorf("%w: %w", apphost.ErrAppVersionConflict, store),
 		"state":             joined(apphost.ErrAppStatusConflict),
@@ -85,10 +84,9 @@ func TestARefusedDiskChangeNamesNothingInner(t *testing.T) {
 	for name, refusal := range map[string]error{
 		"no disk":        errors.Join(service.ErrAppHasNoDisk, store),
 		"not expandable": fmt.Errorf("%w: storage class %q does not allow volume expansion", k8s.ErrAppDiskNotExpandable, "fast-ssd"),
-		"needs stop":     errors.Join(service.ErrAppDiskLowerNeedsStop, store),
 		"unreadable":     errors.Join(domain.Refuse(k8s.ErrAppDiskUsageUnavailable, "stop the app to measure it"), store),
+		"only grows":     errors.Join(service.ErrAppDiskOnlyGrows, store),
 		"switching":      errors.Join(k8s.ErrAppDiskBusy, store),
-		"below usage":    errors.Join(service.ErrAppDiskBelowUsage, store),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
