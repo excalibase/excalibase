@@ -42,7 +42,8 @@ const worldSQL = `
 CREATE TABLE world (project TEXT, thing TEXT, name TEXT, machine TEXT DEFAULT '', PRIMARY KEY (project, thing, name));
 CREATE TABLE machines (name TEXT PRIMARY KEY, up BOOLEAN); INSERT INTO machines VALUES ('m1', true), ('m2', true);
 CREATE TABLE status (project TEXT PRIMARY KEY, status TEXT, told TEXT DEFAULT '');
-CREATE TABLE calls (at TIMESTAMPTZ DEFAULT clock_timestamp(), ended TIMESTAMPTZ, project TEXT, step TEXT, undo BOOLEAN, server TEXT, id SERIAL);
+-- id and over come from one sequence, so their order is the order of the calls
+CREATE TABLE calls (at TIMESTAMPTZ DEFAULT clock_timestamp(), ended TIMESTAMPTZ, over BIGINT, project TEXT, step TEXT, undo BOOLEAN, server TEXT, id SERIAL);
 CREATE TABLE killed (n SERIAL, what TEXT);
 CREATE TABLE stopped (org TEXT);
 CREATE TABLE history (row TEXT);
@@ -92,7 +93,9 @@ func (w *world) step(ctx context.Context, project, name string, undo bool, first
 	if err := w.db.QueryRow(`INSERT INTO calls (project, step, undo, server) VALUES ($1, $2, $3, $4) RETURNING id`, project, name, undo, w.server).Scan(&id); err != nil {
 		return err
 	}
-	defer func() { _, _ = w.db.Exec(`UPDATE calls SET ended = clock_timestamp() WHERE id = $1`, id) }()
+	defer func() {
+		_, _ = w.db.Exec(`UPDATE calls SET ended = clock_timestamp(), over = nextval('calls_id_seq') WHERE id = $1`, id)
+	}()
 	if err := w.asks(ctx, project+"/"+tag); err != nil {
 		return err
 	}

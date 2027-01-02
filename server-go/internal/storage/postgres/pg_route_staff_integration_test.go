@@ -15,7 +15,7 @@ import (
 func TestAHoldTakesTheJobFromItsServer(t *testing.T) {
 	r := routeStore(t)
 	r.mustStart("delete", "p", "o")
-	job := r.claimed("a#1", 8)[0]
+	job := r.firstClaimed("a#1", 8)
 	found, running, err := r.HoldRoute(t.Context(), "p")
 	if !found || !running || err != nil {
 		t.Fatal(found, running, err)

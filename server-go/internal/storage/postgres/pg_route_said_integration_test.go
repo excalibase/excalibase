@@ -144,7 +144,7 @@ func TestTodaysTakeBackAndAStepAtTheSameMoment(t *testing.T) {
 		if err := r.says("delete", p, "PENDING_DELETION"); err != nil {
 			t.Fatal(err)
 		}
-		job := r.claimed(fmt.Sprintf("a#%d", i), 1)[0]
+		job := r.firstClaimed(fmt.Sprintf("a#%d", i), 1)
 		inst, err := r.FindByProjectID(p)
 		if err != nil {
 			t.Fatal(err)
@@ -283,7 +283,7 @@ func takeBackThatWaited(t *testing.T, do func(r routeTest), written bool) {
 func TestNothingIsTakenBackAfterTheStepWithoutReturn(t *testing.T) {
 	r := routeStore(t)
 	r.mustSay("delete", "p", "PENDING_DELETION")
-	job := r.claimed("a#1", 1)[0]
+	job := r.firstClaimed("a#1", 1)
 	to := func(status string) func(tx *sql.Tx) error {
 		return func(tx *sql.Tx) error {
 			_, err := tx.Exec(`UPDATE database_instances SET status = $1 WHERE project_id = 'p'`, status)

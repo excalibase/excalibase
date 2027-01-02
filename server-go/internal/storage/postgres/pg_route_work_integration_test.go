@@ -45,15 +45,33 @@ func (r routeTest) claimed(owner string, limit int, change ...func(*storage.Rout
 	for _, c := range change {
 		c(&claim)
 	}
-	// The clock of a virtual machine may step back a little: what was made due just now is due for the claim too.
-	for r.one(`SELECT EXISTS (SELECT 1 FROM due_work WHERE due_at > clock_timestamp() AND due_at < clock_timestamp() + interval '2 seconds')`) == "true" {
-		time.Sleep(5 * time.Millisecond)
+	// What was made due just now is due for the claim too.
+	soon := func() bool {
+		return r.one(`SELECT EXISTS (SELECT 1 FROM due_work WHERE due_at > clock_timestamp() AND due_at < clock_timestamp() + interval '2 seconds')`) == "true"
 	}
-	jobs, err := r.ClaimRoutes(r.t.Context(), claim)
-	if err != nil {
-		r.t.Fatal(err)
+	for {
+		for soon() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		jobs, err := r.ClaimRoutes(r.t.Context(), claim)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		if len(jobs) > 0 || !soon() {
+			return jobs
+		}
 	}
-	return jobs
+}
+
+// firstClaimed is for a test that goes on with the job it asked for.
+func (r routeTest) firstClaimed(owner string, limit int) storage.RouteJob {
+	r.t.Helper()
+	jobs := r.claimed(owner, limit)
+	if len(jobs) == 0 {
+		r.t.Fatalf("%s asked for up to %d jobs and got none; the table holds: %s", owner, limit,
+			r.one(`SELECT COALESCE(string_agg(project_id || ' due ' || due_at || ' lease until ' || COALESCE(lease_expires_at::text, 'none'), '; '), 'no job') FROM due_work`))
+	}
+	return jobs[0]
 }
 
 func (r routeTest) one(q string, args ...any) (s string) {

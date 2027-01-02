@@ -19,7 +19,7 @@ func TestAHoldInTheSevenDaysIsTold(t *testing.T) {
 	r := routeStore(t)
 	for _, p := range []string{"sleeps", "back"} {
 		r.mustSay("delete", p, "PENDING_DELETION")
-		job := r.claimed("a#1", 1)[0]
+		job := r.firstClaimed("a#1", 1)
 		job.Asleep = true
 		if ok, err := r.PutBackRoute(t.Context(), job, 7*24*time.Hour, "waits"); !ok || err != nil {
 			t.Fatal(ok, err)
@@ -256,7 +256,7 @@ func TestAHeldJobTakesNoSaveOfAServerWhoseLeaseRanOut(t *testing.T) { heldJobTak
 func heldJobTakesNoSave(t *testing.T, ranOut bool) {
 	r := routeStore(t)
 	r.mustStart("delete", "p", "o")
-	job := r.claimed("a#1", 8)[0]
+	job := r.firstClaimed("a#1", 8)
 	if ranOut {
 		mustExec(t, r.Store, `UPDATE due_work SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE project_id = 'p'`)
 	}
