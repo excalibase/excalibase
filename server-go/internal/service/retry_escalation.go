@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -29,6 +30,10 @@ type RetryEscalator struct {
 	notifier AlertNotifier
 	after    int
 	now      func() time.Time
+	// orgDeletesOpen reads the organisations whose delete was ordered longer ago and is not through; nil has none.
+	orgDeletesOpen func(ctx context.Context, longerThan time.Duration) ([]string, error)
+	// orgDeletesOrdered reads all of them, however young the order is.
+	orgDeletesOrdered func(ctx context.Context) ([]string, error)
 }
 
 // NewRetryEscalator raises an alert once a project has failed after attempts.
@@ -168,4 +173,42 @@ const openDeletionPrefix = "deletion-open:"
 func (e *RetryEscalator) DeletionOpen(ctx context.Context, projectID string) {
 	e.raise(ctx, openDeletionPrefix, projectID, "The deletion of project %s began over an hour ago and is not finished. "+
 		"It keeps retrying; it needs a person. The cause is in the server log")
+}
+
+// openOrgDeletionPrefix keys the alert of an organisation's delete that staff ordered and that does not end.
+const openOrgDeletionPrefix = "org-deletion-open:"
+
+// SetOrgDeletesOpen wires where those deletes are read.
+func (e *RetryEscalator) SetOrgDeletesOpen(open func(ctx context.Context, longerThan time.Duration) ([]string, error),
+	ordered func(ctx context.Context) ([]string, error)) {
+	if e != nil {
+		e.orgDeletesOpen, e.orgDeletesOrdered = open, ordered
+	}
+}
+
+// tellOpenOrgDeletes raises that alert, once for each, and closes it when the organisation is gone or its owner released.
+func (e *RetryEscalator) tellOpenOrgDeletes(ctx context.Context) {
+	if e == nil || e.orgDeletesOpen == nil {
+		return
+	}
+	ids, err := e.orgDeletesOpen(ctx, openDeletionAlertAfter)
+	if err != nil {
+		log.Printf("ERROR: org deletes: read the ones that stay open: %v", err)
+		return // not read is not "none": an open alert stays
+	}
+	// Any order keeps an alert open, also one that a second click made young again: the organisation is still there.
+	ordered, err := e.orgDeletesOrdered(ctx)
+	if err != nil {
+		log.Printf("ERROR: org deletes: read the ones that are ordered: %v", err)
+		return
+	}
+	open := map[string]bool{}
+	for _, id := range ordered {
+		open[id] = true
+	}
+	for _, id := range ids {
+		e.raise(ctx, openOrgDeletionPrefix, id, "The deletion of organisation %s was ordered over an hour ago and is not finished. "+
+			"It keeps retrying; it needs a person. The cause is in the server log")
+	}
+	e.Reconcile(ctx, openOrgDeletionPrefix, open)
 }
