@@ -361,7 +361,7 @@ export function AppForm({
             </select>
           </Field>
         </div>
-        <Field label="Size" hint="Set by the project's plan. Change the plan to change the size.">
+        <Field label="Size" hint="Set by the project's plan. If it is too small, write to support.">
           <SizePicker tier={tier} />
         </Field>
         {!values.internal && (

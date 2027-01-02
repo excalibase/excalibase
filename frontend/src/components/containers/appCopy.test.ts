@@ -43,7 +43,7 @@ describe('plainFailureReason', () => {
     ],
     [
       "the app's disk holds more than the plan allows: it holds 1200Mi and the plan allows 1Gi; the app was stopped",
-      /disk holds more than the plan allows.*stopped/i,
+      /disk holds more than the plan allows, so it was stopped\. What is on the disk is kept\. Write to support\./,
     ],
     [
       'render app workload: "API_KEY" is a secret and no resolver was given',

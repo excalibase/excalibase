@@ -123,7 +123,7 @@ func (e AppLimitError) Error() string {
 		}
 		message += ": " + strings.Join(names, ", ") + ". An app holds a slot from creation, deployed or not"
 	}
-	return message + "; delete one or move the organisation to a larger plan. " + AppsCountedNote
+	return message + "; delete one or write to support. " + AppsCountedNote
 }
 
 func (e AppLimitError) Is(target error) bool { return target == ErrAppLimitReached }

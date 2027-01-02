@@ -86,7 +86,7 @@ func TestOverBudgetMail_EachOwnerAndAdminGetsTheirOwnMailWithTheNumbers(t *testi
 		if len(msg.To) != 1 || msg.To[0] != want {
 			t.Errorf("message %d goes to %v, want only %s", i, msg.To, want)
 		}
-		for _, text := range []string{`"Acme"`, "2.00 vCPU", "1.00 vCPU", "4.00 vCPU", "support@example.test", "https://app.example.test"} {
+		for _, text := range []string{`"Acme"`, "2.00 vCPU", "1.00 vCPU", "4.00 vCPU", "or write to support@example.test for more room.", "https://app.example.test"} {
 			if !strings.Contains(msg.TextBody, text) {
 				t.Errorf("mail to %s lacks %q:\n%s", want, text, msg.TextBody)
 			}
@@ -222,5 +222,15 @@ func TestOverBudgetMail_AThrottleThatCannotBeReadSendsNothing(t *testing.T) {
 	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
 	if len(fx.sent.messages) != 0 {
 		t.Fatalf("mailed without knowing whether the org was told today: %d", len(fx.sent.messages))
+	}
+}
+
+// An install with no support address still gets a whole sentence (EXC-1640).
+func TestOverBudgetMail_WithoutASupportAddressTheWayOutStillReads(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.mail.cfg.SupportEmail = ""
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) == 0 || !strings.Contains(fx.sent.messages[0].TextBody, "Pause or delete a service you no longer need.\n") {
+		t.Fatalf("messages = %+v", fx.sent.messages)
 	}
 }

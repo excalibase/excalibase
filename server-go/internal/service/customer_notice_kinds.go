@@ -39,7 +39,7 @@ const (
 	usageMailAfter     = 15 * time.Minute
 	dailyClaimPrefix   = "daily:"
 	outOfMemoryMessage = "Your database ran out of memory and restarted; your data is kept. " +
-		"Run fewer connections or heavy queries at once, or move to a bigger size"
+		"Run fewer connections or heavy queries at once, or write to support for a bigger size"
 	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
 		"to be uploaded as backups. %s"
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
@@ -200,17 +200,17 @@ const (
 	// backupFilesNote keeps the advice right when part of the disk is backup files on their way out.
 	backupFilesNote = "Backup files waiting to be uploaded can take part of the disk too; that room comes back by " +
 		"itself as they upload.\n"
-	readOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
+	readOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nFree space, or " + askDiskWayOut + ". " +
 		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. Rows removed with DELETE leave their room inside the table; " +
 		"that room is looked for about every 10 minutes, and not every delete frees enough. Do not run VACUUM FULL, " +
 		"which needs room for a second copy of the table. The database takes writes again by itself. After you drop or " +
-		"truncate tables, writing can take up to 10 minutes to come back. If it stays read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
+		"truncate tables, writing can take up to 10 minutes to come back. If it stays read-only, drop or empty tables, or write to support. " + secondOpening + " " + backupFilesNote
 	// A MySQL database is held by its logins' rights: DELETE and DROP need no setting.
 	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDrop or empty (TRUNCATE TABLE) " +
-		"whole tables you no longer need, or move the database to a plan with a bigger disk. These work as they are, " +
+		"whole tables you no longer need, or " + askDiskWayOut + ". These work as they are, " +
 		"with no setting to change. Dropping and emptying are both refused for a table that other tables refer to. DELETE works too, " +
 		"but gives no disk space back. MySQL keeps the room inside the table for new rows, so deleting rows may not be " +
 		"enough. A very large DELETE first needs more disk. OPTIMIZE TABLE cannot be run while the database is " +
@@ -221,11 +221,11 @@ const (
 	documentReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Deleting documents and dropping collections work too. Adding and changing data is refused until there is room again.\n\n" +
 		needsYou + "What to do\nWith your MongoDB client or on the Documents page in Studio, drop a collection you no longer need, " +
-		"or move the database to a plan with a bigger disk. Dropping gives the space back at once. Documents removed with " +
+		"or " + askDiskWayOut + ". Dropping gives the space back at once. Documents removed with " +
 		"deleteOne or deleteMany leave their room inside the collection; that room is looked for about every 10 minutes, and " +
 		"not every delete frees enough. findOneAndDelete is refused. A very large delete first needs more disk. The database " +
 		"takes writes again by itself. After you drop collections, writing can take up to 10 minutes to come back. If it stays " +
-		"read-only, drop more, move to a bigger disk or write to support. " + documentSecondOpening + " " + backupFilesNote
+		"read-only, drop more, or write to support. " + documentSecondOpening + " " + backupFilesNote
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
 	onceForThisHold = "We send at most one of these a day for each database."
@@ -246,31 +246,27 @@ func rescueSentenceFor(documentDB bool) string {
 	return rescueSentence
 }
 
-// A paid plan's disk can be made larger; a Free database moves to a plan that has a bigger one.
+// A paid plan's disk can be made larger; only staff can give a Free database a larger one.
 const (
-	dataDiskAdvice = "What to do\nDrop or empty what you no longer need, or " + biggerPlanWayOut +
+	dataDiskAdvice = "What to do\nDrop or empty what you no longer need, or " + askDiskWayOut +
 		". Rows removed with DELETE leave their room inside the table, which new rows use again.\n"
-	documentDataDiskAdvice = "What to do\nDrop a collection you no longer need, or " + biggerPlanWayOut +
+	documentDataDiskAdvice = "What to do\nDrop a collection you no longer need, or " + askDiskWayOut +
 		". Deleted documents leave their room inside the collection, which new documents use again.\n"
-	biggerPlanWayOut = "move the database to a plan with a bigger disk"
+	askDiskWayOut    = "write to support for a larger disk"
 	largerDiskWayOut = "make the disk larger, up to the largest your plan allows"
 	// MySQL runs the same connection limit on every plan.
-	connectionsPlanWayOut = ", or move the database to a plan that allows more connections"
+	moreConnectionsWayOut = ", or write to support if you need more connections"
 )
 
 func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	words := noticeTextByPlan(alert, inst)
-	// The warning of an older disk, measured as a whole, keeps its own words (EXC-1225).
-	if words.advice == diskWarningAdvice(inst) {
-		return words
-	}
 	// A single host has no plan disk to move to or grow: the control plane refuses both (EXC-1244).
 	if inst.DeploymentMode == domain.ModeDocker {
-		words.advice = strings.ReplaceAll(words.advice, ", or "+biggerPlanWayOut, "")
+		words.advice = strings.ReplaceAll(words.advice, ", or "+askDiskWayOut, "")
 		return words
 	}
 	if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
-		words.advice = strings.ReplaceAll(words.advice, biggerPlanWayOut, largerDiskWayOut)
+		words.advice = strings.ReplaceAll(words.advice, askDiskWayOut, largerDiskWayOut)
 	}
 	return words
 }
@@ -299,14 +295,14 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 	case readOnlyUploadsMetric:
 		return noticeWords{advice: readOnlyUploadsAdvice, footer: onceForThisHold}
 	case connectionsMetric:
-		morePlan := connectionsPlanWayOut
+		more := moreConnectionsWayOut
 		if inst.DBType == domain.MySQL {
-			morePlan = ""
+			more = ""
 		}
 		return noticeWords{
 			now: "The database has " + value("%.0f%%") + " of its connections in use now.",
 			advice: "What to do\nClose connections you no longer use, or share a few through a connection pool in your application" +
-				morePlan + ". At 100% new connections are refused.\n",
+				more + ". At 100% new connections are refused.\n",
 			footer: onceAtTheLevel,
 		}
 	case strangersMetric:
@@ -314,14 +310,14 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 	case cpuMetric:
 		return noticeWords{
 			now: value("The database uses %.0f%% of its CPU now."),
-			advice: "What to do\nLook for slow queries in Studio, or move the database to a bigger size. " +
+			advice: "What to do\nLook for slow queries in Studio, or write to support for a bigger size. " +
 				"A database that has no CPU left answers slowly.\n",
 			footer: oneADay,
 		}
 	case memoryMetric:
 		return noticeWords{
 			now: value("The database uses %.0f%% of its memory now."),
-			advice: "What to do\nLook for slow or heavy queries in Studio and for many open connections, or move the database to a bigger size. " +
+			advice: "What to do\nLook for slow or heavy queries in Studio and for many open connections, or write to support for a bigger size. " +
 				"A database that runs out of memory is restarted.\n",
 			footer: oneADay,
 		}

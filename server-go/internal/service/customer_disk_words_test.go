@@ -21,7 +21,7 @@ func TestCustomerDisk_AMySQLWarningSaysWhatAFullDiskDoesAndWhatToDo(t *testing.T
 		"A very large DELETE first needs more disk. To free space, drop tables you do not need, or empty them " +
 		"with TRUNCATE TABLE. Dropping and emptying are both refused for a table that other tables refer to. OPTIMIZE TABLE rebuilds " +
 		"a table smaller after deleting rows from it. It needs room for a second copy of that table. " +
-		"You can also move to a bigger plan. Need help? Contact support"
+		"You can also write to support for a larger disk. Need help? Contact support"
 	alerts := lab.alerts.GetActiveAlertsForProject("p1")
 	if len(alerts) != 1 || alerts[0].Message != want {
 		t.Fatalf("alerts = %+v", alerts)
@@ -39,7 +39,7 @@ func TestCustomerDisk_APaidMySQLWarningNamesGrowingTheDisk(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.DBType, lab.inst.Tier = domain.MySQL, domain.Standard
 	lab.pass(91)
-	const way = "You can also make the disk larger in Project settings, up to the largest your plan allows, or move to a bigger plan."
+	const way = "You can also make the disk larger in Project settings, up to the largest your plan allows. Need help?"
 	for _, alert := range lab.alerts.GetActiveAlertsForProject("p1") {
 		if !strings.Contains(alert.Message, way) {
 			t.Errorf("%s: %q", alert.Metric, alert.Message)
@@ -89,7 +89,7 @@ func TestCustomerDisk_MailsAdviseOnlyWhatTheDatabaseCanDo(t *testing.T) {
 		"single host Postgres own data":                {domain.DatabaseInstance{Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, ownData, "Drop or empty", "disk larger"},
 		"single host DocumentDB":                       {domain.DatabaseInstance{Tier: domain.Enterprise, DeploymentMode: domain.ModeDocker, DocumentDB: true}, ownData, "Drop a collection", "plan"},
 		"MySQL connections are the same on every plan": {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Free}, connections, "connection pool", "plan"},
-		"Postgres connections":                         {domain.DatabaseInstance{Tier: domain.Free}, connections, "a plan that allows more connections", "disk"},
+		"Postgres connections":                         {domain.DatabaseInstance{Tier: domain.Free}, connections, ", or write to support if you need more connections.", "disk"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -107,8 +107,8 @@ func TestCustomerDisk_MySQLAlertNamesOnlyTheWaysOutItHas(t *testing.T) {
 		says, never string
 	}{
 		"paid":        {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Standard}, "up to the largest your plan allows", "%"},
-		"Free":        {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Free}, "You can also move to a bigger plan.", "disk larger"},
-		"single host": {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, "Need help?", "bigger plan"},
+		"Free":        {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Free}, "You can also write to support for a larger disk.", "disk larger"},
+		"single host": {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, "Need help?", "larger disk"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -117,5 +117,24 @@ func TestCustomerDisk_MySQLAlertNamesOnlyTheWaysOutItHas(t *testing.T) {
 				t.Errorf("want %q and never %q:\n%s", tc.says, tc.never, got)
 			}
 		})
+	}
+}
+
+// The warning of a disk measured as a whole names the way out this database has (EXC-1640).
+func TestTheWholeDiskWarningNamesAWayOutThatExists(t *testing.T) {
+	level := 90.0
+	alert := domain.Alert{Metric: diskCriticalMetric, Threshold: &level, Message: "Your database disk is over 90% full"}
+	for name, tc := range map[string]struct {
+		inst        domain.DatabaseInstance
+		want, never string
+	}{
+		"Free":        {domain.DatabaseInstance{Tier: domain.Free}, ", or write to support for a larger disk.", "make the disk larger"},
+		"paid":        {domain.DatabaseInstance{Tier: domain.Standard}, ", or make the disk larger, up to the largest your plan allows.", "write to support"},
+		"single host": {domain.DatabaseInstance{Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, "(deleting alone frees no disk). This needs you", "larger"},
+	} {
+		advice := noticeText(alert, &tc.inst).advice
+		if !strings.Contains(advice, tc.want) || strings.Contains(advice, tc.never) {
+			t.Errorf("%s: %s", name, advice)
+		}
 	}
 }

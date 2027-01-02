@@ -22,7 +22,7 @@ import (
 
 // orgLimitRefusal is the exact text a caller at their project limit is given by a store that cannot name the
 // projects holding the slots. It names the limit, and nothing about the organisation or the plan's internals.
-const orgLimitRefusal = "Your plan allows 1 project and it is in use; delete one to free a slot, or move to a larger plan"
+const orgLimitRefusal = "Your plan allows 1 project and it is in use; delete one to free a slot, or write to support"
 
 // orgLimitRefusalHead is what every such refusal starts with, named holders or not.
 const orgLimitRefusalHead = "Your plan allows 1 project and it is in use"

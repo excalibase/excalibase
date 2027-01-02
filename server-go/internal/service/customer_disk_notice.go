@@ -161,7 +161,7 @@ const (
 
 func overPlanMessage(line int64) diskWords {
 	return func(inst *domain.DatabaseInstance, _ float64) string {
-		wayOut := biggerPlanWayOut
+		wayOut := askDiskWayOut
 		if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
 			wayOut = largerDiskWayOut
 		}
@@ -263,13 +263,12 @@ func dataDiskMessage(inst *domain.DatabaseInstance, at float64) string {
 func diskMessage(inst *domain.DatabaseInstance, at float64) string {
 	if inst.DBType == domain.MySQL {
 		// The Free plan's disk is fixed, and a single host has neither a plan disk to move to nor one to grow.
-		wayOut := "You can also make the disk larger in Project settings, up to the largest your plan allows, " +
-			"or move to a bigger plan. "
+		wayOut := "You can also make the disk larger in Project settings, up to the largest your plan allows. "
 		switch {
 		case inst.DeploymentMode == domain.ModeDocker:
 			wayOut = ""
 		case inst.Tier == domain.Free:
-			wayOut = "You can also move to a bigger plan. "
+			wayOut = "You can also " + askDiskWayOut + ". "
 		}
 		return fmt.Sprintf(mysqlDiskMessage, at, wayOut)
 	}

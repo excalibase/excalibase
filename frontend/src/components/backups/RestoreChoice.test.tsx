@@ -120,7 +120,7 @@ describe('the choice of where to restore', () => {
     renderForm();
 
     const second = screen.getByRole('radio', { name: /A new project/ });
-    expect(second).toHaveAccessibleName(/Your plan allows 1 project and it is in use: restore into this project, delete one to free a slot, or move to a larger plan\./);
+    expect(second).toHaveAccessibleName(/Your plan allows 1 project and it is in use: restore into this project, delete one to free a slot, or write to support\./);
     expect(second).not.toHaveAccessibleName(/seems/);
     await userEvent.click(second);
     await userEvent.type(screen.getByLabelText(/New project name/i), 'copy');

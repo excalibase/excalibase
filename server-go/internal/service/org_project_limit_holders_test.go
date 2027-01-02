@@ -39,7 +39,7 @@ func TestLimitRefusalNamesTheProjectsHoldingTheSlots(t *testing.T) {
 	if !errors.As(err, &limit) {
 		t.Fatalf("Provision = %v, want *OrgProjectLimitError", err)
 	}
-	want := `Your plan allows 1 project and it is in use by "shop" (running); delete one to free a slot, or move to a larger plan`
+	want := `Your plan allows 1 project and it is in use by "shop" (running); delete one to free a slot, or write to support`
 	if err.Error() != want {
 		t.Fatalf("refusal = %q, want %q", err.Error(), want)
 	}
@@ -85,7 +85,7 @@ func errText(err error) string {
 // Several holders are listed with their own states; a long list is cut.
 func TestLimitSentenceListsHoldersAndCutsALongList(t *testing.T) {
 	two := (&OrgProjectLimitError{Limit: 2, Holders: []storage.SlotHolder{{Name: "shop", Status: "ACTIVE"}, {Name: "blog", Status: "PAUSED"}}}).Error()
-	if want := `Your plan allows 2 projects and they are in use by "shop" (running) and "blog" (paused); delete one to free a slot, or move to a larger plan`; two != want {
+	if want := `Your plan allows 2 projects and they are in use by "shop" (running) and "blog" (paused); delete one to free a slot, or write to support`; two != want {
 		t.Fatalf("two holders = %q, want %q", two, want)
 	}
 	var many []storage.SlotHolder
@@ -97,7 +97,7 @@ func TestLimitSentenceListsHoldersAndCutsALongList(t *testing.T) {
 		t.Fatalf("a long list must show 10 and count the rest: %q", long)
 	}
 	none := (&OrgProjectLimitError{Limit: 1}).Error()
-	if want := "Your plan allows 1 project and it is in use; delete one to free a slot, or move to a larger plan"; none != want {
+	if want := "Your plan allows 1 project and it is in use; delete one to free a slot, or write to support"; none != want {
 		t.Fatalf("no holders = %q, want %q", none, want)
 	}
 }
@@ -167,5 +167,24 @@ func TestRetryOfAFailedSingleHostProjectNeedsAFreeSlot(t *testing.T) {
 	}
 	if row := f.row(t); row.Status != rowFailed || host.built != 1 {
 		t.Fatalf("a refused retry must leave the project FAILED and build nothing: %s, built %d", row.Status, host.built)
+	}
+}
+
+// The replica limit names support, not a plan nobody can choose (EXC-1640).
+func TestTheReplicaLimitNamesAWayOutThatExists(t *testing.T) {
+	for limit, want := range map[int]string{
+		0: "Your plan does not include read replicas; write to support if you need one",
+		1: "Your plan allows 1 read replica for this database and it is in use; delete one to free a slot, or write to support",
+	} {
+		if got := (&ReplicaLimitError{Limit: limit}).Error(); got != want {
+			t.Errorf("limit %d: %q, want %q", limit, got, want)
+		}
+	}
+}
+
+// A held backup that does not fit is not something freeing space or a plan choice can end (EXC-1640).
+func TestAHeldBackupWithoutRoomNamesSupport(t *testing.T) {
+	if !strings.HasSuffix(heldRestoreNoSpaceReason, "nothing else was changed; write to support") {
+		t.Errorf("reason = %q", heldRestoreNoSpaceReason)
 	}
 }

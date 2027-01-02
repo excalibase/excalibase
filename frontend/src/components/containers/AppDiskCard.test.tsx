@@ -122,7 +122,7 @@ describe('AppDiskCard', () => {
     const warning = await screen.findByTestId('disk-over-plan');
     expect(warning).toHaveTextContent(/next deploy/i);
     expect(warning).toHaveTextContent('1Gi');
-    expect(warning).toHaveTextContent(/stopped/i);
+    expect(warning).toHaveTextContent('the container is stopped and what is on the disk is kept. Write to support.');
   });
 
   test('grows the disk to a size in Mi', async () => {

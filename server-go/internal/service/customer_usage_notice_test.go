@@ -98,7 +98,7 @@ func TestCPUMailWaitsFifteenMinutesAfterTheAlertIsRaised(t *testing.T) {
 	if msg.Subject != `Your database "Shop" has used over 90% of its CPU for 15 minutes` || msg.Tags["kind"] != "database-cpu" {
 		t.Fatalf("subject %q tags %v", msg.Subject, msg.Tags)
 	}
-	for _, want := range []string{"slow queries", "bigger size", "97%"} {
+	for _, want := range []string{"slow queries", "write to support for a bigger size", "97%"} {
 		if !strings.Contains(msg.TextBody, want) {
 			t.Errorf("body lacks %q:\n%s", want, msg.TextBody)
 		}
@@ -354,4 +354,4 @@ func TestSampleAllRaisesTheMemoryRestartAlert(t *testing.T) {
 }
 
 const memoryRestartWords = "Your database ran out of memory and restarted; your data is kept. " +
-	"Run fewer connections or heavy queries at once, or move to a bigger size"
+	"Run fewer connections or heavy queries at once, or write to support for a bigger size"

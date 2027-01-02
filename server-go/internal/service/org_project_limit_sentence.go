@@ -27,7 +27,7 @@ func limitSentence(limit int, holders []storage.SlotHolder) string {
 	if len(holders) > 0 {
 		sentence += " by " + holderList(holders)
 	}
-	return sentence + "; delete one to free a slot, or move to a larger plan"
+	return sentence + "; delete one to free a slot, or write to support"
 }
 
 // holderList names the holders, "a" (state) and "b" (state), cut after maxNamedHolders.

@@ -555,7 +555,7 @@ func TestStaffHandOver_APlanWithNoFreeSlot(t *testing.T) {
 		if res.Code != http.StatusConflict {
 			t.Fatalf("%d %s", res.Code, res.Body.String())
 		}
-		for _, want := range []string{"plan allows 1 project", "reports", "delete one", "larger plan"} {
+		for _, want := range []string{"plan allows 1 project", "reports", "delete one", "write to support"} {
 			if !strings.Contains(res.Body.String(), want) {
 				t.Fatalf("the answer does not say %q: %s", want, res.Body.String())
 			}

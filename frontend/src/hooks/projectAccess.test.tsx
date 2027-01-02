@@ -189,4 +189,22 @@ describe('EXC-1562: everybody else as today', () => {
     await waitFor(() => expect(result.current.reason).toMatch(/You are a Viewer/));
     expect(offered).not.toContain('p2');
   });
+
+  test.each([['answers', VIEWER], ['fails', undefined]])('the next person on the same tab is not offered the rights of the one before, when the read %s', async (_name, body) => {
+    plane.routes[RIGHTS] = DEVELOPER;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = () => renderHook(() => useProjectGate('p1', 'developer', 'x'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+    const first = open();
+    await waitFor(() => expect(first.result.current.allowed).toBe(true));
+    first.unmount();
+    useAuthStore.getState().setAuth({ id: 'u2', username: 'next', email: 'n@x.test', role: 'user' });
+    const usual = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation((url: string) => (url === RIGHTS ? (body ? Promise.resolve({ data: body }) : Promise.reject(new Error('x'))) as never : usual(url)));
+    const next = open();
+    expect(next.result.current.allowed).toBe(false);
+    await waitFor(() => expect(next.result.current.reason).toMatch(/You are a Viewer/));
+    await client.invalidateQueries({ queryKey: ['project-rights', 'p1'] });
+    await settle();
+    expect(next.result.current.allowed).toBe(false);
+  });
 });

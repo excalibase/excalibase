@@ -6,7 +6,7 @@
 #     realtime, backups (floci S3), maintenance, deletion protection, scopes,
 #     security headers, IDOR/SSRF/rate-limit guards
 #   - End-user (JWT minted by auth): GraphQL queries + mutations + subscriptions,
-#     GraphQL REST surface + REST realtime SSE, NoSQL search, RLS enforcement,
+#     GraphQL REST surface + REST realtime SSE, RLS enforcement,
 #     cross-project replay rejection
 #   - Cross-service: vault PKI consistency, JWT projectId binding, watcher CDC
 #     pod deployment, NATS reachability

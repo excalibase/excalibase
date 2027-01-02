@@ -105,7 +105,7 @@ describe('app Settings tab', () => {
 
   test('resources show the plan size and say larger sizes are not offered', async () => {
     renderApp('settings');
-    expect(await screen.findByText(/Larger sizes are not offered yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/Larger sizes are not offered yet\. If this one is too small, write to support\./)).toBeInTheDocument();
   });
 
   test('Delete stays disabled until the app name is typed, then deletes and closes the panel', async () => {

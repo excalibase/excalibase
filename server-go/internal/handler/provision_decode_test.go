@@ -88,7 +88,7 @@ func TestProvision_RefusesATierThatIsNotTheOrganisationsPlan(t *testing.T) {
 	r := provisionRouter(t, store)
 	w := doRequest(r, "POST", testProvisionPath,
 		`{"projectName":"a","orgId":"org1","databaseType":"POSTGRESQL","postgresVersion":"17","tier":"ENTERPRISE"}`)
-	want := "a project's plan comes from its organization (FREE); change the organization's plan instead"
+	want := "a project's plan comes from its organization (FREE); leave the tier out, or write to support for another plan"
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("status %d body=%s", w.Code, w.Body.String())
 	}

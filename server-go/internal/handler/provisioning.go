@@ -712,7 +712,6 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 	info.OrgID = inst.OrgID
 	info.OrgSlug = org.Slug
 	info.OrgName = org.Name
-	info.RealtimeAutoEnable = true // v1: hardcoded; per-project override is a future column on instances
 
 	writeJSON(w, info)
 }

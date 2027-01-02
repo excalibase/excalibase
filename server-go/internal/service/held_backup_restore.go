@@ -37,7 +37,7 @@ const (
 	openStoreFormat         = "open the backup store: %w"
 
 	// heldRestoreNoSpaceReason is the failure a customer can act on: the database's volume has no room for the backup.
-	heldRestoreNoSpaceReason = "the database volume has not enough free space to load this backup, so the new database was removed and nothing else was changed; free space or use a larger plan and try again"
+	heldRestoreNoSpaceReason = "the database volume has not enough free space to load this backup, so the new database was removed and nothing else was changed; write to support"
 	// heldRestoreFailedReason is all the customer is told of a failed load; the cause is in the log.
 	heldRestoreFailedReason = "the held backup could not be loaded into the new database, so the new database was removed and nothing else was changed"
 )

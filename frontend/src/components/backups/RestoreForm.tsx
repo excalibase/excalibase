@@ -102,7 +102,7 @@ const NEW_PROJECT_HINT = 'No downtime. A new project with its own database, coun
 function newProjectRoom({ full, limit }: ProjectRoom): string {
   if (!full) return 'Needs a free project on your plan.';
   const allows = limit === 1 ? '1 project and it is' : `${limit} projects and they are`;
-  return `Your plan allows ${allows} in use: restore into this project, delete one to free a slot, or move to a larger plan.`;
+  return `Your plan allows ${allows} in use: restore into this project, delete one to free a slot, or write to support.`;
 }
 
 interface ModeChoiceProps {

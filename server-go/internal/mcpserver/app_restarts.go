@@ -30,7 +30,7 @@ func restartNote(app appView) string {
 	}
 	switch restarts.LastReason {
 	case "OOMKilled":
-		note += ": it ran out of its memory limit and was killed. Lower its memory use, or move the project to a plan with more memory."
+		note += ": it ran out of its memory limit and was killed. Lower its memory use, or write to support."
 	case "Error":
 		note += ": the app exited on its own. get_logs source app shows what it printed before it stopped."
 	default:

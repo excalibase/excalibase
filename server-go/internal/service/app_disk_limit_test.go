@@ -99,6 +99,9 @@ func TestDeployApp_StopsAnAppWhoseDiskHoldsMoreThanThePlan(t *testing.T) {
 			t.Errorf("reason %q does not name %q", got.FailureReason, part)
 		}
 	}
+	if want := "; the app was stopped. What is on the disk is kept. Write to support"; !strings.HasSuffix(got.FailureReason, want) || !strings.Contains(got.FailureReason, "holds more than the plan allows") {
+		t.Errorf("reason = %q", got.FailureReason)
+	}
 	if status := deploys.appStatusOf(app.ID); status != apphost.StatusStopped {
 		t.Errorf("app status = %q, want STOPPED", status)
 	}

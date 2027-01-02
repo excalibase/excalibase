@@ -62,7 +62,7 @@ function DocumentWayOut() {
     <span className="basis-full pl-7 text-text-secondary">
       Adding and changing data is refused until there is room again; reading, exporting, deleting documents and dropping
       collections still work, findOneAndDelete does not. Drop a collection you no longer need (Documents page or MongoDB
-      client) to get space back, make the disk larger on a paid plan, up to the largest it allows, or move to a plan with a bigger disk. After one opening,
+      client) to get space back, or make the disk larger in Settings if your plan allows a larger one. After one opening,
       deletes reopen it only if your data takes less room than last time. Dropping collections or a bigger disk always works,
       or write to support. Writes come back by themselves, up to 10 minutes after a drop.
     </span>
@@ -74,7 +74,7 @@ function MySQLWayOut() {
   return (
     <span className="basis-full pl-7 text-text-secondary">
       Adding and changing data is refused until there is room again; reading and exporting still work. Drop or empty (TRUNCATE TABLE)
-      whole tables you no longer need, or move to a bigger disk. Your MySQL client works as it is, with no setting to change.
+      whole tables you no longer need, or make the disk larger in Settings if your plan allows a larger one, or write to support. Your MySQL client works as it is, with no setting to change.
       Dropping and emptying are both refused for a table that other tables refer to. DELETE works too, but gives no disk space back. MySQL keeps the
       room inside the table for new rows, so deleting rows may not be enough. A very large DELETE first needs more disk. OPTIMIZE
       TABLE cannot be run while it is read-only. If a table has a

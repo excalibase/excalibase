@@ -71,7 +71,7 @@ function DiskUsage({ status }: { readonly status: AppDiskStatus }) {
         >
           This disk is larger than the plan allows ({formatDiskBytes(status.planMaxBytes)}). The
           next deploy or resume makes it that size if its data fits; if not, the container is
-          stopped until space is freed on the disk or the organization moves to a larger plan.
+          stopped and what is on the disk is kept. Write to support.
         </p>
       )}
     </div>

@@ -49,10 +49,12 @@ function withRights(role: string | null, rights: ProjectRights | undefined): str
 
 // A project being deleted or restored answers 409, and a failed read says nothing: then the org role alone counts. Such a
 // read is an empty answer and not an error: an error is asked again by every part that opens, and the page would
-// fall back to loading each time. A later read that fails without a refusal keeps what the server said before.
+// fall back to loading each time. A later read that fails without a refusal keeps what the server said before. The
+// answer is kept for each person: whoever signs in next on the same tab is never offered the rights of the one before.
 function useProjectRights(projectId: string, enabled: boolean) {
   const client = useQueryClient();
-  const queryKey = ['project-rights', projectId];
+  const userId = useAuthStore((s) => s.user?.id);
+  const queryKey = ['project-rights', projectId, userId];
   return useQuery({
     queryKey,
     queryFn: () => readRights(projectId, client.getQueryData<ProjectRights>(queryKey)),

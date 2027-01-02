@@ -15,7 +15,8 @@ export const DOCS_URL = 'https://excalibase.io/docs';
 // Docs the palette can open; each is a page of the public documentation.
 export const DOCS_LINKS: { key: string; label: string; to: string }[] = [
   { key: 'docs-home', label: 'Documentation', to: DOCS_URL },
-  { key: 'docs-api', label: 'Documentation: GraphQL and REST API', to: `${DOCS_URL}/api` },
+  { key: 'docs-api', label: 'Documentation: GraphQL API', to: `${DOCS_URL}/graphql` },
+  { key: 'docs-rest', label: 'Documentation: REST API', to: `${DOCS_URL}/rest` },
   { key: 'docs-auth', label: 'Documentation: Authentication', to: `${DOCS_URL}/auth` },
 ];
 
