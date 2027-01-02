@@ -18,10 +18,10 @@ func bootInstanceStore(t *testing.T) storage.InstanceStore {
 	return store
 }
 
-// The finding: the production builder never called SetProjectDBFn, so a
-// deploy declaring a table applied nothing and schema/apply answered 503.
+// The finding: the production builder never wired the resolver, so a
+// deploy saved no schedule.
 func TestBuildFunctionHandler_WiresTheProjectDatabaseResolver(t *testing.T) {
-	cfg := config.AppConfig{StoragePath: t.TempDir(), ProvisionerMode: "docker", AutoMigrate: true}
+	cfg := config.AppConfig{StoragePath: t.TempDir(), ProvisionerMode: "docker"}
 	store := bootInstanceStore(t)
 	opener := projectdb.NewOpener(store, bootVault{}, projectdb.Overrides{}, projectdb.PoolLimits{})
 	defer opener.Close()
@@ -30,9 +30,6 @@ func TestBuildFunctionHandler_WiresTheProjectDatabaseResolver(t *testing.T) {
 
 	if !h.HasProjectDB() {
 		t.Fatal("the production function handler has no project database resolver")
-	}
-	if !h.AutoMigrates() {
-		t.Error("EXCALIBASE_AUTO_MIGRATE defaults on; the handler must be told so")
 	}
 }
 

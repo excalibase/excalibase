@@ -114,23 +114,12 @@ type FunctionHandler struct {
 	// the only tenant gate). Auth service hardcodes "excalibase".
 	expectedJWTIssuer string
 
-	// projectDBFn resolves a *sql.DB for the given projectID — used by the
-	// schema migrator on deploy. Pluggable so tests can inject a testcontainer
-	// DB. nil disables schema migration entirely (deploys still succeed,
-	// schema is stored but never applied).
-	projectDBFn func(ctx context.Context, projectID string) (*sql.DB, error)
-
 	// schedulerDBFn resolves the pool the cron sync writes the excalibase
 	// schema's bookkeeping with: a login no customer SQL runs as (EXC-623).
 	schedulerDBFn func(ctx context.Context, projectID string) (*sql.DB, error)
 	// dueNotify wakes the due-work row of a project's scheduled functions
 	// when the platform adds to them (EXC-424); nil leaves them to the sweep.
 	dueNotify DueNotifier
-
-	// autoMigrate gates whether ApplySchema runs at deploy time. Default
-	// true; flip to false (EXCALIBASE_AUTO_MIGRATE=false) to defer migration
-	// to an explicit POST /api/projects/{projectId}/schema/apply call.
-	autoMigrate bool
 
 	// egressStore holds each project's outbound allowlist; egressDefaults is
 	// the operator-level list merged into every project (EXC-348). nil store
@@ -248,12 +237,8 @@ func NewFunctionHandler(
 		limiters:      make(map[string]*tokenBucket),
 		rateBurst:     100,
 		ratePerSecond: 100,
-		// Auto-migrate defaults to true so deploys are atomic. The operator
-		// switch lives in the configuration; main passes it with
-		// SetAutoMigrate.
-		autoMigrate: true,
-		runtimeWait: defaultRuntimeWait(),
-		sandbox:     &sandboxGate{ttl: sandboxCheckTTL},
+		runtimeWait:   defaultRuntimeWait(),
+		sandbox:       &sandboxGate{ttl: sandboxCheckTTL},
 	}
 	// Backwards-compat: if a single shared client is supplied, use it for all
 	// projects until k8sClient is set.
@@ -285,13 +270,6 @@ func (h *FunctionHandler) SetVault(v vaultclient.VaultClient) {
 	h.verifyKeys = newVerifierKeys(v, verifierKeysTTL, verifierKeysRetryGap, time.Now)
 }
 
-// SetProjectDBFn registers a resolver that returns a *sql.DB for the given
-// projectID. The schema migrator uses this to apply user-declared schemas at
-// deploy time. nil disables migration entirely.
-func (h *FunctionHandler) SetProjectDBFn(fn func(ctx context.Context, projectID string) (*sql.DB, error)) {
-	h.projectDBFn = fn
-}
-
 // SetSchedulerDBFn registers the resolver for the scheduler's own login,
 // which the deploy-time cron sync writes excalibase.excalibase_cron_jobs as.
 func (h *FunctionHandler) SetSchedulerDBFn(fn func(ctx context.Context, projectID string) (*sql.DB, error)) {
@@ -303,23 +281,10 @@ func (h *FunctionHandler) SetDueNotifier(fn DueNotifier) {
 	h.dueNotify = fn
 }
 
-// HasProjectDB reports whether both project-database resolvers are wired.
-// Boot checks it: without them, deploy-time schema application and cron sync
-// are silently skipped and schema/apply answers 503.
+// HasProjectDB reports whether the project-database resolver of the cron sync
+// is wired. Boot checks it: without it a deploy saves no schedule, in silence.
 func (h *FunctionHandler) HasProjectDB() bool {
-	return h.projectDBFn != nil && h.schedulerDBFn != nil
-}
-
-// AutoMigrates reports whether a deploy applies the bundle's declared
-// schema to the project database.
-func (h *FunctionHandler) AutoMigrates() bool {
-	return h.autoMigrate
-}
-
-// SetAutoMigrate toggles schema-application-on-deploy. Default true.
-// Tests use this to disable migration when running without a project DB.
-func (h *FunctionHandler) SetAutoMigrate(enabled bool) {
-	h.autoMigrate = enabled
+	return h.schedulerDBFn != nil
 }
 
 // SetRuntimeURLFn overrides cluster DNS URL resolution. Used by integration
@@ -621,13 +586,6 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !h.acceptCronJobs(w, projectID, &fn) {
 		return
 	}
-	// Extract user-declared schema (if any) and apply it before deploying
-	// the function bundle. If migration fails we roll back the store record
-	// so the deploy is atomic.
-	if !h.applyExtractedSchema(w, r, projectID, code, &fn) {
-		return
-	}
-
 	// Phase 8.5: sync the bundle's cron registry to excalibase.excalibase_cron_jobs
 	// in a transaction that we hold open across the runtime deploy. On
 	// deploy failure we rollback so the table never drifts ahead of the
@@ -666,89 +624,14 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, http.StatusCreated, deployedFunction(fn, replaces))
 }
 
-// applyExtractedSchema extracts the user-declared schema from the bundled code,
-// persists it on the function record, and (when auto-migrate is on) applies it
-// to the project DB. On migration failure it writes an HTTP error (the record is
-// not stored yet). Returns false when the caller should stop (an error
-// response has already been written); true when the deploy may continue.
-// Schema extraction is a no-op for bundles that don't call defineSchema.
-func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Request, projectID, code string, fn *edgefn.Function) bool {
-	schema, found, sErr := edgefn.ExtractSchema(code)
-	if sErr != nil {
-		log.Printf("WARN: schema extraction failed for %s/%s: %v", projectID, fn.ID, sErr)
-		return true
-	}
-	if !found {
-		return true
-	}
-	if raw, mErr := json.Marshal(schema); mErr == nil {
-		fn.SchemaJSON = raw // stored with the record once the runtime accepts the deploy
-	}
-	if !h.autoMigrate || h.projectDBFn == nil {
-		return true
-	}
-	db, dbErr := h.projectDBFn(r.Context(), projectID)
-	if dbErr != nil {
-		if errors.Is(dbErr, domain.ErrNoDatabase) {
-			// The function declares tables, and there is no database to hold them.
-			httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
-			return false
-		}
-		if errors.Is(dbErr, domain.ErrPostgresOnly) {
-			httpError(w, "declared schemas are not available for MySQL projects yet", http.StatusConflict)
-			return false
-		}
-		writePublicError(w, dbErr, outsideFailed(w))
-		return false
-	}
-	if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-		httpSQLFailure(w, "schema migration failed", err, http.StatusUnprocessableEntity)
-		return false
-	}
-	return true
-}
+// msgNoDeclaredTables answers who still asks for a function's declared tables.
+const msgNoDeclaredTables = "functions no longer create tables from defineSchema; create them in the SQL editor " +
+	"or with a migration. Tables you already have are unchanged"
 
-// ApplySchemaFromStore applies the stored SchemaJSON for every function in
-// the project. Wired at POST /api/projects/{projectId}/schema/apply for
-// deployments running with EXCALIBASE_AUTO_MIGRATE=false. Idempotent — the
-// migrator only adds tables/indexes/columns, never drops them.
-func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	if err := edgefn.ValidateProjectID(projectID); err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if h.projectDBFn == nil {
-		httpError(w, "schema apply not configured (no project db resolver)", http.StatusServiceUnavailable)
-		return
-	}
-	fns, err := h.store.List(projectID)
-	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-	db, err := h.projectDBFn(r.Context(), projectID)
-	if err != nil {
-		writePublicError(w, err, outsideFailed(w))
-		return
-	}
-	applied := 0
-	for _, fn := range fns {
-		if len(fn.SchemaJSON) == 0 {
-			continue
-		}
-		var schema edgefn.Schema
-		if err := json.Unmarshal(fn.SchemaJSON, &schema); err != nil {
-			log.Printf("WARN: parse schema for %s/%s: %v", projectID, fn.ID, err)
-			continue
-		}
-		if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-			httpSQLFailure(w, "apply schema for "+fn.ID, err, http.StatusUnprocessableEntity)
-			return
-		}
-		applied++
-	}
-	writeJSON(w, map[string]any{"status": "applied", "functions": applied})
+// ApplySchemaFromStore answers the route that once applied the tables functions declared (EXC-1556). The route stays
+// for its action: a saved access policy that names an action which is gone would no longer be valid.
+func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, _ *http.Request) {
+	httpError(w, msgNoDeclaredTables, http.StatusGone)
 }
 
 // Get returns a single function (with all its files).

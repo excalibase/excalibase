@@ -28,6 +28,9 @@ func cronSyncFailure(err error) (string, int) {
 	if errors.Is(err, domain.ErrPostgresOnly) {
 		return "scheduled functions are not available for MySQL projects yet", http.StatusConflict
 	}
+	if errors.Is(err, domain.ErrNoDatabase) {
+		return "scheduled functions need a database, and this project has none", http.StatusConflict
+	}
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "55P03" {
 		return "another deploy of this project's functions is in progress; try again in a moment", http.StatusConflict

@@ -41,8 +41,8 @@ type Deps struct {
 	SchedulerInvoker bool
 	// SchedulerProjects lists the projects whose databases may be swept.
 	SchedulerProjects bool
-	// ProjectDB opens a project's own database — the schema migrator, the
-	// cron sync and the scheduler sweep all need it.
+	// ProjectDB opens a project's own database — the cron sync and the
+	// scheduler sweep both need it.
 	ProjectDB bool
 	// CronLeader elects the single replica that enqueues cron jobs.
 	CronLeader bool
@@ -76,9 +76,6 @@ func table(deps Deps) map[string][]Dependency {
 			{Name: "due-work store", Wired: deps.DueWorkStore},
 			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
 			{Name: "project list", Wired: deps.SchedulerProjects},
-			{Name: depProjectDB, Wired: deps.ProjectDB},
-		},
-		"EXCALIBASE_AUTO_MIGRATE": {
 			{Name: depProjectDB, Wired: deps.ProjectDB},
 		},
 		"EXCALIBASE_AUTOPAUSE_ENABLED": {

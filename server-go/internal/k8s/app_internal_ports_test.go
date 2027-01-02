@@ -35,7 +35,7 @@ func TestRenderAppInternalPortsAreNamedContainerPorts(t *testing.T) {
 func TestRenderAppInternalPortsAreServicePortsUnderTheirOwnNumber(t *testing.T) {
 	service := mustRender(t, appWithInternalPorts(6379), newResolver()).Service
 	want := []corev1.ServicePort{
-		{Name: "http", Port: 80, TargetPort: intstr.FromInt(8080), Protocol: corev1.ProtocolTCP},
+		{Name: "http", Port: 80, TargetPort: intstr.FromString("http"), Protocol: corev1.ProtocolTCP},
 		{Name: "internal-1", Port: 6379, TargetPort: intstr.FromInt(6379), Protocol: corev1.ProtocolTCP},
 	}
 	if !reflect.DeepEqual(service.Spec.Ports, want) {
@@ -55,15 +55,24 @@ func TestRenderAppInternalPortsNeverReachTheEdge(t *testing.T) {
 		}
 	}
 	spec := privateNetworkSpec(t, workload.IngressPolicy)
+	for _, port := range edgeFencePorts(spec) {
+		if port != "http" && port != "8080" {
+			t.Errorf("the edge fence admits port %s", port)
+		}
+	}
+}
+
+// edgeFencePorts lists every port that any ingress rule of the policy admits.
+func edgeFencePorts(spec ciliumPolicySpec) []string {
+	var admitted []string
 	for _, rule := range spec.Ingress {
 		for _, ports := range rule.ToPorts {
 			for _, port := range ports.Ports {
-				if port.Port != "8080" {
-					t.Errorf("the edge fence admits port %s", port.Port)
-				}
+				admitted = append(admitted, port.Port)
 			}
 		}
 	}
+	return admitted
 }
 
 func TestAppPrivateNetworkPolicyAdmitsEveryInternalPortName(t *testing.T) {

@@ -185,12 +185,6 @@ type Function struct {
 	// `omitempty` keeps v1 records (and freshly created v2 records before
 	// the runtime callback fires) clean on the wire.
 	ExportMetadata json.RawMessage `json:"exportMetadata,omitempty"`
-	// SchemaJSON — opaque JSON object emitted by the @excalibase/server lib
-	// when the user's bundle calls `defineSchema(...)`. Captured by the
-	// bundler via the globalThis.__excalibase_schema side-channel and stored
-	// on the Function so the migrator can apply it on deploy. Empty/nil on
-	// bundles that do not declare a schema.
-	SchemaJSON json.RawMessage `json:"schemaJson,omitempty"`
 	// Kind — Phase 7 marker for httpAction / httpRouter exports. Empty for
 	// the v1 Fetch handler shape AND for the v2 query/mutation/action
 	// shapes (those discriminate via RuntimeShape + the worker-side scan
@@ -554,8 +548,8 @@ var esmExportDefaultExprPattern = regexp.MustCompile(`(?m)^\s*export\s+default\s
 var esmExportNamedPattern = regexp.MustCompile(`(?ms)^\s*export\s*\{[^}]*\}\s*;?\s*$`)
 
 // stripESMForGoja converts an ESM bundle into an ES5-eval-safe form so
-// goja can scan it for globalThis side channels (`__excalibase_crons`,
-// `__excalibase_schema`). Returns a string with import/export declarations
+// goja can scan it for the globalThis side channel `__excalibase_crons`.
+// Returns a string with import/export declarations
 // removed; the rest of the bundle (var decls, object literals, globalThis
 // assignments) is left verbatim.
 func stripESMForGoja(bundled string) string {
@@ -569,8 +563,7 @@ func stripESMForGoja(bundled string) string {
 }
 
 // extractCronJobs pulls the `globalThis.__excalibase_crons` value out of
-// the bundled JS by evaluating it in an isolated goja VM (same pattern
-// as ExtractSchema). Returns (nil, nil) when no registry was published,
+// the bundled JS by evaluating it in an isolated goja VM. Returns (nil, nil) when no registry was published,
 // so callers can treat a missing crons slot as "no crons configured".
 //
 // Goja is used (rather than a regex over the bundled source) because the

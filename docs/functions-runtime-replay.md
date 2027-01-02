@@ -35,8 +35,7 @@ existing ones. A warm runtime seen for the first time is left alone.
 ## What is replayed
 
 Exactly what the first deploy sent: each function is re-bundled from its stored
-source together with the project's `_shared/` modules, the schema preamble is
-re-attached for functions that call `defineSchema`, and the environment is
+source together with the project's `_shared/` modules, and the environment is
 rebuilt from the platform builtins plus the project's secrets. Secret-triggered
 redeploys use the same code path, so the three deploy flows ship identical
 bundles.

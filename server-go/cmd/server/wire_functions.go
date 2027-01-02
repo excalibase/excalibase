@@ -174,14 +174,11 @@ func buildFunctionHandler(
 	fnHandler.SetVault(vc)
 	fnHandler.SetRevokedKeys(revokedKeyList(cfg, sqlStore))
 	fnHandler.SetFeatures(cfg.Features())
-	// Without this resolver a deploy stores the declared schema and never
-	// applies it, and schema/apply answers 503 — the platform's own way of
-	// opening a project database is the one wired here.
+	// Without this resolver a deploy saves no schedule — the platform's own
+	// way of opening a project database is the one wired here.
 	if projectDB != nil {
-		fnHandler.SetProjectDBFn(projectDB.Open)
 		fnHandler.SetSchedulerDBFn(projectDB.OpenScheduler)
 	}
-	fnHandler.SetAutoMigrate(cfg.AutoMigrate)
 	// EXC-11: end-user tokens must name this project in their aud claim.
 	fnHandler.SetAudienceRequirement(cfg.JWTRequireAud, cfg.JWTAudPrefix)
 	wireFunctionEgress(cfg, sqlStore, fnHandler)

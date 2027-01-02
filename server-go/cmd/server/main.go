@@ -168,8 +168,8 @@ func runServer(cfg config.AppConfig) {
 	startSingleHostReconcile(singleHostApps)
 	startEgressLimitWatcher(cfg, singleHostApps)
 
-	// One way to reach a tenant database, shared by the schema migrator,
-	// the cron sync and the scheduler sweep.
+	// One way to reach a tenant database, shared by the cron sync
+	// and the scheduler sweep.
 	projectDB := projectdb.NewOpener(store, vc, projectdb.OverridesFromEnv(), projectdb.PoolLimits{
 		MaxOpenConns:     cfg.ProjectDBMaxOpenConns,
 		MaxPools:         cfg.ProjectDBMaxPools,
