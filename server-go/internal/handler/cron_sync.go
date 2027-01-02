@@ -35,7 +35,7 @@ func (h *FunctionHandler) beginCronSync(
 	cronJobs json.RawMessage,
 ) (*sql.Tx, func() error, error) {
 	noop := func() error { return nil }
-	// No project DB wired (tests + EXCALIBASE_AUTO_MIGRATE=false) — skip
+	// No project DB wired (tests) — skip
 	// the sync but stay on the same code path so a redeploy that drops
 	// crons doesn't accidentally leave a stale row table behind in
 	// environments that do have a DB.
@@ -43,8 +43,8 @@ func (h *FunctionHandler) beginCronSync(
 		return nil, noop, nil
 	}
 	db, err := h.schedulerDBFn(ctx, projectID)
-	if errors.Is(err, domain.ErrPostgresOnly) && !declaresCronJobs(cronJobs) {
-		// A MySQL project has no cron tables, and this function adds none.
+	if (errors.Is(err, domain.ErrPostgresOnly) || errors.Is(err, domain.ErrNoDatabase)) && !declaresCronJobs(cronJobs) {
+		// A MySQL project and one without a database have no cron tables, and this function adds none.
 		return nil, noop, nil
 	}
 	if err != nil {

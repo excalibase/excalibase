@@ -10,7 +10,7 @@ import (
 
 // The boot check must ask the function handler whether it can open a project
 // database, not whether an opener exists somewhere in main: a handler built
-// without SetProjectDBFn applies no schema and syncs no cron, whatever main holds.
+// without SetSchedulerDBFn syncs no cron, whatever main holds.
 func TestFeatureWiringDeps_ProjectDBComesFromTheFunctionHandler(t *testing.T) {
 	store := bootInstanceStore(t)
 	opener := projectdb.NewOpener(store, bootVault{}, projectdb.Overrides{}, projectdb.PoolLimits{})

@@ -107,13 +107,9 @@ func buildPhase8Router(t *testing.T, db *sql.DB) (*chi.Mux, *edgefn.FunctionStor
 		"proj_cron0001": {ProjectID: "proj_cron0001", OrgID: "default"},
 	}}
 	h := NewFunctionHandler(store, secrets, client, instStore, nil, "https://api.cron.test")
-	h.SetProjectDBFn(func(_ context.Context, _ string) (*sql.DB, error) {
-		return db, nil
-	})
 	h.SetSchedulerDBFn(func(_ context.Context, _ string) (*sql.DB, error) {
 		return db, nil
 	})
-	h.SetAutoMigrate(true)
 
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/functions", func(r chi.Router) {
@@ -366,8 +362,7 @@ func TestDeploy_CronSyncRollsBackOnDeployFailure(t *testing.T) {
 		"proj_cron0001": {ProjectID: "proj_cron0001", OrgID: "default"},
 	}}
 	h := NewFunctionHandler(store, secrets, client, instStore, nil, "https://api.cron.test")
-	h.SetProjectDBFn(func(_ context.Context, _ string) (*sql.DB, error) { return db, nil })
-	h.SetAutoMigrate(true)
+	h.SetSchedulerDBFn(func(_ context.Context, _ string) (*sql.DB, error) { return db, nil })
 
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/functions", func(r chi.Router) {

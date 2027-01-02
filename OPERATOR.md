@@ -1552,7 +1552,7 @@ and incident response, but a project-bound PAT still confines them.
 | `POST/PATCH/DELETE /api/schema/{id}/*` (DDL, `/query`, row writes) | Developer | |
 | `GET /api/projects/{id}/functions`, `/{fnId}`, `/{fnId}/logs`, `/_metadata`, `/runtime/status` | Viewer | |
 | `POST /api/projects/{id}/functions`, `/{fnId}/invoke`, `DELETE /{fnId}`, `/secrets`, `/egress` | Developer | deploy, invoke, secrets, outbound allowlist |
-| `POST /api/projects/{id}/schema/apply` | Developer | |
+| `POST /api/projects/{id}/schema/apply` | Developer | answers `410`: functions no longer create tables |
 | `GET/PUT /api/projects/{id}/cors` | Developer | browser-origin allowlist the data plane enforces |
 | `/api/projects/{id}/info`, `/realtime/*`, `/storage/*`, `GET /api/alerts/project/{id}` | Viewer | |
 | `/api/projects/{id}/auth-settings` | Developer (Admin writes) | `requireEmailVerification` + `siteUrl`; also `redirectUrls` + `allowNewUsers`; also `emailOtpEnabled`; also `guestSignInEnabled` + `guestCaptchaSecretSet`; also `mfaEnabled` (read-only here) |
@@ -1954,8 +1954,8 @@ administers or granted membership in is a customer too. `excalibase_app`,
 `excalibase_runtime` and `excalibase_reader` are customers for schema rights,
 because customers hold their passwords. `excalibase` is the superuser's,
 and registration rebuilds it if anything in it is not (section 6.9).
-The `nosql` schema is not platform-managed: the function deploy still creates it
-as `excalibase_app` (`edgefn/migrator.go`), so it is the customer's.
+The `nosql` schema is not platform-managed: function deploys once created it as
+`excalibase_app` and no longer touch it, so it is the customer's.
 
 **Drift is repaired, and customer objects are never adopted.** Every reconcile
 pass (10 minutes, leading replica, ACTIVE Postgres projects) probes each project

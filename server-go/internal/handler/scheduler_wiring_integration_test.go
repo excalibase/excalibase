@@ -128,8 +128,7 @@ func wiringOpener(t *testing.T, logins map[string]map[string]string, status stri
 }
 
 // deployHandler wires a handler the way the production builder does: the
-// project-database resolver comes from the opener, auto-migrate is on, and
-// the runtime is the supplied fake.
+// project-database resolver comes from the opener, and the runtime is the supplied fake.
 func deployHandler(t *testing.T, opener *projectdb.Opener, runtimeURL, status string) *FunctionHandler {
 	t.Helper()
 	instances := &e2eInstanceStore{insts: map[string]*domain.DatabaseInstance{
@@ -138,9 +137,7 @@ func deployHandler(t *testing.T, opener *projectdb.Opener, runtimeURL, status st
 	store := edgefn.NewFunctionStore(t.TempDir())
 	client := edgefn.NewRuntimeClient(runtimeURL, "runtime-shared")
 	h := NewFunctionHandler(store, nil, client, instances, nil, "")
-	h.SetProjectDBFn(opener.Open)
 	h.SetSchedulerDBFn(opener.OpenScheduler)
-	h.SetAutoMigrate(true)
 	return h
 }
 
@@ -156,10 +153,9 @@ func deployModule(t *testing.T, h *FunctionHandler, projectID, moduleName string
 	}
 }
 
-// With the resolvers wired, a deploy that declares a table creates it and
-// the cron sync reaches the project's reserved schema. Both were skipped in
-// silence while the production builder left the resolver nil.
-func TestDeploy_AppliesSchemaAndSyncsCronsThroughTheOpener(t *testing.T) {
+// With the resolver wired, a deploy's cron sync reaches the project's
+// reserved schema; a table the bundle declares is not made (EXC-1556).
+func TestDeploy_SyncsCronsThroughTheOpenerAndMakesNoTable(t *testing.T) {
 	db, creds := startProjectPG(t)
 	opener := wiringOpener(t, creds, "ACTIVE")
 
@@ -193,18 +189,17 @@ export default defineSchema({
 		t.Fatalf("deploy: got %d, body %s", w.Code, w.Body.String())
 	}
 
-	var tableExists bool
+	var tables int
 	if err := db.QueryRow(
-		`SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'nosql' AND tablename = 'notes')`,
-	).Scan(&tableExists); err != nil {
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'nosql'`,
+	).Scan(&tables); err != nil {
 		t.Fatalf("query table: %v", err)
 	}
-	if !tableExists {
-		t.Error("the declared table was not created in the project database")
+	if tables != 0 {
+		t.Errorf("the deploy made %d table(s) in the customer's nosql schema", tables)
 	}
 
-	// The deploy ran as the app role and the cron sync as the scheduler's
-	// login; neither left an object of its own in the reserved schema.
+	// The cron sync ran as the scheduler's login and left no object of its own in the reserved schema.
 	var appOwned int
 	if err := db.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = 'excalibase' AND pg_get_userbyid(c.relowner) <> 'postgres'`).Scan(&appOwned); err != nil {
@@ -395,7 +390,6 @@ func TestScheduledTask_RowNamingAnotherProjectNeverReachesThatProject(t *testing
 	store := edgefn.NewFunctionStore(t.TempDir())
 	client := edgefn.NewRuntimeClient(runtime.URL, "runtime-shared")
 	h := NewFunctionHandler(store, nil, client, instances, nil, "")
-	h.SetProjectDBFn(opener.Open)
 	h.SetSchedulerDBFn(opener.OpenScheduler)
 	// The victim really does have this function deployed — the refusal must
 	// not depend on the module being unknown.

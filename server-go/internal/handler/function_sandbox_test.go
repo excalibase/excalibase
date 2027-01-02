@@ -79,7 +79,7 @@ func TestFunctionInvoke_RechecksTheSandbox(t *testing.T) {
 func TestFunctionHandler_ReplayDeploys_EnsuresTheRuntime(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
+	saveReplayFn(t, store, "alpha")
 	if _, err := h.ReplayDeploys(context.Background(), testReplayProject); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestFunctionHandler_ReplayDeploys_EnsuresTheRuntime(t *testing.T) {
 func TestFunctionHandler_ReconcileRuntimes(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
+	saveReplayFn(t, store, "alpha")
 	fake.hasRuntime = true
 	h.ReconcileRuntimes(context.Background())
 	if fake.ensured != 1 {
@@ -121,7 +121,7 @@ func TestFunctionHandler_ReconcileRuntimes_SkipsWhatMustNotServe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rt := newRestartableRuntime(t, "boot-1")
 			h, store, fake := newReplayHandler(t, rt)
-			saveReplayFn(t, store, "alpha", "")
+			saveReplayFn(t, store, "alpha")
 			fake.hasRuntime = true
 			arrange(h)
 			h.ReconcileRuntimes(context.Background())
@@ -199,7 +199,7 @@ func TestEnsureRuntime_RefusedWithoutSandboxOrOnEnsureFailure(t *testing.T) {
 func TestReconcileRuntimes_SkipsWhenTheSandboxIsUnavailable(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
+	saveReplayFn(t, store, "alpha")
 	fake.hasRuntime = true
 	h.SetRuntimeClass("gvisor")
 	h.k8sClient = &sandboxlessK8s{replayK8s: fake}

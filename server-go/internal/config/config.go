@@ -317,11 +317,6 @@ type AppConfig struct {
 	// watcher restart may fail before the platform raises an alert (EXC-887).
 	RoleCertAlertAfter time.Duration
 
-	// AutoMigrate applies a bundle's declared schema to the project database
-	// at deploy time. EXCALIBASE_AUTO_MIGRATE=false defers it to an explicit
-	// POST /api/projects/{projectId}/schema/apply.
-	AutoMigrate bool
-
 	// Provider selection. A provider named here must arrive with the
 	// settings it needs; the boot-time wiring check refuses a deployment
 	// that names one and leaves it half-configured.
@@ -782,7 +777,6 @@ func load() AppConfig {
 		DueWorkEnabled:                 envBool("EXCALIBASE_DUE_WORK_ENABLED", false),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
 		SchedulerCronInterval:          envMillis("EXCALIBASE_CRON_POLL_MS", defaultSchedulerCronPoll),
-		AutoMigrate:                    envBool("EXCALIBASE_AUTO_MIGRATE", true),
 		SchedulerBatch:                 envPositiveInt("EXCALIBASE_SCHEDULER_BATCH", 32),
 		SchedulerProjectConcurrency:    envPositiveInt("EXCALIBASE_SCHEDULER_PROJECT_CONCURRENCY", 4),
 		SchedulerGlobalConcurrency:     envPositiveInt("EXCALIBASE_SCHEDULER_CONCURRENCY", 32),
@@ -932,7 +926,6 @@ func (c AppConfig) FeatureFlags() []Flag {
 	return []Flag{
 		{Env: "EXCALIBASE_SCHEDULER_ENABLED", Field: "SchedulerEnabled", Enabled: c.SchedulerEnabled},
 		{Env: "EXCALIBASE_DUE_WORK_ENABLED", Field: "DueWorkEnabled", Enabled: c.DueWorkEnabled},
-		{Env: "EXCALIBASE_AUTO_MIGRATE", Field: "AutoMigrate", Enabled: c.AutoMigrate},
 		{Env: "MIGRATIONS_AT_BOOT", Field: "MigrationsAtBoot", Enabled: c.MigrationsAtBoot},
 		{Env: "EXCALIBASE_AUTOPAUSE_ENABLED", Field: "AutoPauseEnabled", Enabled: c.AutoPauseEnabled},
 		{Env: "EXCALIBASE_FN_REPLAY_ENABLED", Field: "FnReplayEnabled", Enabled: c.FnReplayEnabled},

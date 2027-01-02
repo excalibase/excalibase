@@ -35,7 +35,7 @@ func TestFeatureFlags_CoversEveryBooleanOnAppConfig(t *testing.T) {
 // A flag's declared value must be the config's value — a declaration that
 // reports a constant would make the wiring check meaningless.
 func TestFeatureFlags_ReportTheConfiguredValue(t *testing.T) {
-	cfg := AppConfig{AppTmpPercent: 25, SchedulerEnabled: true, AutoMigrate: false, AutoPauseEnabled: true}
+	cfg := AppConfig{AppTmpPercent: 25, SchedulerEnabled: true, AutoPauseEnabled: true}
 	value := reflect.ValueOf(cfg)
 	for _, flag := range cfg.FeatureFlags() {
 		field := value.FieldByName(flag.Field)
@@ -54,14 +54,10 @@ func TestLoad_SchedulerDefaults(t *testing.T) {
 	t.Setenv("EXCALIBASE_SCHEDULER_ENABLED", "")
 	t.Setenv("EXCALIBASE_SCHEDULER_POLL_MS", "")
 	t.Setenv("EXCALIBASE_CRON_POLL_MS", "")
-	t.Setenv("EXCALIBASE_AUTO_MIGRATE", "")
 
 	cfg := Load()
 	if !cfg.SchedulerEnabled {
 		t.Error("the function scheduler is on by default")
-	}
-	if !cfg.AutoMigrate {
-		t.Error("schema auto-migration is on by default")
 	}
 	if cfg.SchedulerPollInterval != 5*time.Second {
 		t.Errorf("poll interval: got %s, want 5s", cfg.SchedulerPollInterval)
@@ -76,14 +72,10 @@ func TestLoad_SchedulerOverrides(t *testing.T) {
 	t.Setenv("EXCALIBASE_SCHEDULER_ENABLED", "false")
 	t.Setenv("EXCALIBASE_SCHEDULER_POLL_MS", "1500")
 	t.Setenv("EXCALIBASE_CRON_POLL_MS", "120000")
-	t.Setenv("EXCALIBASE_AUTO_MIGRATE", "false")
 
 	cfg := Load()
 	if cfg.SchedulerEnabled {
 		t.Error("EXCALIBASE_SCHEDULER_ENABLED=false must turn the scheduler off")
-	}
-	if cfg.AutoMigrate {
-		t.Error("EXCALIBASE_AUTO_MIGRATE=false must turn auto-migration off")
 	}
 	if cfg.SchedulerPollInterval != 1500*time.Millisecond {
 		t.Errorf("poll interval: got %s, want 1.5s", cfg.SchedulerPollInterval)

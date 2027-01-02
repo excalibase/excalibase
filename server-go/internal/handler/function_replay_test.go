@@ -126,23 +126,20 @@ func newReplayHandler(t *testing.T, rt *restartableRuntime) (*FunctionHandler, *
 	return h, store, fake
 }
 
-func saveReplayFn(t *testing.T, store *edgefn.FunctionStore, id string, schema string) {
+func saveReplayFn(t *testing.T, store *edgefn.FunctionStore, id string) {
 	t.Helper()
 	fn := &edgefn.Function{ID: id, ProjectID: testReplayProject, Name: id, Active: true,
 		Files: []edgefn.File{{Path: testIndexTS, Content: testDefaultHandler}}}
-	if schema != "" {
-		fn.SchemaJSON = json.RawMessage(schema)
-	}
 	if err := store.Save(fn); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestFunctionHandler_ReplayDeploys_BuildsEveryFunctionWithEnvAndSchema(t *testing.T) {
+func TestFunctionHandler_ReplayDeploys_BuildsEveryFunctionWithEnv(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, _ := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "plain", "")
-	saveReplayFn(t, store, "typed", `{"tables":{}}`)
+	saveReplayFn(t, store, "plain")
+	saveReplayFn(t, store, "second")
 	if err := h.secrets.Set(testReplayProject, "API_KEY", "k-123"); err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +157,10 @@ func TestFunctionHandler_ReplayDeploys_BuildsEveryFunctionWithEnvAndSchema(t *te
 	}
 	plain, ok := byID["proj_p1__plain"]
 	if !ok || strings.Contains(plain.Code, "__excalibase_function_metadata") {
-		t.Fatalf("plain function missing or carries a schema preamble: %+v", plain)
+		t.Fatalf("plain function missing or carries text of ours: %+v", plain)
 	}
-	typed, ok := byID["proj_p1__typed"]
-	if !ok || !strings.HasPrefix(typed.Code, `globalThis.__excalibase_function_metadata = { schemaJson: {"tables":{}} };`) {
-		t.Fatalf("typed function missing its schema preamble: %.120s", typed.Code)
+	if _, ok := byID["proj_p1__second"]; !ok {
+		t.Fatalf("the second function is missing: %v", byID)
 	}
 	if plain.Secrets["API_KEY"] != "k-123" || plain.Secrets["EXCALIBASE_PROJECT_ID"] != testReplayProject {
 		t.Fatalf("secrets not merged: %v", plain.Secrets)
@@ -232,8 +228,8 @@ func TestFunctionHandler_ReplayRuntimeFor_NoRuntimeConfiguredErrors(t *testing.T
 func TestFunctionHandler_Replayer_RestoresFunctionsAfterRuntimeRestart(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
-	saveReplayFn(t, store, "beta", `{"tables":{}}`)
+	saveReplayFn(t, store, "alpha")
+	saveReplayFn(t, store, "beta")
 
 	// The two simulated restarts below are microseconds apart; the production
 	// MinGap would (correctly) throttle the second one.

@@ -177,33 +177,6 @@ func TestDeployOfACronJobDoesNotCallAFunctionUndeployedWhenTheLookupFails(t *tes
 	c.assertNothingDeployed(t)
 }
 
-// A refused deploy leaves the project's database alone, declared schema included.
-func TestDeployWithARefusedCronJobAppliesNoSchema(t *testing.T) {
-	for module, wantOpened := range map[string]bool{"gone": false, "hello": true} {
-		c := newCronDeploy(t)
-		opened := false
-		c.h.autoMigrate = true
-		c.h.SetProjectDBFn(func(context.Context, string) (*sql.DB, error) {
-			opened = true
-			return nil, errors.New("stop at the schema step")
-		})
-		source := `globalThis.__excalibase_schema = { tables: {} }; function defineSchema(s) {} defineSchema({});` +
-			`globalThis.__excalibase_crons = [{"name":"n","schedule":{"kind":"interval","minutes":5},` +
-			`"fnRef":{"moduleName":"` + module + `","exportName":"run"},"args":{}}];` +
-			"export default () => new Response('ok')"
-		body, err := json.Marshal(map[string]any{"id": "hello", "name": "Hello",
-			"files": []map[string]string{{"path": "index.ts", "content": source}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		functionCreateRouter(c.h).ServeHTTP(httptest.NewRecorder(),
-			httptest.NewRequest(http.MethodPost, "/api/projects/proj_p1/functions", strings.NewReader(string(body))))
-		if opened != wantOpened {
-			t.Errorf("job on %q: project database opened for the schema = %v, want %v", module, opened, wantOpened)
-		}
-	}
-}
-
 // The check is made on deploy only: a function stored before it, with a job
 // pointing nowhere, is still pushed to the runtime again.
 func TestPushAllFunctions_StillShipsAFunctionWithAStaleCronJob(t *testing.T) {

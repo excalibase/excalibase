@@ -89,7 +89,7 @@ func TestEgressDeny_SpecCarriesTheList(t *testing.T) {
 func TestEgressDeny_StartupReconcileHandsTheListToAnExistingRuntime(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
+	saveReplayFn(t, store, "alpha")
 	fake.hasRuntime = true
 	h.SetRuntimeExtraDeny(installDeny)
 	h.ReconcileRuntimes(context.Background())
@@ -102,7 +102,7 @@ func TestEgressDeny_StartupReconcileHandsTheListToAnExistingRuntime(t *testing.T
 func TestOwnAPI_StartupReconcileHandsTheHostToAnExistingRuntime(t *testing.T) {
 	rt := newRestartableRuntime(t, "boot-1")
 	h, store, fake := newReplayHandler(t, rt)
-	saveReplayFn(t, store, "alpha", "")
+	saveReplayFn(t, store, "alpha")
 	fake.hasRuntime = true
 	h.SetRuntimeEdge(k8s.EdgePeer{Namespace: "edge", Labels: map[string]string{"app": "edge"}, Ports: []int{8443}})
 	h.SetRuntimeCiliumFQDN(true)
@@ -141,7 +141,7 @@ func TestOwnAPI_AFenceAnOlderCopyWroteLastIsPutBack(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, store, _ := newReplayHandler(t, newRestartableRuntime(t, "boot-1"))
-			saveReplayFn(t, store, "alpha", "")
+			saveReplayFn(t, store, "alpha")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			fence := &overwrittenFence{replayK8s: replayK8s{hasRuntime: true}}

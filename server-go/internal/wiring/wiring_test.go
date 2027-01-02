@@ -27,7 +27,6 @@ func allOn() config.AppConfig {
 	return config.AppConfig{
 		SchedulerEnabled: true,
 		DueWorkEnabled:   true,
-		AutoMigrate:      true,
 		AutoPauseEnabled: true,
 		JWTRequireAud:    true,
 		FnReplayEnabled:  true,
@@ -50,7 +49,6 @@ func TestCheck_FailsForEachEnabledButUnwiredFeature(t *testing.T) {
 	cases := map[string]func(*Deps){
 		"EXCALIBASE_SCHEDULER_ENABLED": func(d *Deps) { d.SchedulerInvoker = false },
 		"EXCALIBASE_DUE_WORK_ENABLED":  func(d *Deps) { d.DueWorkStore = false },
-		"EXCALIBASE_AUTO_MIGRATE":      func(d *Deps) { d.ProjectDB = false },
 		"EXCALIBASE_AUTOPAUSE_ENABLED": func(d *Deps) { d.PauseService = false },
 		"EXCALIBASE_FN_REPLAY_ENABLED": func(d *Deps) { d.FunctionRuntime = false },
 		"SITES_GIT_BUILDS_ENABLED":     func(d *Deps) { d.SiteBuildRunner = false },
@@ -85,7 +83,7 @@ func TestCheck_ReportsEveryGapAtOnce(t *testing.T) {
 		t.Fatal("nothing wired: want an error")
 	}
 	for _, flag := range []string{
-		"EXCALIBASE_SCHEDULER_ENABLED", "EXCALIBASE_DUE_WORK_ENABLED", "EXCALIBASE_AUTO_MIGRATE", "EXCALIBASE_AUTOPAUSE_ENABLED",
+		"EXCALIBASE_SCHEDULER_ENABLED", "EXCALIBASE_DUE_WORK_ENABLED", "EXCALIBASE_AUTOPAUSE_ENABLED",
 		"EXCALIBASE_FN_REPLAY_ENABLED",
 	} {
 		if !strings.Contains(err.Error(), flag) {

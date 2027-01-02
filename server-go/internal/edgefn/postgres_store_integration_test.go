@@ -112,7 +112,6 @@ func TestPGStore_PreservesOptionalFields(t *testing.T) {
 	fn.Description = "a described function"
 	fn.IsInternal = true
 	fn.ExportMetadata = json.RawMessage(`[{"name":"listUsers","kind":"query"}]`)
-	fn.SchemaJSON = json.RawMessage(`{"tables":{"users":{}}}`)
 
 	if err := s.Save(fn); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -126,9 +125,6 @@ func TestPGStore_PreservesOptionalFields(t *testing.T) {
 	}
 	if len(got.ExportMetadata) == 0 {
 		t.Error("exportMetadata was dropped by the store")
-	}
-	if len(got.SchemaJSON) == 0 {
-		t.Error("schemaJson was dropped by the store")
 	}
 	// Derived-on-bundle: a plain default-export handler is the v1 shape.
 	if got.RuntimeShape != "v1" {

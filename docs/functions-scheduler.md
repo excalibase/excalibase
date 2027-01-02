@@ -198,8 +198,7 @@ no entry in the table fails the package's own test, so the next flag cannot
 be added unwired.
 
 Covered today: the function scheduler (invoker, function registry, project
-list, project database resolver, cron leader), schema auto-migration
-(project database resolver), idle auto-pause (pause service), cold-start
+list, project database resolver, cron leader), idle auto-pause (pause service), cold-start
 replay (function runtime), and the provider selections — the named email
 provider with its credentials, object storage and the backup destination,
 each refused when named but only half configured. Environment reads live in

@@ -88,7 +88,7 @@ func mountFunctionRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgS
 		r.Get("/", d.fnHandler.List)
 		r.Get("/_metadata", d.fnHandler.ListExportMetadata)
 		r.Get("/runtime/status", d.fnHandler.RuntimeStatus)
-		// A deploy makes the tables the function declares.
+		// A deploy makes no tables any more (EXC-1556); it is still announced, as every deploy was.
 		r.With(dev, d.schemaHandler.AnnounceSchemaChange).Post("/", d.fnHandler.Create)
 		// Function secrets can hold API keys — Developer+ to read or write.
 		r.With(dev).Get(secretsRoute, d.fnHandler.ListSecrets)

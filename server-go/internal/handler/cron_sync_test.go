@@ -13,11 +13,10 @@ import (
 )
 
 // TestBeginCronSync_NoProjectDBFnReturnsNoop — when the handler hasn't
-// been wired with a project-DB resolver (the autoMigrate=false /
-// test-without-DB paths), beginCronSync must skip the sync and return
+// been wired with a project-DB resolver (tests without a DB), beginCronSync must skip the sync and return
 // a no-op commit callback.
 func TestBeginCronSync_NoProjectDBFnReturnsNoop(t *testing.T) {
-	h := &FunctionHandler{} // no projectDBFn
+	h := &FunctionHandler{} // no schedulerDBFn
 	tx, commit, err := h.beginCronSync(context.Background(), "proj", "fn", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
