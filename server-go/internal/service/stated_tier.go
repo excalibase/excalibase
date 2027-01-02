@@ -6,12 +6,12 @@ import (
 )
 
 // tierNotOrgPlanError is ErrTierNotOrgPlan for a create or add-database body
-// that stated a tier, worded to point at the organization's plan (EXC-555).
+// that stated a tier, worded to say where the plan comes from (EXC-555).
 type tierNotOrgPlanError struct{ orgPlan string }
 
 func (e *tierNotOrgPlanError) Error() string {
 	return "a project's plan comes from its organization (" + e.orgPlan +
-		"); change the organization's plan instead"
+		"); leave the tier out, or write to support for another plan"
 }
 
 func (e *tierNotOrgPlanError) Is(target error) bool { return target == ErrTierNotOrgPlan }

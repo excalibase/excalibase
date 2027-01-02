@@ -98,7 +98,7 @@ function RefusalPanel({ refusal, onReplaceInstead }: { readonly refusal: Refusal
 const IN_PLACE_HINT = 'Offline for a few minutes, no extra charge. Your current data is replaced; the address and apps stay the same.';
 const NEW_PROJECT_HINT = 'No downtime. A new project with its own database, counted and charged like any other. Move your app over, then delete the old one. Changes made in the old database after the restore point are not in the new one.';
 
-// A full plan, as the server's refusal says it (limitSentence), with support where that names a larger plan.
+// A full plan is said as the server's refusal says it (limitSentence).
 function newProjectRoom({ full, limit }: ProjectRoom): string {
   if (!full) return 'Needs a free project on your plan.';
   const allows = limit === 1 ? '1 project and it is' : `${limit} projects and they are`;

@@ -24,7 +24,7 @@ func TestReadOnlyNotice_OneMailForAsLongAsTheHoldLasts(t *testing.T) {
 	}
 	body := lab.sender.sent[0].TextBody
 	for _, want := range []string{"Reading your data", "signing in", "SET TRANSACTION READ WRITE", "SET default_transaction_read_only = off",
-		"Do not run VACUUM FULL", "Rows removed with DELETE", "drop or empty tables", "bigger disk", "https://studio.example.test/project/p1"} {
+		"Do not run VACUUM FULL", "Rows removed with DELETE", "drop or empty tables, or write to support.", "write to support for a larger disk", "https://studio.example.test/project/p1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, body)
 		}
@@ -46,7 +46,7 @@ func TestReadOnlyNotice_OurUploadFailureNeverAsksTheCustomerToDelete(t *testing.
 	if !strings.Contains(body, "problem on our side") || !strings.Contains(body, "do not need to delete") {
 		t.Errorf("the mail does not say it is ours:\n%s", body)
 	}
-	for _, advice := range []string{"DROP", "Delete data", "Free space", "bigger disk", "VACUUM", "needs you"} {
+	for _, advice := range []string{"DROP", "Delete data", "Free space", "larger disk", "VACUUM", "needs you"} {
 		if strings.Contains(body, advice) {
 			t.Errorf("the mail asks the customer to act (%q):\n%s", advice, body)
 		}
@@ -173,7 +173,7 @@ func checkDocumentWayOut(t *testing.T, rescued bool, body string) {
 	t.Helper()
 	for _, right := range []string{
 		"deleting and dropping still work", "With your MongoDB client or on the Documents page", "drop a collection",
-		"deleteOne", "findOneAndDelete is refused", "up to 10 minutes", "move the database to a plan with a bigger disk",
+		"deleteOne", "findOneAndDelete is refused", "up to 10 minutes", "write to support for a larger disk",
 	} {
 		if !strings.Contains(body, right) {
 			t.Errorf("rescued=%v: does not say %q: %s", rescued, right, body)
@@ -196,7 +196,7 @@ func TestReadOnlyNotice_APaidDocumentDatabaseIsToldToDropOrGrow(t *testing.T) {
 	lab.notices.ReadOnly(context.Background(), lab.inst, true, false, false)
 	lab.notices.Flush(context.Background())
 	body := lab.sender.sent[0].TextBody
-	if !strings.Contains(body, "drop a collection") || !strings.Contains(body, "make the disk larger") || strings.Contains(body, "plan with a bigger disk") {
+	if !strings.Contains(body, "drop a collection") || !strings.Contains(body, "make the disk larger") || strings.Contains(body, "write to support for a larger disk") {
 		t.Errorf("a paid plan's way out: %s", body)
 	}
 }
@@ -246,7 +246,7 @@ func TestReadOnlyNotice_APaidPlanIsToldToMakeTheDiskLarger(t *testing.T) {
 			t.Fatalf("sent %d", len(lab.sender.sent))
 		}
 		body := lab.sender.sent[0].TextBody
-		if !strings.Contains(body, "make the disk larger") || strings.Contains(body, "plan with a bigger disk") {
+		if !strings.Contains(body, "make the disk larger") || strings.Contains(body, "write to support for a larger disk") {
 			t.Errorf("documentDB=%v: the mail does not name the paid way out:\n%s", documentDB, body)
 		}
 	}

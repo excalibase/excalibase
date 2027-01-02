@@ -99,7 +99,7 @@ func TestADatabaseOpenedAgainOverItsPlanIsToldItsLineNotReadOnlyAt100(t *testing
 		t.Fatalf("sent %d", len(lab.sender.sent))
 	}
 	mail := lab.sender.sent[0]
-	for _, want := range []string{"do not grow past 5.5 GB", "less room than at the last opening", "a plan with a bigger disk"} {
+	for _, want := range []string{"do not grow past 5.5 GB", "less room than at the last opening", "write to support for a larger disk"} {
 		if !strings.Contains(mail.TextBody, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, mail.TextBody)
 		}
@@ -129,7 +129,7 @@ func TestTheOverPlanWarningClosesWithANewHoldAndMailsAgainAtTheNextOpening(t *te
 }
 
 func TestTheDataWarningAdvisesNothingThatNeedsRoomForASecondCopy(t *testing.T) {
-	for tier, wayOut := range map[domain.TierType]string{domain.Free: "a plan with a bigger disk", domain.Standard: "make the disk larger"} {
+	for tier, wayOut := range map[domain.TierType]string{domain.Free: "write to support for a larger disk", domain.Standard: "make the disk larger"} {
 		lab := newDiskLab(t, "owner@example.test")
 		lab.inst.Tier = tier
 		if err := lab.instances.Update(lab.inst); err != nil {

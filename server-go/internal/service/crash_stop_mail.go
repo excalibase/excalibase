@@ -47,7 +47,7 @@ func (m *CrashStopMail) AppStopped(ctx context.Context, inst *domain.DatabaseIns
 func (m *CrashStopMail) AppNotStarted(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, refused bool) bool {
 	why := "We tried for a day and it did not come up. Check its logs and its image, then deploy it again."
 	if refused {
-		why = "Your plan or its disk is too small for it. Change the plan or make the app smaller, then start it again."
+		why = "Your plan or its disk is too small for it. Write to support, then start it again."
 	}
 	text := fmt.Sprintf("Your app %q in project %q may run again, but it did not start.\n\n%s\n", app.Name, projectWords(inst), why)
 	return m.tell(ctx, inst, app, fmt.Sprintf("Your app %q did not start", app.Name), text+m.link(app), "release-not-started")

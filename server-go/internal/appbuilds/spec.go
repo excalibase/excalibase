@@ -190,7 +190,7 @@ func FailureMessage(status sitebuilds.RunStatus, spec RunSpec) string {
 		if status.Detail != "" {
 			return status.Detail
 		}
-		return "Your apps' images fill this plan's space. Delete an app or move to a larger plan."
+		return "Your apps' images fill this plan's space. Delete an app or write to support."
 	case FailNoBuildpack:
 		return "no buildpack recognised the app: add a Dockerfile, or a package.json, go.mod, requirements.txt, pom.xml or similar"
 	case FailNoDockerfile:
@@ -211,7 +211,7 @@ func FailureMessage(status sitebuilds.RunStatus, spec RunSpec) string {
 // RegistryFullStatus fails a build whose image (incoming bytes) does not fit
 // beside the used bytes the project's apps keep, of its quota; the message is in GiB.
 func RegistryFullStatus(used, incoming, quota int64) sitebuilds.RunStatus {
-	detail := fmt.Sprintf("Your apps' images use %s of %s GiB; the new image (%s GiB) doesn't fit. Delete an app or move to a larger plan.",
+	detail := fmt.Sprintf("Your apps' images use %s of %s GiB; the new image (%s GiB) doesn't fit. Delete an app or write to support.",
 		gibibytes(used), gibibytes(quota), gibibytes(incoming))
 	return sitebuilds.RunStatus{Phase: sitebuilds.RunFailed, Failure: FailRegistryFull, Detail: detail}
 }

@@ -228,7 +228,7 @@ func (s *AppDeployService) stopOverPlan(ctx context.Context, deploy *apphost.Dep
 		s.fail(ctx, deploy, errors.Join(cause, err), namespace, name)
 		return
 	}
-	reason := s.failureReason(deploy, cause, namespace) + "; the app was stopped. Free space on the disk or move the organization to a larger plan, then deploy again"
+	reason := s.failureReason(deploy, cause, namespace) + "; the app was stopped. What is on the disk is kept. Write to support"
 	s.finish(deploy, apphost.DeployStatusFailed, reason, apphost.StatusStopped)
 }
 

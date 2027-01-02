@@ -107,7 +107,7 @@ const FailureStart = "the preview could not be started; push again to try once m
 
 // FailureNoRoom is what a preview says when the plan's budget has no room for its container. It names
 // no number: the budget's figures belong to the account page.
-const FailureNoRoom = "no room in your plan for another running preview; remove a preview or upgrade"
+const FailureNoRoom = "no room in your plan for another running preview; remove a preview or write to support"
 
 // URL is where the preview is served.
 func (p *Preview) URL() string { return "https://" + p.Hostname }

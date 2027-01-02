@@ -95,7 +95,7 @@ func TestTheMailOfAnAppGivenUpSaysWhatToDo(t *testing.T) {
 		want    string
 	}{
 		"tried for a day": {false, "tried for a day and it did not come up. Check its logs and its image, then deploy it again"},
-		"plan too small":  {true, "plan or its disk is too small for it. Change the plan or make the app smaller, then start it again"},
+		"plan too small":  {true, "plan or its disk is too small for it. Write to support, then start it again"},
 	} {
 		t.Run(name, func(t *testing.T) { theMailSays(t, c.refused, c.want) })
 	}

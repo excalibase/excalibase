@@ -26,7 +26,7 @@ type OverBudgetAudience interface {
 // OverBudgetMailConfig is what the mail needs from configuration.
 type OverBudgetMailConfig struct {
 	From, FromName string
-	// SupportEmail is where a customer asks for a bigger plan; it is also the reply-to.
+	// SupportEmail is where a customer asks for more room; it is also the reply-to.
 	SupportEmail string
 	// StudioURL is the Studio origin the mail points to for what the org uses.
 	StudioURL string
@@ -125,7 +125,7 @@ func (m *OverBudgetMail) body(orgName string, refusal *planbudget.Refusal) strin
 	b.WriteString("Nothing that is running was stopped or changed.\n\n")
 	b.WriteString("To make room\nPause or delete a service you no longer need")
 	if m.cfg.SupportEmail != "" {
-		fmt.Fprintf(&b, ", or write to %s to talk about a bigger plan", m.cfg.SupportEmail)
+		fmt.Fprintf(&b, ", or write to %s for more room", m.cfg.SupportEmail)
 	}
 	b.WriteString(".\n")
 	if m.cfg.StudioURL != "" {

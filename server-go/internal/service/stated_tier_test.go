@@ -38,7 +38,7 @@ func TestConfirmStatedTier(t *testing.T) {
 func TestConfirmStatedTierNamesTheOrganisationsPlan(t *testing.T) {
 	svc, _, _ := setupProvisioningTest(t)
 	err := svc.ConfirmStatedTier(context.Background(), "org1", "ENTERPRISE")
-	want := "a project's plan comes from its organization (FREE); change the organization's plan instead"
+	want := "a project's plan comes from its organization (FREE); leave the tier out, or write to support for another plan"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}

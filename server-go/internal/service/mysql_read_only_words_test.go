@@ -10,7 +10,7 @@ import (
 // EXC-1260: a held MySQL database takes DELETE and DROP as they are; the Postgres statements would
 // only puzzle its owner.
 func TestReadOnlyNotice_AMySQLOwnerIsToldWhatStillWorks(t *testing.T) {
-	for tier, wayOut := range map[domain.TierType]string{domain.Free: "plan with a bigger disk", domain.Standard: "make the disk larger"} {
+	for tier, wayOut := range map[domain.TierType]string{domain.Free: "write to support for a larger disk", domain.Standard: "make the disk larger"} {
 		lab := newDiskLab(t, "owner@example.test")
 		lab.inst.DBType, lab.inst.Tier = domain.MySQL, tier
 		if err := lab.instances.Update(lab.inst); err != nil {

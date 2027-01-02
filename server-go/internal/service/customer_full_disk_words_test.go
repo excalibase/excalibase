@@ -10,18 +10,19 @@ import (
 // The 80% and 90% mails say what will happen at a full disk, what to do, and that it is the owner's to do.
 func TestDiskWarningMail_SaysWhatHappensAndWhatToDo(t *testing.T) {
 	const held, stops = "can stop, and may stay stopped: contact us", "the database stops and your app cannot use it"
+	const free, larger = "write to support for a larger disk", "make the disk larger, up to the largest your plan allows"
 	for name, tc := range map[string]struct {
-		change      func(*domain.DatabaseInstance)
-		says, never string
+		change           func(*domain.DatabaseInstance)
+		says, way, never string
 	}{
-		"free":             {func(i *domain.DatabaseInstance) { i.Tier = domain.Free }, held, stops},
-		"paid":             {func(i *domain.DatabaseInstance) { i.Tier = domain.Standard }, stops, "read-only"},
-		"free single host": {func(i *domain.DatabaseInstance) { i.Tier, i.DeploymentMode = domain.Free, domain.ModeDocker }, stops, "read-only"},
-		"free documents":   {func(i *domain.DatabaseInstance) { i.Tier, i.DocumentDB = domain.Free, true }, "drop a collection", "DELETE"},
+		"free":             {func(i *domain.DatabaseInstance) { i.Tier = domain.Free }, held, free, stops},
+		"paid":             {func(i *domain.DatabaseInstance) { i.Tier = domain.Standard }, stops, larger, "read-only"},
+		"free single host": {func(i *domain.DatabaseInstance) { i.Tier, i.DeploymentMode = domain.Free, domain.ModeDocker }, stops, "This needs you", "larger disk"},
+		"free documents":   {func(i *domain.DatabaseInstance) { i.Tier, i.DocumentDB = domain.Free, true }, "drop a collection", free, "DELETE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, percent := range []float64{81, 91} {
-				checkWarningMail(t, percent, tc.change, []string{tc.says, "bigger disk", "This needs you", "Before a big import"}, tc.never)
+				checkWarningMail(t, percent, tc.change, []string{tc.says, tc.way, "This needs you", "Before a big import"}, tc.never)
 			}
 		})
 	}

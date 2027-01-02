@@ -65,7 +65,7 @@ func (m *MailNotifier) body(name string, notice Notice) string {
 		name, humanBytes(notice.TxBytes), humanBytes(notice.CapBytes))
 	fmt.Fprintf(&b, "What we did\nTo protect the platform we slowed the outbound traffic of those apps to %s. Nothing was stopped or deleted, and your databases are not affected.\n\n",
 		humanRate(notice.ThrottleBps))
-	fmt.Fprintf(&b, "When it ends\nThe allowance starts again on %s and the apps go back to their normal speed then. Upgrading your plan lifts the limit sooner.\n\n",
+	fmt.Fprintf(&b, "When it ends\nThe allowance starts again on %s and the apps go back to their normal speed then. To have the limit lifted sooner, write to support.\n\n",
 		notice.ResetsAt.UTC().Format("2 January 2006"))
 	b.WriteString("If you think this is a mistake\n")
 	if m.cfg.SupportEmail != "" {

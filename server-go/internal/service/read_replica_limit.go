@@ -27,7 +27,7 @@ type ReplicaLimitError struct {
 
 func (e *ReplicaLimitError) Error() string {
 	if e.Limit <= 0 {
-		return "Your plan does not include read replicas; move to a larger plan to add one"
+		return "Your plan does not include read replicas; write to support if you need one"
 	}
 	head := "Your plan allows 1 read replica for this database and it is"
 	if e.Limit != 1 {
@@ -37,7 +37,7 @@ func (e *ReplicaLimitError) Error() string {
 	if len(e.Holders) > 0 {
 		sentence += ": " + replicaHolderList(e.Holders)
 	}
-	return sentence + "; delete one to free a slot, or move to a larger plan"
+	return sentence + "; delete one to free a slot, or write to support"
 }
 
 // Unwrap identifies the refusal as the replica limit.

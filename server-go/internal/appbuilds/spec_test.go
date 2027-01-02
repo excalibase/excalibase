@@ -135,9 +135,9 @@ func TestFailureMessage_RegistryFullInThePlansGiB(t *testing.T) {
 		want                  string
 	}{
 		{used: gib * 26 / 10, incoming: gib * 12 / 10, quota: 3 * gib,
-			want: "Your apps' images use 2.6 of 3 GiB; the new image (1.2 GiB) doesn't fit. Delete an app or move to a larger plan."},
+			want: "Your apps' images use 2.6 of 3 GiB; the new image (1.2 GiB) doesn't fit. Delete an app or write to support."},
 		{used: 3 * gib, incoming: 5 << 20, quota: 3 * gib,
-			want: "Your apps' images use 3 of 3 GiB; the new image (0.1 GiB) doesn't fit. Delete an app or move to a larger plan."},
+			want: "Your apps' images use 3 of 3 GiB; the new image (0.1 GiB) doesn't fit. Delete an app or write to support."},
 	}
 	for _, tc := range cases {
 		status := RegistryFullStatus(tc.used, tc.incoming, tc.quota)
@@ -148,7 +148,7 @@ func TestFailureMessage_RegistryFullInThePlansGiB(t *testing.T) {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}
-	if got := FailureMessage(sitebuilds.RunStatus{Phase: sitebuilds.RunFailed, Failure: FailRegistryFull}, validSpec()); !strings.Contains(got, "larger plan") {
+	if got := FailureMessage(sitebuilds.RunStatus{Phase: sitebuilds.RunFailed, Failure: FailRegistryFull}, validSpec()); !strings.Contains(got, "or write to support") {
 		t.Errorf("without the numbers: %q", got)
 	}
 }

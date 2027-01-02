@@ -50,7 +50,7 @@ func NewDomainLimitError(limit int) *DomainLimitError { return &DomainLimitError
 
 func (e *DomainLimitError) Error() string {
 	if e.Max < MaxDomainsPerApp {
-		return fmt.Sprintf("your plan allows at most %d custom domains per app; remove one, or move to a higher plan", e.Max)
+		return fmt.Sprintf("your plan allows at most %d custom domains per app; remove one, or write to support", e.Max)
 	}
 	return fmt.Sprintf("an app may have at most %d custom domains", e.Max)
 }

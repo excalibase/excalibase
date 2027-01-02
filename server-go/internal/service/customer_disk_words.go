@@ -21,7 +21,7 @@ const (
 	roomByDropping = "drop a collection you no longer need (deleted documents leave their room inside the collection, so deleting " +
 		"them may not be enough)"
 
-	diskAdviceFormatEnd = ", or move the database to a plan with a bigger disk. This needs you: nothing is deleted for you. " +
+	diskAdviceFormatEnd = ", or " + askDiskWayOut + ". This needs you: nothing is deleted for you. " +
 		"Before a big import, check how much room is free.\n"
 )
 
