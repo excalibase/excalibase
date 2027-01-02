@@ -50,7 +50,7 @@ func StartRouteTx(ctx context.Context, tx *sql.Tx, job storage.RouteJob, replace
 	var own bool
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
-		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), clock_timestamp(), clock_timestamp(), nextval('route_number'),
+		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), GREATEST(clock_timestamp(), (SELECT stopped_at + interval '1 microsecond' FROM route_noted)), clock_timestamp(), nextval('route_number'),
 			GREATEST(now(), (SELECT state_since FROM database_instances WHERE project_id = $1)))
 		ON CONFLICT (kind, project_id) DO UPDATE SET
 			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
@@ -129,7 +129,8 @@ func noteStop(ctx context.Context, tx *sql.Tx, stopped bool) error {
 	if _, err := tx.ExecContext(ctx, fromTheClock); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE route_noted SET stopped_at = clock_timestamp() WHERE stopped_at IS NULL`)
+	// every job there now was begun before the stop, every click from now on after it
+	_, err := tx.ExecContext(ctx, `UPDATE route_noted SET stopped_at = GREATEST(clock_timestamp(), (SELECT max(begun_at) FROM due_work WHERE kind = 'project')) WHERE stopped_at IS NULL`)
 	return err
 }
 
