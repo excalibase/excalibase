@@ -11,6 +11,8 @@ import {
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
 import type { DatabaseInstance } from '../types';
+import { databaseLabel } from '../components/containers/databaseLabel';
+import { isMySQLProject } from '../utils/engine';
 
 // A database of a project, with the name apps bind to it by (EXC-946).
 export interface ProjectDatabase {
@@ -20,6 +22,7 @@ export interface ProjectDatabase {
   status: string;
   // what the first database's apps write in a variable to read it; '' while it has no name
   ref: string;
+  mysql: boolean;
 }
 
 // Two databases that have the same name inside their servers are told apart by these (EXC-1185).
@@ -56,6 +59,7 @@ export function databasesOf(
       status: service.status,
       databaseName:
         instances.find((instance) => instance.projectId === service.id)?.databaseName ?? '',
+      mysql: isMySQLProject(instances.find((instance) => instance.projectId === service.id)),
     }));
   return databases.map((database) => ({
     ...database,
@@ -122,6 +126,13 @@ export interface DatabaseChoices {
   readonly own: string;
 }
 
+// A database as a person picks it: what is stored, what is read, and which variables it has.
+export interface DatabaseOption {
+  readonly ref: string;
+  readonly label: string;
+  readonly mysql: boolean;
+}
+
 // A database still being built is not offered: the server refuses a reference to it.
 export function choicesOf(all: readonly ProjectDatabase[], databaseId: string): DatabaseChoices | undefined {
   const databases = all.filter((database) => database.databaseName);
@@ -143,6 +154,20 @@ export function useDatabaseChoicesOf(databaseId: string): DatabaseChoices | unde
   const instances = useInstances(true);
   if (!container) return undefined;
   return choicesOf(databasesOf(container.services, instances.data ?? []), databaseId);
+}
+
+// The databases an app filed under databaseId can be pointed at, its own first. One database reads as it always did.
+export function useDatabaseOptions(databaseId: string, own: Pick<DatabaseInstance, 'databaseName' | 'databaseType'> | undefined): readonly DatabaseOption[] {
+  const container = useContainerOfDatabase(databaseId, true);
+  const databases = databasesOf(container?.services ?? [], useInstances(true).data ?? []);
+  const choices = choicesOf(databases, databaseId);
+  // A database without a name yet is no choice, as on a project with one database.
+  if (!choices?.own) return own?.databaseName ? [{ ref: own.databaseName, label: own.databaseName, mysql: isMySQLProject(own) }] : [];
+  const mysql = (ref: string) => databases.some((database) => database.mysql && referenceName(databases, database.id, databaseId) === ref);
+  // Another database that is being deleted is not offered; what an app already stores stays on its own form.
+  const leaving = (ref: string) => databases.some((database) => isLeaving(database.status) && referenceName(databases, database.id, databaseId) === ref);
+  return [choices.own, ...choices.refs.filter((ref) => ref !== choices.own && !leaving(ref))]
+    .map((ref) => ({ ref, label: databaseLabel(ref, choices.shared), mysql: mysql(ref) }));
 }
 
 // A database seen among its project's: which one it is, which others stay beside it, and which apps read it.

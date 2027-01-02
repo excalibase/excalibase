@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { DATABASE_VARIABLES, MYSQL_DATABASE_VARIABLES } from '../../../../api/apps';
+import type { DatabaseOption } from '../../../../api/projectDatabases';
 import { emptyEnvRow, looksSecret, type EnvRow } from '../../../containers/appFormModel';
 import { HINT, FIELD_ERROR } from './fieldStyles';
 
 interface Props {
   readonly rows: readonly EnvRow[];
   readonly errors?: Record<number, string>;
-  readonly databaseName?: string;
-  readonly mysql?: boolean;
+  // The databases the app can read, its own first.
+  readonly databases?: readonly DatabaseOption[];
   readonly onRows: (rows: EnvRow[]) => void;
   // The row being typed, so a deploy does not lose it.
   readonly onDraft: (draft: EnvRow | null) => void;
@@ -15,13 +16,13 @@ interface Props {
 
 const BADGE = 'whitespace-nowrap rounded-full border border-border-secondary px-2 py-0.5 text-xs text-text-secondary';
 
-function badge(row: EnvRow, databaseName?: string): string {
+function badge(row: EnvRow, databases: readonly DatabaseOption[]): string {
   if (row.kind === 'reference') {
-    const database = row.source ?? databaseName;
+    const database = row.source ? databases.find(({ ref }) => ref === row.source)?.label ?? row.source : databases[0]?.label;
     return ['Reference · Database', database, '› ' + row.variable].filter(Boolean).join(' ');
   }
   if (row.kind === 'secret') return 'Secret · stored encrypted';
-  return `Plain value · ${row.value}`;
+  return `Plain value · ${row.value || 'empty'}`;
 }
 
 function draftRow(name: string, value: string, secret: boolean): EnvRow {
@@ -30,16 +31,24 @@ function draftRow(name: string, value: string, secret: boolean): EnvRow {
 }
 
 // Variables an app starts with: plain values, secrets and references that follow the database.
-export function AppVariables({ rows, errors, databaseName, mysql, onRows, onDraft }: Props) {
+export function AppVariables({ rows, errors, databases = [], onRows, onDraft }: Props) {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [secret, setSecret] = useState(false);
   // A reference picked before its name is typed waits here.
   const [held, setHeld] = useState('');
   const [unnamed, setUnnamed] = useState(false);
-  const references = mysql ? MYSQL_DATABASE_VARIABLES : DATABASE_VARIABLES;
+  // The app's own database is its variable alone, as before; another is stored by the name it is referred to by.
+  const several = databases.length > 1;
+  const references = databases.flatMap(({ ref, label, mysql }, at) => (mysql ? MYSQL_DATABASE_VARIABLES : DATABASE_VARIABLES).map((variable) => ({
+    key: at > 0 ? `${ref} ${variable}` : variable, text: `${several ? label : 'Database'} › ${variable}`, variable, source: at > 0 ? ref : undefined,
+  })));
+  const referenceRow = (n: string, key: string): EnvRow => {
+    const found = references.find((reference) => reference.key === key);
+    return { ...emptyEnvRow(), name: n, kind: 'reference', variable: found?.variable ?? '', source: found?.source };
+  };
 
-  const rowOf = (n: string, v: string, s: boolean, ref: string): EnvRow => (ref ? { ...emptyEnvRow(), name: n, kind: 'reference', variable: ref } : draftRow(n, v, s));
+  const rowOf = (n: string, v: string, s: boolean, ref: string): EnvRow => (ref ? referenceRow(n, ref) : draftRow(n, v, s));
   const edit = (next: { name?: string; value?: string; secret?: boolean; held?: string }) => {
     const n = next.name ?? name;
     const v = next.value ?? value;
@@ -73,7 +82,7 @@ export function AppVariables({ rows, errors, databaseName, mysql, onRows, onDraf
       edit({ held: variable, value: '' });
       return;
     }
-    onRows([...rows, { ...emptyEnvRow(), name, kind: 'reference', variable }]);
+    onRows([...rows, referenceRow(name, variable)]);
     clear();
   };
 
@@ -85,7 +94,7 @@ export function AppVariables({ rows, errors, databaseName, mysql, onRows, onDraf
       {rows.map((row, index) => (
         <div key={row.id} className="flex flex-wrap items-center gap-2">
           <code className="text-[13px]">{row.name}</code>
-          <span className={BADGE}>{badge(row, databaseName)}</span>
+          <span className={BADGE}>{badge(row, databases)}</span>
           <button type="button" className="ghost ml-auto" aria-label={`Remove ${row.name}`} onClick={() => onRows(rows.filter((_, i) => i !== index))}>✕</button>
           {errors?.[index] && <span className={`${FIELD_ERROR} basis-full`}>{errors[index]}</span>}
         </div>
@@ -96,9 +105,9 @@ export function AppVariables({ rows, errors, databaseName, mysql, onRows, onDraf
         <label className="flex items-center gap-1.5 text-xs text-text-secondary">
           <input type="checkbox" aria-label="New variable is a secret" checked={secret || looksSecret(name)} disabled={looksSecret(name)} onChange={(event) => edit({ secret: event.target.checked })} /> Secret
         </label>
-        <select className="inp" aria-label="Reference" value={held} disabled={!databaseName} title={databaseName ? undefined : 'No database is ready to reference yet'} onChange={(event) => reference(event.target.value)}>
+        <select className="inp" aria-label="Reference" value={held} disabled={references.length === 0} title={references.length > 0 ? undefined : 'No database is ready to reference yet'} onChange={(event) => reference(event.target.value)}>
           <option value="">Reference ▾</option>
-          {references.map((variable) => <option key={variable} value={variable}>Database › {variable}</option>)}
+          {references.map(({ key, text }) => <option key={key} value={key}>{text}</option>)}
         </select>
         <button type="button" className="btn" onClick={add}>Add variable</button>
       </div>

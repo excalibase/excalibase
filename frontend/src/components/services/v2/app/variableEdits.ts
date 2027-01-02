@@ -13,6 +13,8 @@ export interface VariableDraft {
   readonly value?: string;
   // Which variable of the database a reference reads.
   readonly variable?: string;
+  // The database it reads, as the app refers to it.
+  readonly source?: string;
 }
 
 export type EditResult = { readonly submission: AppSubmission } | { readonly error: string };
@@ -36,6 +38,7 @@ function rowFrom(draft: VariableDraft, base: EnvRow): EnvRow {
     kind: draft.kind,
     value: draft.kind === 'literal' ? (draft.value ?? '') : '',
     variable: draft.variable ?? base.variable,
+    source: draft.source ?? base.source,
     secretValue: draft.kind === 'secret' ? (draft.value ?? '') : '',
     replacing: draft.kind === 'secret' && (draft.value ?? '') !== '',
   };

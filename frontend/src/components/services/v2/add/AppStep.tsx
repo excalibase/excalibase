@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { PartialSaveError, apiErrorMessage, deployApp, useCreateApp, type App } from '../../../../api/apps';
+import { useDatabaseOptions } from '../../../../api/projectDatabases';
 import { useRegistryCredentials, useSetRegistryCredential } from '../../../../api/registryCredentials';
 import { isTrustRequired } from '../../../../api/trust';
 import { ExposureChoice } from '../../../containers/AppForm';
@@ -35,8 +36,10 @@ const LOGIN_MISSING = 'Enter the username and the password or token for this log
 const NO_LOGIN: NewLogin = { registry: '', username: '', password: '' };
 
 // Step 2 of adding an app from an image: what to run, how to reach it, and what it starts with.
-export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel, onCreated, onPartial, onDeployFailed, onBusy }: Props) {
+export function AppStep({ projectId, name, databaseName: ownName, mysql, onBack, onCancel, onCreated, onPartial, onDeployFailed, onBusy }: Props) {
   const queryClient = useQueryClient();
+  const databases = useDatabaseOptions(projectId, ownName ? { databaseName: ownName, databaseType: mysql ? 'MYSQL' : 'POSTGRESQL' } : undefined);
+  const databaseName = databases[0]?.ref;
   const [values, setValues] = useState(() => initialValues());
   const [command, setCommand] = useState('');
   const [choice, setChoice] = useState(PUBLIC_IMAGE);
@@ -129,7 +132,7 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
             <input id="app-start" className="inp font-mono" value={command} placeholder="Use the image default" onChange={(event) => setCommand(event.target.value)} />
           </Field>
         </div>
-        <AppVariables rows={values.env} errors={errors.env} databaseName={databaseName} mysql={mysql} onRows={(env) => set({ env })} onDraft={setDraft} />
+        <AppVariables rows={values.env} errors={errors.env} databases={databases} onRows={(env) => set({ env })} onDraft={setDraft} />
         <p className={HINT}>{sizeNote && `${sizeNote} `}{values.internal ? 'The app gets no address; the other apps of this project reach it on its internal ports, with the private network on.' : 'The app gets an address on the platform; add your own domain later in Settings.'}</p>
         {isTrustRequired(failure) && <VerifyAccountCard />}
         {failure != null && !isTrustRequired(failure) && <ErrorState title={apiErrorMessage(failure, 'The app could not be created')}>Nothing was deployed. Fix the problem and deploy again.</ErrorState>}

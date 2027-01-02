@@ -59,7 +59,7 @@ describe('AppVariables', () => {
   test('a draft is reported while typing and cleared once added', async () => {
     const onDraft = vi.fn();
     const onRows = vi.fn();
-    render(<AppVariables rows={[]} databaseName="app" onRows={onRows} onDraft={onDraft} />);
+    render(<AppVariables rows={[]} databases={[{ ref: 'app', label: 'app', mysql: false }]} onRows={onRows} onDraft={onDraft} />);
     await userEvent.type(screen.getByLabelText('New variable name'), 'A');
     expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'A' }));
     await userEvent.click(screen.getByRole('button', { name: 'Add variable' }));

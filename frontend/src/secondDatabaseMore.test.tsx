@@ -5,6 +5,7 @@ import { api } from './api/client';
 import { database, plane, renderTab, resetPlane } from './components/services/v2/dbTabTestKit';
 import { LifecycleCard } from './components/project/v2/settings/LifecycleCard';
 import { DeleteDatabaseModal } from './components/containers/DeleteDatabaseModal';
+import { AppPanel } from './components/services/v2/AppPanel';
 import { AppStep } from './components/services/v2/add/AppStep';
 vi.mock('./api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), put: vi.fn() } }));
 const ref = (sourceName: string, name = 'DATABASE_URL') => ({ name, kind: 'reference', reference: { sourceKind: 'database', sourceName, variable: 'DATABASE_URL' } });
@@ -31,17 +32,37 @@ const ask = async (of: ReturnType<typeof database>) => {
 };
 const names = (d: HTMLElement, l: string) => { const x = within(d).queryByRole('list', { name: l }); return x ? within(x).getAllByRole('link').map((e) => e.textContent) : []; };
 const settled = (d: HTMLElement) => waitFor(() => expect(within(d).queryByText('Looking up the running apps…')).toBeNull());
+const panel = (tab: string, project = 'p1', id = 'web') => renderTab(<AppPanel projectId={project} appId={id} tab={tab} onTab={vi.fn()} onClose={vi.fn()} />);
+const openApp = (env: unknown[] = [ref('app')]) => { plane.routes['/projects/p1/apps/web'] = app('web', 'p1', env); plane.routes['/projects/p1/apps/blog'] = { ...app('blog', 'p1', []) }; plane.routes['/projects/p1/apps/web/deploys*'] = []; plane.routes['/projects/p1/apps/blog/deploys*'] = []; };
   const step = () => renderTab(<AppStep projectId="p1" name="umami" databaseName="app" onBack={vi.fn()} onCancel={vi.fn()} onCreated={vi.fn()} onPartial={vi.fn()} onDeployFailed={vi.fn()} />);
 
 const project = (services: unknown[]) => [{ id: 'prj-1', orgId: 'org-1', name: 's', status: 'ACTIVE', namespace: 'ns', createdAt: '2026-09-27T01:00:00Z', services }];
 const offered = (label: string) => within(screen.getByLabelText(label)).getAllByRole('option').map((o) => o.textContent);
 const wait = (ms = 250) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 describe('an app on the second database, more ways', () => {
+  test('R2 own database still built and unnamed, two others ready: no nameless choice', async () => {
+    const own = database({ status: 'PROVISIONING' }); const third = database({ projectId: 'p3', databaseName: 'third' });
+    plane.routes['/projects'] = project([svc('p1', 'main', 'PROVISIONING'), svc('p2', 'umamidb'), svc('p3', 'third')]); plane.routes['/provision'] = [own, second, third]; plane.routes['/provision/p1'] = own;
+    renderTab(<AppStep projectId="p1" name="umami" onBack={vi.fn()} onCancel={vi.fn()} onCreated={vi.fn()} onPartial={vi.fn()} onDeployFailed={vi.fn()} />); await wait();
+    expect(offered('Reference').filter((o) => /^ *›/.test(o ?? ''))).toEqual([]);
+  });
+  test('R4 a second database that is being deleted is not offered', async () => {
+    plane.routes['/projects'] = project([svc('p1', 'main'), svc('p2', 'umamidb', 'PENDING_DELETION')]); step(); await wait();
+    expect(offered('Reference').some((o) => /stats/.test(o ?? ''))).toBe(false);
+  });
+  test('R4b an app that already reads a database being deleted keeps it', async () => {
+    plane.routes['/projects'] = project([svc('p1', 'main'), svc('p2', 'umamidb', 'PENDING_DELETION')]); openApp([ref('stats')]); panel('variables'); await userEvent.click(await screen.findByRole('button', { name: 'Edit DATABASE_URL' })); await wait();
+    expect(screen.getByLabelText('Reference a database variable')).toHaveDisplayValue('stats → DATABASE_URL'); await userEvent.click(screen.getByRole('button', { name: 'Save variable' })); await waitFor(() => expect(api.patch).toHaveBeenCalled()); expect((vi.mocked(api.patch).mock.calls[0][1] as { env: unknown[] }).env).toEqual([ref('stats')]);
+  });
   test('R5 honest: one database and its read replica reads as one', async () => {
     const rep = database({ projectId: 'p2', databaseName: 'app', kind: 'READ_REPLICA' } as never);
     plane.routes['/projects'] = project([svc('p1', 'main'), svc('p2', 'main-replica')]); plane.routes['/provision'] = [main, rep]; plane.failing.add(A2);
     const u = step(); await wait(); expect(offered('Reference')).toContain('Database › DATABASE_URL'); expect(offered('Reference').filter((o) => /DATABASE_URL/.test(o ?? '')).length).toBe(1); u.unmount();
     const d2 = await ask(main); await settled(d2); expect(names(d2, FAIL)).toEqual(['web']); expect(d2).not.toHaveTextContent('until its next deploy');
+  });
+  test('R7 one database left, app refers to it by id: edit and save keep the id', async () => {
+    plane.routes['/projects'] = project([svc('p1', 'main')]); openApp([ref('p1')]); panel('variables'); await userEvent.click(await screen.findByRole('button', { name: 'Edit DATABASE_URL' })); await wait();
+    await userEvent.click(await screen.findByRole('button', { name: 'Save variable' })); await waitFor(() => expect(api.patch).toHaveBeenCalled()); expect((vi.mocked(api.patch).mock.calls[0][1] as { env: unknown[] }).env).toEqual([ref('p1')]);
   });
   test('R8 delete dialog of the second names an app of the first that reads it', async () => {
     plane.routes[A1] = [app('web', 'p1', [ref('app'), ref('stats', 'S')])]; plane.routes[A2] = [];
