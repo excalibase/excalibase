@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -142,4 +143,30 @@ func TestRemoveDomain_OtherDomainsStay(t *testing.T) {
 			t.Errorf("the certificate of %s: %v", host, err)
 		}
 	}
+}
+
+// Two people remove the same domain at the same moment: one does it, the other reads that it is gone.
+func TestRemoveDomain_TwiceAtTheSameMoment(t *testing.T) {
+	f := newRenamedDomain(t)
+	f.issued(t, "storefront", ownDomain)
+	f.rename(appNewName)
+	f.deploy(t, brokenImage, nil, apphost.DeployStatusFailed)
+	answers := make([]error, 2)
+	var both sync.WaitGroup
+	for i := range answers {
+		both.Add(1)
+		go func() {
+			defer both.Done()
+			answers[i] = f.removeDomain()
+		}()
+	}
+	both.Wait()
+	first, second := answers[0], answers[1]
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, apphost.ErrDomainNotFound) {
+		t.Errorf("answers %v", answers)
+	}
+	f.wantNothingOf(t, "removed twice at once")
 }

@@ -152,4 +152,41 @@ describe('EXC-1562: everybody else as today', () => {
     await client.invalidateQueries({ queryKey: ['project-rights', 'p1'] });
     await waitFor(() => expect(result.current.reason).toMatch(/You are a Viewer/));
   });
+
+  test.each([[500, true], [undefined, true], [429, true], [403, false], [404, false], [409, false]])('a later read that ends with %s: the right stays is %s', async (status, stays) => {
+    plane.routes[RIGHTS] = DEVELOPER;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useProjectGate('p1', 'developer', 'x'), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+    await waitFor(() => expect(result.current.allowed).toBe(true));
+    const usual = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation((url: string) => (url === RIGHTS ? Promise.reject(Object.assign(new Error('x'), { response: status && { status } })) as never : usual(url)));
+    await client.invalidateQueries({ queryKey: ['project-rights', 'p1'] });
+    await settle();
+    expect(asked()).toBe(2);
+    expect(result.current.allowed).toBe(stays);
+  });
+
+  test.each([['null', null], ['text', '<html>'], ['an empty object', {}], ['a list', []]])('an answer of %s gives nothing more and ends the wait', async (_name, body) => {
+    plane.routes[RIGHTS] = body;
+    const { result } = renderHook(() => useProjectGate('p1', 'developer', 'x'), { wrapper: inQuery });
+    await waitFor(() => expect(result.current.reason).toMatch(/You are a Viewer/));
+    expect(result.current.allowed).toBe(false);
+  });
+
+  test('a right on one project offers nothing on its neighbour, at no moment', async () => {
+    plane.routes[RIGHTS] = DEVELOPER;
+    plane.routes['/projects/p2/access/'] = VIEWER;
+    plane.routes['/provision/p2'] = database();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const offered: string[] = [];
+    const { result, rerender } = renderHook(({ id }) => {
+      const gate = useProjectGate(id, 'developer', 'x');
+      if (gate.allowed) offered.push(id);
+      return gate;
+    }, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>, initialProps: { id: 'p1' } });
+    await waitFor(() => expect(result.current.allowed).toBe(true));
+    rerender({ id: 'p2' });
+    await waitFor(() => expect(result.current.reason).toMatch(/You are a Viewer/));
+    expect(offered).not.toContain('p2');
+  });
 });

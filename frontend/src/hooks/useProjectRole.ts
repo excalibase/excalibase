@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { listMyOrgs } from '../api/orgs';
 import { useAuthStore } from '../stores/auth-store';
+import { serverErrorStatus } from '../utils/serverError';
 import type { DatabaseInstance } from '../types';
 
 // What the caller may do on a project: their role in its org (Owner ⊇ Admin ⊇ Developer ⊇ Viewer), or what the server
@@ -31,11 +32,13 @@ interface ProjectRights {
   canAdminister?: boolean;
 }
 
-async function readRights(projectId: string): Promise<ProjectRights> {
+async function readRights(projectId: string, known: ProjectRights | undefined): Promise<ProjectRights> {
   try {
     return (await api.get<ProjectRights>(`/projects/${projectId}/access/`)).data ?? {};
-  } catch {
-    return {};
+  } catch (error) {
+    const status = serverErrorStatus(error) ?? 0;
+    const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    return refused ? {} : known ?? {};
   }
 }
 
@@ -46,11 +49,13 @@ function withRights(role: string | null, rights: ProjectRights | undefined): str
 
 // A project being deleted or restored answers 409, and a failed read says nothing: then the org role alone counts. Such a
 // read is an empty answer and not an error: an error is asked again by every part that opens, and the page would
-// fall back to loading each time.
+// fall back to loading each time. A later read that fails without a refusal keeps what the server said before.
 function useProjectRights(projectId: string, enabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = ['project-rights', projectId];
   return useQuery({
-    queryKey: ['project-rights', projectId],
-    queryFn: () => readRights(projectId),
+    queryKey,
+    queryFn: () => readRights(projectId, client.getQueryData<ProjectRights>(queryKey)),
     enabled,
     staleTime: 30_000,
   });
