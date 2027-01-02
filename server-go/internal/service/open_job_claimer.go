@@ -14,8 +14,8 @@ type OpenJobClaimer struct {
 	Inner ProjectOperationClaimer
 	// Open says whether the project has an open job on the queue.
 	Open func(ctx context.Context, projectID string) (bool, error)
-	// Held says whether staff hold the project's job: then a delete of today's way does not get the project either.
-	Held func(ctx context.Context, projectID string) (bool, error)
+	// RefusesDelete says whether the open job keeps a delete away too: staff hold it, or the database is being restored.
+	RefusesDelete func(ctx context.Context, projectID string) (bool, error)
 	// Older is asked before what removes or replaces a database: our own one may be older than the work done.
 	Older RemovalGate
 }
@@ -38,7 +38,7 @@ const OperationRestoreEnd ProjectOperation = "end of a restore"
 var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationDeletionBack: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true, OperationRetryFailed: true}
 
 // Claim takes the lease first and looks then, so a job saved in between is seen or waits for this lease. A delete is let
-// through, unless staff hold the job: it takes over any open one, whose row goes with the project's rows.
+// through over any open job but one that RefusesDelete names: that job's row goes with the project's rows.
 func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
 	if replaces[op] {
 		// A delete taken back removes nothing: refused for a note that is only silent, the project would go when its day comes.
@@ -52,7 +52,7 @@ func (c *OpenJobClaimer) Claim(ctx context.Context, projectID string, op Project
 	}
 	busy := c.Open
 	if op == OperationDeletion {
-		busy = c.Held
+		busy = c.RefusesDelete
 	}
 	askCtx, done := context.WithTimeout(ctx, gateAnswers)
 	defer done()
@@ -75,11 +75,11 @@ func (c *OpenJobClaimer) RefuseDeletion(ctx context.Context, projectID string) e
 	}
 	askCtx, done := context.WithTimeout(ctx, gateAnswers)
 	defer done()
-	held, err := c.Held(askCtx, projectID)
+	refuses, err := c.RefusesDelete(askCtx, projectID)
 	if err != nil {
-		return fmt.Errorf("look whether staff hold the project's job: %w", err)
+		return fmt.Errorf("look whether the project's job keeps a delete away: %w", err)
 	}
-	if held {
+	if refuses {
 		return fmt.Errorf(errForProjectFmt, ErrProjectOperationRunning, projectID)
 	}
 	return nil

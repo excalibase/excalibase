@@ -40,7 +40,7 @@ func queueGate(cfg config.AppConfig, store *pgstore.Store, client *k8s.Client) *
 
 // openJobClaimer puts the queue's rules before every lease of today's way.
 func openJobClaimer(inner service.ProjectOperationClaimer, store *pgstore.Store, gate *duework.Gate) *service.OpenJobClaimer {
-	return &service.OpenJobClaimer{Inner: inner, Open: store.OpenRoute, Held: store.HeldRoute, Older: gate.Older}
+	return &service.OpenJobClaimer{Inner: inner, Open: store.OpenRoute, RefusesDelete: store.RefusesDelete, Older: gate.Older}
 }
 
 // startRoutes runs the queue on every server, also with no kind on it yet. Without the right to the note nothing could be

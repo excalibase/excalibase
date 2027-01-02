@@ -31,7 +31,7 @@ const (
 // server would keep its locks: all servers wait for the claim's, a customer's click for the row's.
 const endIdleTx = `SET LOCAL idle_in_transaction_session_timeout = '10s'`
 
-// startRoute saves a new job, or takes over an open one that is replaced or was taken back. It holds takenBack word for word.
+// startRoute saves a new job, or takes over an open one that is replaced or was taken back. It holds takenBack and storage.RestoreRoute word for word.
 const startRoute = `
 		INSERT INTO due_work (kind, project_id, route, org_id, steps, data, due_at, begun_at, moved_at, number, said_at)
 		VALUES ('project', $1, $2, $3, $4, COALESCE($5::jsonb, '{}'), clock_timestamp(), GREATEST(clock_timestamp(), (SELECT stopped_at + interval '1 microsecond' FROM route_noted)), clock_timestamp(), nextval('route_number'),
@@ -40,12 +40,12 @@ const startRoute = `
 			route = EXCLUDED.route, org_id = EXCLUDED.org_id, steps = EXCLUDED.steps, data = CASE WHEN '*' = ANY($6) THEN COALESCE((SELECT jsonb_object_agg('was.' || key, value) FROM jsonb_each(due_work.data)), '{}') ELSE '{}' END || EXCLUDED.data, done = '{}', hung = FALSE,
 			undoing = FALSE, attempts = 0, failures = 0, looks = 0, moved_at = EXCLUDED.moved_at, last_error = '', lease_owner = NULL, lease_expires_at = NULL,
 			due_at = EXCLUDED.due_at, begun_at = EXCLUDED.begun_at, number = EXCLUDED.number, said_at = EXCLUDED.said_at
-		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6)) OR EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)
+		WHERE due_work.route <> EXCLUDED.route AND (due_work.route = ANY($6) OR '*' = ANY($6) AND due_work.route <> 'restore') OR EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)
 		RETURNING xmin = pg_current_xact_id()::xid`
 
 // StartRouteTx saves the job in the caller's transaction, before the caller writes the project's status (lockJob says why). The same order again joins the open one; another order of the same route (a restore of another
 // backup), or one that is being undone, is busy; ChangeRouteTx in the same transaction then changes it. replaces names the
-// open routes it takes the row over from; "*" is all, and only that one (a delete) sees their data, each name as "was.name":
+// open routes it takes the row over from; "*" is all but a restore (storage.RestoreRoute), and only that one (a delete) sees their data, each name as "was.name":
 // a last backup of the job before it is never its own. A job that was taken back beside the queue (takenBack) is nobody's any
 // more: every click of a kind on the queue begins anew over it. started: the click writes the project's state in this same transaction, or it is not its
 // word. Not started, it joined: the state is the job's by now, so the click writes none. It would put a project whose database is

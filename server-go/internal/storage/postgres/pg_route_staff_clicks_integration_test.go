@@ -29,7 +29,7 @@ func TestAHoldInTheSevenDaysIsTold(t *testing.T) {
 		}
 	}
 	r.state("back", "PAUSED") // taken back; the customer goes on
-	held, _ := r.HeldRoute(t.Context(), "back")
+	held, _ := r.RefusesDelete(t.Context(), "back")
 	// two days go by: every time in the row moves two days into the past
 	mustExec(t, r.Store, `UPDATE due_work SET due_at = due_at - interval '2 days', moved_at = moved_at - interval '2 days', begun_at = begun_at - interval '2 days', updated_at = updated_at - interval '2 days'`)
 	if found, _, err := r.HoldRoute(t.Context(), "sleeps"); !found || err != nil { // held again: it is still held since two days
@@ -53,7 +53,7 @@ func TestAnyOrderOfClicksKeepsTheCustomersWordAndTheHold(t *testing.T) {
 		mustExec(t, r.Store, `UPDATE database_instances SET status = 'ACTIVE' WHERE project_id = $1`, c.p)
 		for i := 0; i < 14; i++ {
 			c.click(rng.Intn(10), i)
-			if h, _ := r.HeldRoute(t.Context(), c.p); h != c.held {
+			if h, _ := r.RefusesDelete(t.Context(), c.p); h != c.held {
 				c.fail("held %v, staff say %v", h, c.held)
 				c.held = h
 			}
@@ -167,7 +167,7 @@ func (c *clicks) oldDelete() {
 	if s := c.status(); s != "PAUSED" && s != "ACTIVE" {
 		return
 	}
-	if h, _ := c.HeldRoute(c.t.Context(), c.p); !h {
+	if h, _ := c.RefusesDelete(c.t.Context(), c.p); !h {
 		mustExec(c.t, c.Store, `UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, c.p)
 		c.say("old delete")
 		c.keep = false

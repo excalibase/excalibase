@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -119,8 +120,8 @@ func TestAHoldBesideATakeBackStands(t *testing.T) {
 	if err := errors.Join(hold.Commit(), <-done); err != nil {
 		t.Fatal(err)
 	}
-	if held, err := r.HeldRoute(t.Context(), "p"); !held || err != nil {
-		t.Errorf("staff hold the project's job, and nothing says so any more: %v, %v", held, err)
+	if keeps, err := r.RefusesDelete(t.Context(), "p"); !keeps || err != nil {
+		t.Errorf("staff hold the project's job, and nothing says so any more: %v, %v", keeps, err)
 	}
 }
 
@@ -161,4 +162,34 @@ func TestWhoGetsNoLockChangesNothing(t *testing.T) {
 	if ok, err := r.SaveRoute(t.Context(), job, nil); !ok || err != nil {
 		t.Errorf("the job's own save afterwards: %v, %v", ok, err)
 	}
+}
+
+// An open restore keeps a delete away, at the click and in its transaction, until it is taken back. Any other open job does not.
+func TestAnOpenRestoreKeepsADeleteAway(t *testing.T) {
+	r := routeStore(t)
+	r.mustSay(storage.RestoreRoute, "res", "RESTORING")
+	r.mustSay("pause", "pau", "PAUSING")
+	click := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.LifecycleLock), Open: r.OpenRoute, RefusesDelete: r.RefusesDelete,
+		Older: func(context.Context) (bool, error) { return false, nil }}
+	gets := func(when, project string, want bool) {
+		t.Helper()
+		if err := click.RefuseDeletion(t.Context(), project); (err == nil) != want || err != nil && !errors.Is(err, service.ErrProjectOperationRunning) {
+			t.Errorf("%s: the click is told %v", when, err)
+		}
+		release, claimed, err := click.Claim(t.Context(), project, service.OperationDeletion)
+		if claimed != want || err != nil {
+			t.Errorf("%s: the delete gets the project %v, %v", when, claimed, err)
+		}
+		if claimed {
+			release()
+		}
+	}
+	gets("a pause is open", "pau", true)
+	gets("a restore is open", "res", false)
+	if err := r.says("delete", "res", "PENDING_DELETION", "*"); !errors.Is(err, ErrRouteBusy) || r.status("res") != "RESTORING" {
+		t.Errorf("the transaction of a delete: %v, the project is %s", err, r.status("res"))
+	}
+	r.state("res", "ACTIVE")
+	gets("the restore was taken back", "res", true)
+	r.mustSay("delete", "res", "PENDING_DELETION", "*")
 }

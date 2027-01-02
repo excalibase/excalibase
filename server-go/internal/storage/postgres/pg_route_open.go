@@ -9,9 +9,13 @@ func (s *Store) OpenRoute(ctx context.Context, projectID string) (open bool, err
 	return open, err
 }
 
-// HeldRoute says whether staff hold the project's job. A hold stays when the customer takes the work back or asks for more: only
-// staff let it go.
-func (s *Store) HeldRoute(ctx context.Context, projectID string) (held bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1 AND on_hold)`, projectID).Scan(&held)
-	return held, err
+// refusesDelete holds takenBack and storage.RestoreRoute word for word.
+const refusesDelete = `SELECT EXISTS (SELECT 1 FROM due_work WHERE kind = 'project' AND project_id = $1
+		AND (on_hold OR route = 'restore' AND NOT EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at)))`
+
+// RefusesDelete says whether the project's open job keeps a delete away: staff hold it, or its database is being restored. A
+// delete goes past every other one. A hold stays when the customer takes the work back or asks for more: only staff let it go.
+func (s *Store) RefusesDelete(ctx context.Context, projectID string) (refuses bool, err error) {
+	err = s.db.QueryRowContext(ctx, refusesDelete, projectID).Scan(&refuses)
+	return refuses, err
 }

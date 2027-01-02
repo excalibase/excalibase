@@ -100,8 +100,12 @@ func TestAClickJoinsReplacesOrIsRefused(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
-	if err := r.start("delete", "p", "o", nil, "*"); err != nil || r.one(`SELECT route FROM due_work WHERE project_id = 'p'`) != "delete" {
-		t.Errorf("a delete takes over everything: %v", err)
+	if err := r.start("delete", "p", "o", nil, "*"); !errors.Is(err, ErrRouteBusy) || r.one(`SELECT route FROM due_work WHERE project_id = 'p'`) != storage.RestoreRoute {
+		t.Errorf("a delete leaves a restore alone: %v", err)
+	}
+	r.mustStart("create", "q", "o")
+	if err := r.start("delete", "q", "o", nil, "*"); err != nil || r.one(`SELECT route FROM due_work WHERE project_id = 'q'`) != "delete" {
+		t.Errorf("a delete takes over everything else: %v", err)
 	}
 	if err := r.start("", "p", "o", nil); err == nil {
 		t.Error("a job without a route is taken")

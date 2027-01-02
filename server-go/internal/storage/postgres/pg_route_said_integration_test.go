@@ -311,7 +311,7 @@ func TestAHeldDeleteIsHeldForTodaysWayToo(t *testing.T) {
 	r := routeStore(t)
 	r.mustSay("delete", "p", "PENDING_DELETION")
 	mustExec(t, r.Store, `UPDATE due_work SET on_hold = true WHERE project_id = 'p'`)
-	c := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.LifecycleLock), Open: r.OpenRoute, Held: r.HeldRoute, Older: func(context.Context) (bool, error) { return false, nil }}
+	c := &service.OpenJobClaimer{Inner: service.NewAdvisoryOperationClaimer(r.LifecycleLock), Open: r.OpenRoute, RefusesDelete: r.RefusesDelete, Older: func(context.Context) (bool, error) { return false, nil }}
 	gets := func(when string, op service.ProjectOperation, want bool) {
 		t.Helper()
 		release, claimed, err := c.Claim(t.Context(), "p", op)
