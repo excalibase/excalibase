@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
@@ -195,7 +198,7 @@ func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 // wireWarmPool builds the warm pool when it is wanted, starts its planner and
 // the idle sleep on the leading replica, and returns the waker's handler and the engine's wake; a
 // missing part stops the boot. Off, it builds nothing and returns nil.
-func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) (*handler.WakerHandler, *handler.ProjectWakeHandler) {
+func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService, functions edgefn.Store) (*handler.WakerHandler, *handler.ProjectWakeHandler) {
 	if !warmPoolWanted(cfg) {
 		return nil, nil
 	}
@@ -211,7 +214,11 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err := wireHeldBackupWaker(provSvc, kube, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
-	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader)
+	keep, err := keepAwakeRule(cfg, sqlStore, functions)
+	if err != nil {
+		log.Fatal(err)
+	}
+	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader, keep)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -234,4 +241,23 @@ func offerServerless(provSvc *service.ProvisioningService, sw service.Serverless
 	if provSvc != nil && wakerReachable {
 		provSvc.SetServerlessSwitch(sw)
 	}
+}
+
+// keepAwakeRule is the platform's half of the keep-awake rules (EXC-1164).
+// functions is the deploy handler's own store: the file store reads its
+// directory once, so a second one would not see later deploys.
+func keepAwakeRule(cfg config.AppConfig, sqlStore storage.PlatformStore, functions edgefn.Store) (warmpool.KeepReason, error) {
+	instances, hasInstances := sqlStore.(storage.InstanceStore)
+	replicas, hasReplicas := sqlStore.(storage.ReplicaReader)
+	database, hasApps := sqlStore.(interface{ DB() *sql.DB })
+	if !hasInstances || !hasReplicas || !hasApps {
+		return nil, errors.New("serverless warm pool: the platform store must list projects, replicas and apps")
+	}
+	rules, err := service.NewKeepAwakeRules(instances, replicas, apphost.NewPostgresAppStore(database.DB()), functions, appDatabasesFor(cfg, instances))
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, db warmpool.Database) (string, error) {
+		return rules.Reason(ctx, db.ProjectID)
+	}, nil
 }
