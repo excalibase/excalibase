@@ -6,9 +6,10 @@ import (
 	"fmt"
 )
 
-// OpenJobClaimer is the one place where today's way meets the queue. Every click and every pass that changes a project takes
-// its lease here, so a project with an open job is busy for all of them, also while that job waits for a machine or its turn
-// and nobody holds the lease. A new operation gets that without writing it.
+// OpenJobClaimer is the one place where today's way meets the queue. Every click and every pass of today's way that changes a
+// project takes its lease here, so a project with an open job is busy for all of them, also while that job waits for a machine
+// or its turn and nobody holds the lease. A new operation gets that without writing it. Only a click of a kind that is on the
+// queue does not come here: it saves its job, and the job's row decides (StartRouteTx).
 type OpenJobClaimer struct {
 	Inner ProjectOperationClaimer
 	// Open says whether the project has an open job on the queue.
