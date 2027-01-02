@@ -85,7 +85,7 @@ test.describe('Realtime page', () => {
       tables: [
         { schema: 'public', table: 'posts', enabled: false },
         { schema: 'public', table: 'comments', enabled: false },
-        { schema: 'nosql', table: 'notes', enabled: false },
+        { schema: 'app', table: 'notes', enabled: false },
       ],
     });
 
@@ -94,7 +94,7 @@ test.describe('Realtime page', () => {
     await expect(page.getByTestId('realtime-counter')).toContainText('0');
     await expect(page.getByTestId('realtime-counter')).toContainText('3');
 
-    for (const id of ['public-posts', 'public-comments', 'nosql-notes']) {
+    for (const id of ['public-posts', 'public-comments', 'app-notes']) {
       const cb = page.getByTestId(`realtime-toggle-${id}`);
       await expect(cb).not.toBeChecked();
     }
@@ -154,14 +154,14 @@ test.describe('Realtime page', () => {
       tables: [
         { schema: 'public', table: 'posts', enabled: false },
         { schema: 'public', table: 'comments', enabled: false },
-        { schema: 'nosql', table: 'notes', enabled: true },
+        { schema: 'app', table: 'notes', enabled: true },
       ],
     });
 
     await page.goto('/project/test-project/realtime');
     await page.getByTestId('realtime-search').fill('notes');
 
-    await expect(page.getByTestId('realtime-row-nosql-notes')).toBeVisible();
+    await expect(page.getByTestId('realtime-row-app-notes')).toBeVisible();
     await expect(page.getByTestId('realtime-row-public-posts')).not.toBeVisible();
   });
 

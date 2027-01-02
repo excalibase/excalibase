@@ -34,8 +34,8 @@ func TestBuildProjectRoleSQL_DoesNotAlterRoleApp(t *testing.T) {
 }
 
 // TestBuildProjectRoleSQL_PublicationIsEmpty asserts the publication is
-// created without FOR ALL TABLES. Opt-in by default — users (or the
-// NoSQL auto-create flow) explicitly add tables.
+// created without FOR ALL TABLES. Opt-in by default — users
+// explicitly add tables.
 func TestBuildProjectRoleSQL_PublicationIsEmpty(t *testing.T) {
 	sql := BuildProjectRoleSQL("authPass", "appPass", "watcherPass", "app", "cdc_watcher_pub")
 

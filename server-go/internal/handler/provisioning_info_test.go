@@ -93,7 +93,6 @@ func TestGetProjectInfo_Success(t *testing.T) {
 		OrgID:              testUUID,
 		OrgSlug:            "acme",
 		OrgName:            "Acme Corp",
-		RealtimeAutoEnable: true,
 		CorsAllowedOrigins: []string{},
 		AllowNewUsers:      true,
 	}
@@ -204,5 +203,44 @@ func TestGetProjectInfo_OrgMissing_Returns503(t *testing.T) {
 
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status: got %d, want 503 (body=%s)", w.Code, w.Body.String())
+	}
+}
+
+// EXC-1636: /info carries no setting of the removed NoSQL store.
+func TestGetProjectInfo_CarriesNoRealtimeSetting(t *testing.T) {
+	r, store := setupInfoRouter(t)
+	if err := store.CreateUser(context.Background(), &domain.User{
+		ID: "owner-plain", Username: testutil.FixtureToken("ownerplain"), Email: "ownerplain@test.com",
+		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true,
+	}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := store.CreateOrg(context.Background(), &domain.Org{
+		ID: "a1b2c3d4-0000-4000-8000-000000000002", Name: "Plain Org", Slug: "plain-org", Tier: domain.Free,
+		OwnerID: "owner-plain",
+	}); err != nil {
+		t.Fatalf("CreateOrg: %v", err)
+	}
+	if err := store.Create(&domain.DatabaseInstance{
+		ProjectID: "proj-plain-info", ProjectName: "web",
+		OrgID: "a1b2c3d4-0000-4000-8000-000000000002", OwnerID: "owner-plain", Status: "ACTIVE",
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/projects/proj-plain-info/info", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status: got %d, want 200 (body=%s)", w.Code, w.Body.String())
+	}
+	var body map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, sent := body["realtimeAutoEnable"]; sent {
+		t.Errorf("the answer still carries realtimeAutoEnable: %v", body)
+	}
+	if body["projectId"] != "proj-plain-info" || body["orgSlug"] != "plain-org" {
+		t.Errorf("the rest of the answer changed: %v", body)
 	}
 }
