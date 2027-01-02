@@ -22,10 +22,10 @@ func previewDatabaseHarness(t *testing.T) (*rotationHarness, *PreviewDatabase) {
 	t.Helper()
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[vaultCredentialPath(rotProject, roleReader)] = map[string]string{
+	h.vault.file(vaultCredentialPath(rotProject, roleReader), map[string]string{
 		"host": "db.internal", "port": "5432", "database": "app",
 		"username": roleReader, "password": testutil.FixturePassword(roleReader),
-	}
+	})
 	return h, NewPreviewDatabase(h.svc, nil)
 }
 
@@ -81,7 +81,7 @@ func TestPreviewDatabaseGrant_RefusesWhatIsNotAPreviewID(t *testing.T) {
 
 func TestPreviewDatabase_RefusesAProjectWithNoReaderAndSaysWhy(t *testing.T) {
 	h, access := previewDatabaseHarness(t)
-	delete(h.vault.data, vaultCredentialPath(rotProject, roleReader))
+	h.vault.drop(vaultCredentialPath(rotProject, roleReader))
 	var refusal *apppreviews.DatabaseRefusal
 	if err := access.Supported(context.Background(), rotProject); !errors.As(err, &refusal) || !errors.Is(err, ErrPreviewDatabaseNoReader) {
 		t.Fatalf("Supported = %v", err)

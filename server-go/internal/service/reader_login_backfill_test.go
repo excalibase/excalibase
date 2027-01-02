@@ -18,8 +18,8 @@ func readerBackfillHarness(t *testing.T) *rotationHarness {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
 	h.svc.SetFeatures(features.NewStatic())
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)})
 	return h
 }
 
@@ -29,7 +29,7 @@ func TestCreateReaderLogin_CreatesFilesAndAdmitsTheLoginOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateReaderLogin: %v", err)
 	}
-	record := h.vault.data[vaultCredentialPath(rotProject, roleReader)]
+	record := h.vault.at(vaultCredentialPath(rotProject, roleReader))
 	if login.Username != roleReader || len(login.Password) < 32 || record["password"] != login.Password || record["username"] != roleReader {
 		t.Fatalf("login %+v, record %v", login, record)
 	}
@@ -43,7 +43,7 @@ func TestCreateReaderLogin_CreatesFilesAndAdmitsTheLoginOnce(t *testing.T) {
 	if _, err := h.svc.CreateReaderLogin(context.Background(), rotProject); !errors.Is(err, ErrReaderLoginExists) {
 		t.Errorf("second call = %v, want ErrReaderLoginExists", err)
 	}
-	if h.vault.data[vaultCredentialPath(rotProject, roleReader)]["password"] != login.Password {
+	if h.vault.at(vaultCredentialPath(rotProject, roleReader))["password"] != login.Password {
 		t.Error("a second call replaced the filed password")
 	}
 }
@@ -55,7 +55,7 @@ func TestCreateReaderLogin_ASQLFailureFilesNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "create the read-only login") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, filed := h.vault.data[vaultCredentialPath(rotProject, roleReader)]; filed {
+	if _, filed := h.vault.filed(vaultCredentialPath(rotProject, roleReader)); filed {
 		t.Error("a login that was not created was filed")
 	}
 }
@@ -80,7 +80,7 @@ func TestCreateReaderLogin_AClusterUpdateFailureRunsNothing(t *testing.T) {
 	if _, err := h.svc.CreateReaderLogin(context.Background(), rotProject); err == nil {
 		t.Fatal("a login was reported created on a cluster that refused the change")
 	}
-	if _, filed := h.vault.data[vaultCredentialPath(rotProject, roleReader)]; filed || len(h.kube.ExecStdin) != 0 {
+	if _, filed := h.vault.filed(vaultCredentialPath(rotProject, roleReader)); filed || len(h.kube.ExecStdin) != 0 {
 		t.Error("a refused cluster change left SQL or a filed login behind")
 	}
 }
@@ -94,8 +94,8 @@ func TestCreateReaderLogin_AFilingFailureCanBeRetried(t *testing.T) {
 	}
 	h.svc.SetVault(h.vault)
 	login, err := h.svc.CreateReaderLogin(context.Background(), rotProject)
-	if err != nil || h.vault.data[vaultCredentialPath(rotProject, roleReader)]["password"] != login.Password {
-		t.Fatalf("retry: %v, filed %v", err, h.vault.data[vaultCredentialPath(rotProject, roleReader)])
+	if err != nil || h.vault.at(vaultCredentialPath(rotProject, roleReader))["password"] != login.Password {
+		t.Fatalf("retry: %v, filed %v", err, h.vault.at(vaultCredentialPath(rotProject, roleReader)))
 	}
 }
 

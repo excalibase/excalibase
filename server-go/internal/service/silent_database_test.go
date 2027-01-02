@@ -67,7 +67,7 @@ func appRecord() map[string]string {
 // unblock its login, so each one-off connection must bound itself.
 func TestRestoreProbeFailsWhenTheDatabaseDoesNotAnswer(t *testing.T) {
 	vault := newFakeVault()
-	vault.data["projects/proj_a/credentials/excalibase_app"] = appRecord()
+	vault.file("projects/proj_a/credentials/excalibase_app", appRecord())
 	probe := &VaultDatabaseProbe{vault: vault, overrides: silentOverrides(t), timeout: defaultProbeTimeout}
 
 	answersWithin(t, 30*time.Second, func() error { return probe.Probe(context.Background(), "proj_a") })
@@ -91,7 +91,7 @@ func TestMigrationFailsWhenTheDatabaseDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	vault := newFakeVault()
-	vault.data["projects/proj_a/credentials/excalibase_app"] = appRecord()
+	vault.file("projects/proj_a/credentials/excalibase_app", appRecord())
 	migrations := NewMigrationService(store, vault, testHistory(t.TempDir()))
 	migrations.overrides = silentOverrides(t)
 

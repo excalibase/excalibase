@@ -25,7 +25,7 @@ func (h *mongoUsersHarness) sync() (DocumentRecordOutcome, error) {
 }
 
 func (h *mongoUsersHarness) record() map[string]string {
-	return h.vault.data[documentRecordVaultPath(mongoProject)]
+	return h.vault.at(documentRecordVaultPath(mongoProject))
 }
 
 // loginChangesSince is whether any statement after the first n made or dropped a role.
@@ -64,15 +64,19 @@ func staleAddressCases(t *testing.T) map[string]staleCase {
 			},
 		},
 		"the host changed": {
-			func(h *mongoUsersHarness) { h.record()["host"] = "old.example" },
+			func(h *mongoUsersHarness) {
+				h.vault.setField(documentRecordVaultPath(mongoProject), "host", "old.example")
+			},
 			func(record map[string]string) bool { return record["host"] != "old.example" },
 		},
 		"the port changed": {
-			func(h *mongoUsersHarness) { h.record()["port"] = "1" },
+			func(h *mongoUsersHarness) { h.vault.setField(documentRecordVaultPath(mongoProject), "port", "1") },
 			func(record map[string]string) bool { return record["port"] == "10260" },
 		},
 		"the database changed": {
-			func(h *mongoUsersHarness) { h.record()["database"] = "olddb" },
+			func(h *mongoUsersHarness) {
+				h.vault.setField(documentRecordVaultPath(mongoProject), "database", "olddb")
+			},
 			func(record map[string]string) bool { return record["database"] != "olddb" },
 		},
 	}
@@ -109,8 +113,10 @@ func checkStaleAddressRefreshed(t *testing.T, c staleCase) {
 
 func TestASyncReplacesARecordThatIsNotUsable(t *testing.T) {
 	for name, broken := range map[string]func(h *mongoUsersHarness){
-		"the login changed":    func(h *mongoUsersHarness) { h.record()["username"] = "someone" },
-		"the password is gone": func(h *mongoUsersHarness) { delete(h.record(), "password") },
+		"the login changed": func(h *mongoUsersHarness) {
+			h.vault.setField(documentRecordVaultPath(mongoProject), "username", "someone")
+		},
+		"the password is gone": func(h *mongoUsersHarness) { h.vault.dropField(documentRecordVaultPath(mongoProject), "password") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newMongoUsersHarness(t)
@@ -163,7 +169,7 @@ func TestASyncPutsNewlyDeclaredCollectionsWithoutReplacingTheLogin(t *testing.T)
 		t.Fatal(err)
 	}
 	password, statements := h.record()["password"], len(h.kube.ExecStdin)
-	h.vault.data[documentCollectionsVaultPath(mongoProject)] = map[string]string{"collections": `[{"name":"users"}]`}
+	h.vault.file(documentCollectionsVaultPath(mongoProject), map[string]string{"collections": `[{"name":"users"}]`})
 	outcome, err := h.sync()
 	if err != nil || outcome != DocumentRecordUpdated {
 		t.Fatalf("outcome %q err %v", outcome, err)
@@ -370,10 +376,9 @@ func TestASyncServesTheDeclarationFiledWhileItWaitedForTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	newer := `[{"name":"users"}]`
-	h.vault.afterGetPath = documentCollectionsVaultPath(mongoProject)
-	h.vault.afterGet = func() {
-		h.vault.data[documentCollectionsVaultPath(mongoProject)] = map[string]string{collectionsKey: newer}
-	}
+	h.vault.afterNextGet(documentCollectionsVaultPath(mongoProject), func() {
+		h.vault.file(documentCollectionsVaultPath(mongoProject), map[string]string{collectionsKey: newer})
+	})
 	if _, err := h.sync(); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +396,7 @@ func TestASyncRebuildsARecordThatCarriesAKeyTheEngineRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	password := h.record()["password"]
-	h.record()["uri"] = "mongodb://elsewhere"
+	h.vault.setField(documentRecordVaultPath(mongoProject), "uri", "mongodb://elsewhere")
 	outcome, err := h.sync()
 	if err != nil || outcome != DocumentRecordUpdated {
 		t.Fatalf("outcome %q err %v", outcome, err)

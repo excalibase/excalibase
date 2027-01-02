@@ -65,7 +65,7 @@ func TestReapplyCredentialsSetsTheFiledPasswordsBack(t *testing.T) {
 // A role that signs in with its certificate has no password to set.
 func TestReapplyCredentialsSkipsCertificateRoles(t *testing.T) {
 	h := newRotationHarness(t)
-	h.vault.data[rotAppCurrent] = tenantcert.Material{Cert: "cert", Key: "key", RootCert: "ca"}.AddTo(h.vault.data[rotAppCurrent])
+	h.vault.file(rotAppCurrent, tenantcert.Material{Cert: "cert", Key: "key", RootCert: "ca"}.AddTo(h.vault.at(rotAppCurrent)))
 	inst, _ := h.store.FindByProjectID(rotProject)
 	if err := h.svc.ReapplyCredentials(context.Background(), inst); err != nil {
 		t.Fatal(err)

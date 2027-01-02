@@ -37,7 +37,7 @@ func halfNarrowed(t *testing.T) (*mongoUsersHarness, *versionedDocs, *policyEven
 }
 
 func (h *mongoUsersHarness) recordedCollections() string {
-	return h.vault.data[documentRecordVaultPath(mongoProject)][domain.CredentialCollectionsKey]
+	return h.vault.at(documentRecordVaultPath(mongoProject))[domain.CredentialCollectionsKey]
 }
 
 func TestARefusedSwitchOnThatNarrowsTheRecordClosesOpenSubscriptions(t *testing.T) {

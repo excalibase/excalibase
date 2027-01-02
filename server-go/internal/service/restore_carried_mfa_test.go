@@ -37,7 +37,7 @@ func sourceKey(t *testing.T, vault *fakeVault) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault.data[domain.MFAKeyPath("src")] = map[string]string{domain.MFAKeyField: key}
+	vault.file(domain.MFAKeyPath("src"), map[string]string{domain.MFAKeyField: key})
 	return key
 }
 
@@ -48,10 +48,10 @@ func TestRestoredCopyGetsTheSourcesMFAKeyAtItsOwnPath(t *testing.T) {
 	if err := svc.CarryRestoredSettings(context.Background(), nil, "src", "dst"); err != nil {
 		t.Fatal(err)
 	}
-	if got := vault.data[domain.MFAKeyPath("dst")]; len(got) != 1 || got[domain.MFAKeyField] != key {
+	if got := vault.at(domain.MFAKeyPath("dst")); len(got) != 1 || got[domain.MFAKeyField] != key {
 		t.Fatal("the copy does not hold the source's key")
 	}
-	if vault.data[domain.MFAKeyPath("src")][domain.MFAKeyField] != key || len(settings.mfaOff) != 0 {
+	if vault.at(domain.MFAKeyPath("src"))[domain.MFAKeyField] != key || len(settings.mfaOff) != 0 {
 		t.Fatalf("source changed or MFA turned off: %v", settings.mfaOff)
 	}
 }
@@ -66,10 +66,10 @@ func TestAFailedRestoreRemovesTheCopysMFAKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	pc.Rollback(context.Background())
-	if _, kept := vault.data[domain.MFAKeyPath("dst")]; kept {
+	if _, kept := vault.filed(domain.MFAKeyPath("dst")); kept {
 		t.Fatal("the copy's key outlived the failed restore")
 	}
-	if _, kept := vault.data[domain.MFAKeyPath("src")]; !kept {
+	if _, kept := vault.filed(domain.MFAKeyPath("src")); !kept {
 		t.Fatal("the rollback removed the source's key")
 	}
 }
@@ -77,14 +77,14 @@ func TestAFailedRestoreRemovesTheCopysMFAKey(t *testing.T) {
 func TestRestoredCopyKeepsAnIdenticalKeyItAlreadyHolds(t *testing.T) {
 	vault := newFakeVault()
 	key := sourceKey(t, vault)
-	vault.data[domain.MFAKeyPath("dst")] = map[string]string{domain.MFAKeyField: key}
+	vault.file(domain.MFAKeyPath("dst"), map[string]string{domain.MFAKeyField: key})
 	svc, settings := mfaCarrier(t, vault)
 	pc := provisioner.NewProvisionContext(nil, nil)
 	if err := svc.CarryRestoredSettings(context.Background(), pc, "src", "dst"); err != nil || len(settings.mfaOff) != 0 {
 		t.Fatalf("err=%v off=%v", err, settings.mfaOff)
 	}
 	pc.Rollback(context.Background())
-	if _, kept := vault.data[domain.MFAKeyPath("dst")]; !kept {
+	if _, kept := vault.filed(domain.MFAKeyPath("dst")); !kept {
 		t.Fatal("a rollback removed a key this restore did not write")
 	}
 }
@@ -106,7 +106,7 @@ func TestRestoreFailsWhenTheMFAKeyCannotBeCarried(t *testing.T) {
 	cases := map[string]func() (vaultclient.VaultClient, *fakeVault){
 		"an invalid source key": func() (vaultclient.VaultClient, *fakeVault) {
 			v := newFakeVault()
-			v.data[domain.MFAKeyPath("src")] = map[string]string{domain.MFAKeyField: "short"}
+			v.file(domain.MFAKeyPath("src"), map[string]string{domain.MFAKeyField: "short"})
 			return v, v
 		},
 		"an unreadable vault": func() (vaultclient.VaultClient, *fakeVault) { v := newFakeVault(); return getFailingVault{v}, v },
@@ -118,7 +118,7 @@ func TestRestoreFailsWhenTheMFAKeyCannotBeCarried(t *testing.T) {
 		"a different key already at the copy": func() (vaultclient.VaultClient, *fakeVault) {
 			v := newFakeVault()
 			sourceKey(t, v)
-			v.data[domain.MFAKeyPath("dst")] = map[string]string{domain.MFAKeyField: other}
+			v.file(domain.MFAKeyPath("dst"), map[string]string{domain.MFAKeyField: other})
 			return v, v
 		},
 	}
@@ -131,7 +131,7 @@ func TestRestoreFailsWhenTheMFAKeyCannotBeCarried(t *testing.T) {
 		if len(settings.mfaOff) != 0 {
 			t.Errorf("%s: fell back to MFA off: %v", name, settings.mfaOff)
 		}
-		if name == "a different key already at the copy" && backing.data[domain.MFAKeyPath("dst")][domain.MFAKeyField] != other {
+		if name == "a different key already at the copy" && backing.at(domain.MFAKeyPath("dst"))[domain.MFAKeyField] != other {
 			t.Errorf("%s: the copy's key was replaced", name)
 		}
 	}

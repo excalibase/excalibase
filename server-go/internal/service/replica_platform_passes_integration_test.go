@@ -72,7 +72,7 @@ func newStandbyCase(t *testing.T) *standbyCase {
 		t.Fatal(err)
 	}
 	c := &standbyCase{store: store, vault: newFakeVault(), kube: &standbyKube{MockClient: k8s.NewMockClient(), pg: primary.pg}, now: time.Now()}
-	c.vault.data[vaultCredentialPath(passReplica, roleReader)] = map[string]string{"username": roleReader, "password": "Reader-1122"}
+	c.vault.file(vaultCredentialPath(passReplica, roleReader), map[string]string{"username": roleReader, "password": "Reader-1122"})
 	c.seedCluster(t, row)
 	c.svc = NewProvisioningService(store, nil, c.kube)
 	c.svc.SetVault(c.vault)

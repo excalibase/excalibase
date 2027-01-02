@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -414,11 +417,11 @@ func TestDeprovisionDeletesVaultCredentials(t *testing.T) {
 
 	for _, r := range roles {
 		p := prefix + r
-		if _, leaked := v.data[p]; leaked {
+		if _, leaked := v.filed(p); leaked {
 			t.Errorf("vault path %s should be deleted, still present", p)
 		}
 	}
-	if _, ok := v.data["projects/other-proj/credentials/admin"]; !ok {
+	if _, ok := v.filed("projects/other-proj/credentials/admin"); !ok {
 		t.Error("unrelated project's credentials should not be deleted")
 	}
 }
@@ -453,7 +456,7 @@ func TestDeprovisionDoesNotSweepLegacyOrgScopedPaths(t *testing.T) {
 	if err := svc.Deprovision(context.Background(), testLegacyProj); err != nil {
 		t.Fatalf(testDeprovisionFmt, err)
 	}
-	if _, leaked := v.data[canonical]; leaked {
+	if _, leaked := v.filed(canonical); leaked {
 		t.Errorf("canonical path %s should be deleted", canonical)
 	}
 	// Legacy path is intentionally not swept by Deprovision.
@@ -769,7 +772,9 @@ func TestProvision_NamespaceUsesGeneratedRef(t *testing.T) {
 
 // --- Fake vault for rollback tests ---
 
+// fakeVault may be used by many deletes at once: its fields are behind mu, and tests reach them through its methods.
 type fakeVault struct {
+	mu      sync.Mutex
 	data    map[string]map[string]string
 	deletes []string
 	putErr  error
@@ -783,27 +788,48 @@ type fakeVault struct {
 func newFakeVault() *fakeVault { return &fakeVault{data: map[string]map[string]string{}} }
 
 func (f *fakeVault) Get(p string) (map[string]string, error) {
-	if d, ok := f.data[p]; ok {
-		if f.afterGet != nil && p == f.afterGetPath {
-			hook := f.afterGet
-			f.afterGet = nil
-			defer hook()
-		}
-		return d, nil
+	d, ok, hook := f.read(p)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, p)
 	}
-	return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, p)
+	if hook != nil {
+		hook() // outside the lock: it may use the vault
+	}
+	return d, nil
+}
+
+// read is a copy of a record and the hook that is due after this read.
+func (f *fakeVault) read(p string) (map[string]string, bool, func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.data[p]
+	if !ok || p != f.afterGetPath {
+		return maps.Clone(d), ok, nil
+	}
+	hook := f.afterGet
+	f.afterGet = nil
+	return maps.Clone(d), true, hook
 }
 func (f *fakeVault) Put(p string, d map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.put(p, d)
+}
+
+// put is Put for a caller that holds mu.
+func (f *fakeVault) put(p string, d map[string]string) error {
 	if f.putErr != nil {
 		return f.putErr
 	}
 	if f.failPath != "" && p == f.failPath {
 		return errors.New("vault put failed")
 	}
-	f.data[p] = d
+	f.data[p] = maps.Clone(d)
 	return nil
 }
 func (f *fakeVault) Delete(p string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deletes = append(f.deletes, p)
 	delete(f.data, p)
 	return nil
@@ -812,6 +838,8 @@ func (f *fakeVault) DeletePrefix(prefix string) (int, error) {
 	if prefix == "" {
 		return 0, errors.New("empty prefix")
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for k := range f.data {
 		if strings.HasPrefix(k, prefix) {
@@ -823,6 +851,8 @@ func (f *fakeVault) DeletePrefix(prefix string) (int, error) {
 	return n, nil
 }
 func (f *fakeVault) List(prefix string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := []string{}
 	for k := range f.data {
 		if prefix == "" || strings.HasPrefix(k, prefix) {
@@ -834,10 +864,88 @@ func (f *fakeVault) List(prefix string) ([]string, error) {
 func (f *fakeVault) Sealed() bool                  { return false }
 func (f *fakeVault) GetPublicKey() (string, error) { return "", nil }
 func (f *fakeVault) PutIfAbsent(path string, data map[string]string) (bool, error) {
-	if _, err := f.Get(path); err == nil {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.data[path]; ok {
 		return false, nil
 	}
-	return true, f.Put(path, data)
+	return true, f.put(path, data)
+}
+
+// What follows is for the tests themselves: they look and write past Get and Put, which the doubles built on this one refuse.
+
+// at is a copy of the record at a path, nil for none.
+func (f *fakeVault) at(path string) map[string]string {
+	record, _ := f.filed(path)
+	return record
+}
+func (f *fakeVault) filed(path string) (map[string]string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	record, ok := f.data[path]
+	return maps.Clone(record), ok
+}
+
+// all is a copy of everything filed.
+func (f *fakeVault) all() map[string]map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]map[string]string, len(f.data))
+	for path, record := range f.data {
+		out[path] = maps.Clone(record)
+	}
+	return out
+}
+func (f *fakeVault) file(path string, record map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.data[path] = maps.Clone(record)
+}
+
+// setField and dropField change one field of a record that is there.
+func (f *fakeVault) setField(path, field, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.data[path][field] = value
+}
+func (f *fakeVault) dropField(path, field string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.data[path], field)
+}
+func (f *fakeVault) drop(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.data, path)
+}
+func (f *fakeVault) empty() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	clear(f.data)
+}
+
+// deleted are the paths deleted so far, in their order.
+func (f *fakeVault) deleted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.deletes)
+}
+
+// failPuts makes every Put fail with err, nil for none.
+func (f *fakeVault) failPuts(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.putErr = err
+}
+func (f *fakeVault) failPutsTo(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failPath = path
+}
+func (f *fakeVault) afterNextGet(path string, hook func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.afterGetPath, f.afterGet = path, hook
 }
 
 // errVault returns a fixed error from List — used to verify Deprovision
@@ -947,18 +1055,18 @@ func TestProvisionFailure_RollsBackVaultWritesOnRoleCreationFailure(t *testing.T
 
 	// Admin vault entry must be rolled back (created then deleted)
 	adminPath := "projects/" + resp.ProjectID + "/credentials/admin"
-	if _, stillThere := v.data[adminPath]; stillThere {
+	if _, stillThere := v.filed(adminPath); stillThere {
 		t.Errorf("vault admin entry should be deleted by rollback, still at %s", adminPath)
 	}
 	// And the cleanup was actually called (shows up in deletes)
 	foundAdminDelete := false
-	for _, d := range v.deletes {
+	for _, d := range v.deleted() {
 		if d == adminPath {
 			foundAdminDelete = true
 		}
 	}
 	if !foundAdminDelete {
-		t.Errorf("expected Delete(%q), got deletes=%v", adminPath, v.deletes)
+		t.Errorf("expected Delete(%q), got deletes=%v", adminPath, v.deleted())
 	}
 
 	// Namespace also rolled back (LIFO: vault first, then namespace)

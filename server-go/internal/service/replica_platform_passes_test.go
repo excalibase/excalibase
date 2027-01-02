@@ -66,7 +66,7 @@ func TestRenewDue_LeavesAReadReplicaAloneAndRenewsItOncePromoted(t *testing.T) {
 func TestRenewDue_ClosesAnAlertRaisedForAReadReplica(t *testing.T) {
 	h := newRenewalHarness(t, "ACTIVE")
 	h.setKind(t, domain.KindReadReplica)
-	clear(h.vault.data) // a replica files no platform login, which is what the old pass failed on
+	h.vault.empty() // a replica files no platform login, which is what the old pass failed on
 	alerts := NewAlertingService(t.TempDir())
 	alerts.Track("", roleCertMetricPrefix+renewProject, true, func() domain.Alert {
 		return domain.Alert{ID: "left-by-an-older-server", Severity: "CRITICAL", Timestamp: &domain.FlexTime{Time: h.now}}

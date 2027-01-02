@@ -297,11 +297,11 @@ func TestAVaultThatCannotWriteKeepsWhatWasDeclared(t *testing.T) {
 	if err := h.switchOn("orders", ownerFields); err != nil {
 		t.Fatal(err)
 	}
-	h.vault.putErr = errors.New("no space left on device")
+	h.vault.failPuts(errors.New("no space left on device"))
 	if err := h.switchOn("items", ownerFields); err == nil {
 		t.Fatal("a declaration that could not be filed was reported done")
 	}
-	h.vault.putErr = nil
+	h.vault.failPuts(nil)
 	if got := h.declaredNow(t); !strings.Contains(got, `"orders"`) || strings.Contains(got, `"items"`) {
 		t.Fatalf("declared %s", got)
 	}

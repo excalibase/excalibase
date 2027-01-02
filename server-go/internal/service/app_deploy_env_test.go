@@ -34,11 +34,11 @@ func envDeployFixture(t *testing.T) (*AppDeployService, *fakeDeployStore, *k8s.M
 		{Name: "API_KEY", Kind: apphost.KindSecret, Secret: &secret},
 	}
 	vault := newFakeVault()
-	vault.data[vaultCredentialPath(app.ProjectID, roleRuntime)] = map[string]string{
+	vault.file(vaultCredentialPath(app.ProjectID, roleRuntime), map[string]string{
 		"host": "db-rw." + testDeployNamespace + ".svc.cluster.local", "port": "5432",
 		"database": "shopdb", "username": roleRuntime, "password": envTestRuntimePassword,
-	}
-	vault.data[secret.Path] = map[string]string{secret.Key: envTestSecretValue}
+	})
+	vault.file(secret.Path, map[string]string{secret.Key: envTestSecretValue})
 	instances := fakestore.NewInstances()
 	instances.Items[app.ProjectID] = &domain.DatabaseInstance{
 		ProjectID: app.ProjectID, Namespace: testDeployNamespace, Status: string(domain.StatusActive),
@@ -112,7 +112,7 @@ func TestDeployApp_EachDeployRollsWithItsOwnRevision(t *testing.T) {
 
 func TestDeployApp_AMissingSecretFailsTheDeployNamingTheVariable(t *testing.T) {
 	svc, deployStore, kube, vault, app := envDeployFixture(t)
-	delete(vault.data, apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path)
+	vault.drop(apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path)
 
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil {

@@ -79,10 +79,10 @@ func TestParsePlatformStateReadsBothFlagsAndTheVerifiers(t *testing.T) {
 func TestFiledPasswordsSkipARotationInFlight(t *testing.T) {
 	h := newRotationHarness(t)
 	roles := map[string]string{roleApp: roleApp, roleReader: roleReader, roleRuntime: roleRuntime}
-	h.vault.data[vaultCredentialPath(rotProject, roleApp)] = map[string]string{"password": "app-pass"}
-	h.vault.data[vaultCredentialPath(rotProject, roleReader)] = map[string]string{"password": "reader-pass"}
-	h.vault.data[vaultPendingCredentialPath(rotProject, roleReader)] = map[string]string{"password": "reader-next"}
-	h.vault.data[vaultCredentialPath(rotProject, roleRuntime)] = map[string]string{"password": "runtime-pass", "state": pendingCredentialState}
+	h.vault.file(vaultCredentialPath(rotProject, roleApp), map[string]string{"password": "app-pass"})
+	h.vault.file(vaultCredentialPath(rotProject, roleReader), map[string]string{"password": "reader-pass"})
+	h.vault.file(vaultPendingCredentialPath(rotProject, roleReader), map[string]string{"password": "reader-next"})
+	h.vault.file(vaultCredentialPath(rotProject, roleRuntime), map[string]string{"password": "runtime-pass", "state": pendingCredentialState})
 
 	got, err := h.svc.filedPasswords(rotProject, []string{roleApp, roleReader, roleRuntime}, roles)
 	if err != nil {

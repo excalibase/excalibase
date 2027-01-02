@@ -92,10 +92,10 @@ func newRotationHarness(t *testing.T) *rotationHarness {
 		rotAuthCurrent:  roleAuthAdmin,
 		rotAppCurrent:   roleApp,
 	} {
-		h.vault.data[path] = map[string]string{
+		h.vault.file(path, map[string]string{
 			"host": "h.local", "port": "5432", "database": "app",
 			"username": username, "password": testutil.FixturePassword(username),
-		}
+		})
 	}
 
 	h.svc = NewProvisioningService(h.failing, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(h.kube, "")), h.kube)
@@ -142,7 +142,7 @@ func (h *rotationHarness) onlyTheSeededPasswordsWork() func(string, string) erro
 // currentOwnerPassword is the owner credential the vault holds as current.
 func (h *rotationHarness) currentOwnerPassword(t *testing.T) string {
 	t.Helper()
-	return h.vault.data[rotAdminCurrent]["password"]
+	return h.vault.at(rotAdminCurrent)["password"]
 }
 
 // refusePromotion makes the vault refuse to replace the owner's current
@@ -179,7 +179,7 @@ func TestRotateCredentialsLeavesPendingRecoverableWhenPromotionFails(t *testing.
 	if len(pending) != 1 || pending[0] != rotAdminPending {
 		t.Fatalf("expected exactly the owner pending credential, got %v", pending)
 	}
-	recorded := h.vault.data[rotAdminPending]["password"]
+	recorded := h.vault.at(rotAdminPending)["password"]
 	if recorded == "" {
 		t.Fatal("the pending credential must carry the password the database now wants")
 	}
@@ -194,7 +194,7 @@ func TestRotateCredentialsLeavesPendingRecoverableWhenPromotionFails(t *testing.
 	if got := h.currentOwnerPassword(t); got != recorded {
 		t.Error("the retry must promote the recorded pending credential, not a fresh one")
 	}
-	if got := h.vault.data[rotAdminCurrent]["password"]; got != recorded {
+	if got := h.vault.at(rotAdminCurrent)["password"]; got != recorded {
 		t.Error("the vault copy must hold the promoted credential")
 	}
 	if left := h.pendingPaths(t); len(left) != 0 {
@@ -217,7 +217,7 @@ func TestRotateCredentialsRollsBackPendingWhenAlterFails(t *testing.T) {
 	if got := h.currentOwnerPassword(t); got != before {
 		t.Error("the old credential must stay the stored one")
 	}
-	if got := h.vault.data[rotAuthCurrent]["password"]; got != testutil.FixturePassword(roleAuthAdmin) {
+	if got := h.vault.at(rotAuthCurrent)["password"]; got != testutil.FixturePassword(roleAuthAdmin) {
 		t.Error("the vault copy must be untouched")
 	}
 	if left := h.pendingPaths(t); len(left) != 0 {
@@ -238,7 +238,7 @@ func TestRotateCredentialsKeepsPendingWhenNeitherCredentialCanBeProved(t *testin
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err == nil {
 		t.Fatal("the first attempt must report the failed promotion")
 	}
-	recorded := h.vault.data[rotAdminPending]["password"]
+	recorded := h.vault.at(rotAdminPending)["password"]
 	if recorded == "" {
 		t.Fatal("the first attempt recorded no pending credential")
 	}
@@ -246,15 +246,15 @@ func TestRotateCredentialsKeepsPendingWhenNeitherCredentialCanBeProved(t *testin
 	// The retry finds a database it cannot reach at all. The roles before the
 	// owner already finished, so the owner is the rotation that gets there.
 	h.allowPromotion()
-	delete(h.vault.data, rotAuthCurrent)
-	delete(h.vault.data, rotAppCurrent)
+	h.vault.drop(rotAuthCurrent)
+	h.vault.drop(rotAppCurrent)
 	h.kube.WildcardExecError = errors.New("pod is restarting")
 	h.verifier.accept = func(string, string) error { return errors.New("connection refused") }
 
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err == nil {
 		t.Fatal("a rotation that proved nothing must report it")
 	}
-	if got := h.vault.data[rotAdminPending]["password"]; got != recorded {
+	if got := h.vault.at(rotAdminPending)["password"]; got != recorded {
 		t.Fatal("the pending credential was discarded while it was the only one that opens the database")
 	}
 }
@@ -335,7 +335,7 @@ func TestRotateCredentialsFailsWhenThePendingRecordCannotBeRead(t *testing.T) {
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err == nil {
 		t.Fatal("the first attempt must report the failed promotion")
 	}
-	recorded := h.vault.data[rotAdminPending]["password"]
+	recorded := h.vault.at(rotAdminPending)["password"]
 
 	h.allowPromotion()
 	h.svc.SetVault(&getRefusingVault{fakeVault: h.vault, path: rotAdminPending, refuse: errors.New("vault unreachable")})
@@ -343,7 +343,7 @@ func TestRotateCredentialsFailsWhenThePendingRecordCannotBeRead(t *testing.T) {
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err == nil {
 		t.Fatal("a pending record that cannot be read must fail the rotation")
 	}
-	if got := h.vault.data[rotAdminPending]["password"]; got != recorded {
+	if got := h.vault.at(rotAdminPending)["password"]; got != recorded {
 		t.Error("the unreadable pending record must be left exactly as it was")
 	}
 }
@@ -489,10 +489,10 @@ func TestRotateCredentialsReplacesEveryFiledRoleOwnerLast(t *testing.T) {
 		rotAppCurrent:   roleApp,
 		rotAdminCurrent: rotOwner,
 	} {
-		if h.vault.data[path]["password"] == testutil.FixturePassword(username) {
+		if h.vault.at(path)["password"] == testutil.FixturePassword(username) {
 			t.Errorf("%s was not rotated", path)
 		}
-		if h.vault.data[path]["username"] != username {
+		if h.vault.at(path)["username"] != username {
 			t.Errorf("%s lost its username", path)
 		}
 	}
@@ -543,7 +543,7 @@ func TestRotateCredentialsNeverWritesThePasswordIntoTheStatement(t *testing.T) {
 	}
 
 	for _, path := range []string{rotAdminCurrent, rotAuthCurrent, rotAppCurrent} {
-		passwords := map[string]string{path: h.vault.data[path]["password"]}
+		passwords := map[string]string{path: h.vault.at(path)["password"]}
 		assertNoPassword(t, "the SQL sent to psql", strings.Join(h.kube.ExecStdin, "\n"), passwords)
 	}
 }
@@ -567,7 +567,7 @@ func TestRotateCredentialsNeverPutsThePasswordInAnExecArgument(t *testing.T) {
 		}
 	}
 	for _, path := range []string{rotAdminCurrent, rotAuthCurrent, rotAppCurrent} {
-		password := h.vault.data[path]["password"]
+		password := h.vault.at(path)["password"]
 		for _, argv := range h.kube.ExecCommands {
 			if password != "" && strings.Contains(argv, password) {
 				t.Error("a rotated password reached the exec arguments")
@@ -581,7 +581,7 @@ func TestRotateCredentialsNeverPutsThePasswordInAnExecArgument(t *testing.T) {
 // have the role at all.
 func TestRotateCredentialsSkipsRolesWithNoFiledCredential(t *testing.T) {
 	h := newRotationHarness(t)
-	delete(h.vault.data, rotAppCurrent)
+	h.vault.drop(rotAppCurrent)
 
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatalf("RotateCredentials: %v", err)
@@ -589,7 +589,7 @@ func TestRotateCredentialsSkipsRolesWithNoFiledCredential(t *testing.T) {
 	if order := rotatedRoleOrder(t, h.kube.ExecStdin); len(order) != 2 {
 		t.Errorf("only filed roles are rotated, got %v", order)
 	}
-	if _, ok := h.vault.data[rotAppCurrent]; ok {
+	if _, ok := h.vault.filed(rotAppCurrent); ok {
 		t.Error("a role with no filed credential must not gain one")
 	}
 }
@@ -774,12 +774,11 @@ func TestTenantRoleVerifierFallsBackToTheProjectSSLMode(t *testing.T) {
 func TestRotateCredentialsLeavesCertificateRolesAlone(t *testing.T) {
 	h := newRotationHarness(t)
 	for _, path := range []string{rotAuthCurrent, rotAppCurrent} {
-		record := h.vault.data[path]
-		record[tenantcert.FieldCert] = "CERT-PEM"
-		record[tenantcert.FieldKey] = "KEY-PEM"
-		record[tenantcert.FieldRootCert] = "CA-PEM"
+		h.vault.setField(path, tenantcert.FieldCert, "CERT-PEM")
+		h.vault.setField(path, tenantcert.FieldKey, "KEY-PEM")
+		h.vault.setField(path, tenantcert.FieldRootCert, "CA-PEM")
 	}
-	before := maps.Clone(h.vault.data[rotAppCurrent])
+	before := h.vault.at(rotAppCurrent)
 
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatalf("RotateCredentials: %v", err)
@@ -787,7 +786,7 @@ func TestRotateCredentialsLeavesCertificateRolesAlone(t *testing.T) {
 	if order := rotatedRoleOrder(t, h.kube.ExecStdin); len(order) != 1 {
 		t.Errorf("only the owner has a password to rotate, got %v", order)
 	}
-	if !maps.Equal(h.vault.data[rotAppCurrent], before) {
+	if !maps.Equal(h.vault.at(rotAppCurrent), before) {
 		t.Error("the certificate role's record was rewritten")
 	}
 }

@@ -305,7 +305,7 @@ func (lab *resetLab) refuseWhileTheCopiesFill(ctx context.Context) map[string]st
 	pauseStart := time.Now()
 	lab.waitFor("semi-sync on at the primary", 3*time.Minute, func() bool { enabled, _ := lab.semiSync(ctx); return enabled == "ON" })
 	lab.logf("the primary now waits for copies; first copy not connected")
-	before, entries := lab.ownerPasswords(), len(lab.vault.data)
+	before, entries := lab.ownerPasswords(), len(lab.vault.all())
 	refusals, slowest := 0, time.Duration(0)
 	for {
 		enabled, clients := lab.semiSync(ctx)
@@ -323,7 +323,7 @@ func (lab *resetLab) refuseWhileTheCopiesFill(ctx context.Context) map[string]st
 			lab.logf("reset refused after %s: %v", took.Round(time.Millisecond), err)
 			lab.requireLogin(ctx, roleApp, before[roleApp], true, "while the copies fill")
 		}
-		if !maps.Equal(lab.ownerPasswords(), before) || len(lab.vault.data) != entries {
+		if !maps.Equal(lab.ownerPasswords(), before) || len(lab.vault.all()) != entries {
 			lab.t.Fatalf("the vault changed during a refused reset")
 		}
 		time.Sleep(2 * time.Second)
@@ -408,7 +408,7 @@ func TestMOCOResetStatementSentIntoAPausedPrimaryGivesUpAndARetryFinishesIt(t *t
 	}
 	after := lab.ownerPasswords()
 	lab.requireLogin(ctx, roleAuthAdmin, after[roleAuthAdmin], true, "after the retry")
-	if _, left := lab.vault.data[vaultPendingCredentialPath(lab.project, roleAuthAdmin)]; left {
+	if _, left := lab.vault.filed(vaultPendingCredentialPath(lab.project, roleAuthAdmin)); left {
 		t.Errorf("pending record left behind")
 	}
 }

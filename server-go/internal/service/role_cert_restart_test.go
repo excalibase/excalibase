@@ -30,7 +30,7 @@ func (h *renewalHarness) watcherPodOn(fingerprint string) {
 
 func (h *renewalHarness) vaultWatcherFingerprint(t *testing.T) string {
 	t.Helper()
-	material, err := tenantcert.FromRecord(h.vault.data[vaultCredentialPath(renewProject, roleWatcher)])
+	material, err := tenantcert.FromRecord(h.vault.at(vaultCredentialPath(renewProject, roleWatcher)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -121,7 +121,7 @@ func (f *createFixture) dieAt(t *testing.T, row *domain.DatabaseInstance, stage 
 		f.mock.Namespaces[row.Namespace] = true
 	}
 	if withLogins {
-		f.svc.vault.(*fakeVault).data["projects/"+row.ProjectID+"/credentials/excalibase_app"] = map[string]string{"password": "x"}
+		f.svc.vault.(*fakeVault).file("projects/"+row.ProjectID+"/credentials/excalibase_app", map[string]string{"password": "x"})
 	}
 	row.CurrentStage = stage
 	if err := f.store.Update(row); err != nil {
@@ -229,7 +229,7 @@ func (f *createFixture) requireSettled(t *testing.T, row *domain.DatabaseInstanc
 	if f.mock.Namespaces[row.Namespace] {
 		t.Fatal("the half-built namespace was left")
 	}
-	for path := range f.svc.vault.(*fakeVault).data {
+	for path := range f.svc.vault.(*fakeVault).all() {
 		if strings.Contains(path, row.ProjectID) {
 			t.Fatalf("a login of the half-built project was left: %s", path)
 		}
@@ -461,13 +461,13 @@ func TestAnInterruptedDocumentDBCreateIsSettled(t *testing.T) {
 	}
 	f.dieAt(t, row, domain.StageRoleCreation, true, true)
 	vault := f.svc.vault.(*fakeVault)
-	vault.data["projects/"+row.ProjectID+"/credentials/"+domain.DocumentRecordCredential] = map[string]string{"k": "v"}
-	vault.data["projects/"+row.ProjectID+"/credentials/"+docBrowserCredential] = map[string]string{"k": "v"}
+	vault.file("projects/"+row.ProjectID+"/credentials/"+domain.DocumentRecordCredential, map[string]string{"k": "v"})
+	vault.file("projects/"+row.ProjectID+"/credentials/"+docBrowserCredential, map[string]string{"k": "v"})
 
 	if got := f.svc.RecoverInterruptedCreates(context.Background()); !slices.Equal(got, []string{row.ProjectID}) {
 		t.Fatalf("recovered %v", got)
 	}
-	for path := range vault.data {
+	for path := range vault.all() {
 		if strings.Contains(path, row.ProjectID) {
 			t.Fatalf("a login of the half-built DocumentDB project was left: %s", path)
 		}

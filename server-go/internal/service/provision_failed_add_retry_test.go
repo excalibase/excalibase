@@ -55,7 +55,7 @@ func TestAddDatabase_CanBeRetriedAfterTheVaultSealedDuringRegistration(t *testin
 	if !row.NoDatabase || row.FailureReason == "" {
 		t.Fatalf("the test needs a failed add: nodb=%v reason=%q", row.NoDatabase, row.FailureReason)
 	}
-	if _, stored := sealing.data[vaultCredentialPath(created.ProjectID, roleAdmin)]; !stored {
+	if _, stored := sealing.filed(vaultCredentialPath(created.ProjectID, roleAdmin)); !stored {
 		t.Fatal("the test needs the admin secret left behind")
 	}
 
@@ -82,7 +82,7 @@ func TestAddDatabase_AFirstAddStillRefusesCredentialsAlreadyFiled(t *testing.T) 
 	secrets := newFakeVault()
 	svc.SetVault(secrets)
 	path := vaultCredentialPath(created.ProjectID, roleApp)
-	secrets.data[path] = map[string]string{"username": "someone else"}
+	secrets.file(path, map[string]string{"username": "someone else"})
 
 	if _, err := svc.AddDatabase(context.Background(), created.ProjectID, addPostgres()); err != nil {
 		t.Fatalf("add: %v", err)
@@ -91,7 +91,7 @@ func TestAddDatabase_AFirstAddStillRefusesCredentialsAlreadyFiled(t *testing.T) 
 	if !row.NoDatabase {
 		t.Fatal("the add went through over credentials it did not file")
 	}
-	if _, kept := secrets.data[path]; !kept {
+	if _, kept := secrets.filed(path); !kept {
 		t.Fatal("a first add removed credentials it did not file")
 	}
 }

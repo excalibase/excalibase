@@ -122,7 +122,7 @@ func TestMaintainMySQLTLS_ReportsARefileThatFails(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
 	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(testca.New(t, "renewed").PEM)}
-	svc.vault.(*fakeVault).putErr = errors.New("vault sealed")
+	svc.vault.(*fakeVault).failPuts(errors.New("vault sealed"))
 
 	report := svc.MaintainMySQLTLS(context.Background())
 	if len(report.Failed) != 1 || !strings.Contains(report.Failed[0].Error(), inst.ProjectID) {

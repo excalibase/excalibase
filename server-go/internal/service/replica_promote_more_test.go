@@ -215,7 +215,7 @@ func TestPromoteReplica_MakesTheOwnerSecretSoARotationKeepsIt(t *testing.T) {
 	if !ok || string(secret["username"]) != "owner1" {
 		t.Fatalf("owner secret %v", secret)
 	}
-	owner := p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleAdmin)]
+	owner := p.vault.at(vaultCredentialPath(p.replica.ProjectID, roleAdmin))
 	if string(secret["password"]) != owner["password"] {
 		t.Error("the owner secret does not hold the owner's own password")
 	}
@@ -225,7 +225,7 @@ func TestPromoteReplica_MakesTheOwnerSecretSoARotationKeepsIt(t *testing.T) {
 	if _, err := p.svc.RotateCredentials(context.Background(), p.replica.ProjectID); err != nil {
 		t.Fatalf("a rotation after promotion: %v", err)
 	}
-	rotated := p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleAdmin)]
+	rotated := p.vault.at(vaultCredentialPath(p.replica.ProjectID, roleAdmin))
 	if string(p.kube.Secrets[name]["password"]) != rotated["password"] || rotated["password"] == owner["password"] {
 		t.Error("the rotation did not keep the owner secret on the new password")
 	}
@@ -261,8 +261,8 @@ func TestPromoteReplica_AnUnfinishedPromotionKeepsItsStreamingSecrets(t *testing
 
 func TestPromoteReplica_ALoginThatSignsInByCertificateLosesThePasswordItCarried(t *testing.T) {
 	p := newPromotable(t)
-	record := p.vault.data[vaultCredentialPath(replicaSrcID, roleApp)]
-	record[tenantcert.FieldCert], record[tenantcert.FieldKey], record[tenantcert.FieldRootCert] = "cert", "key", "root"
+	path := vaultCredentialPath(replicaSrcID, roleApp)
+	p.vault.file(path, tenantcert.Material{Cert: "cert", Key: "key", RootCert: "root"}.AddTo(p.vault.at(path)))
 	if _, err := p.promote(t); err != nil {
 		t.Fatal(err)
 	}
@@ -282,12 +282,12 @@ func TestRefileSkipsAReplicaWhoseClusterIsAlreadySwitchedOff(t *testing.T) {
 	if err := p.kube.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, p.replica.Namespace, live); err != nil {
 		t.Fatal(err)
 	}
-	p.vault.data[vaultCredentialPath(replicaSrcID, roleReader)]["password"] = "rotated"
+	p.vault.setField(vaultCredentialPath(replicaSrcID, roleReader), "password", "rotated")
 	outcome := p.svc.refileReplicaReaders(context.Background(), p.source, []string{roleReader})
 	if len(outcome.Stale) != 0 {
 		t.Errorf("stale %v", outcome.Stale)
 	}
-	if p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleReader)]["password"] == "rotated" {
+	if p.vault.at(vaultCredentialPath(p.replica.ProjectID, roleReader))["password"] == "rotated" {
 		t.Error("the source's new reader password was filed into a replica that is being promoted")
 	}
 }

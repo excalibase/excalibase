@@ -124,7 +124,7 @@ func TestProvisionAbortsWhenTheDoorClosesUnderIt(t *testing.T) {
 	if inst, _ := store.FindByProjectID(claimed); inst == nil || inst.Status != string(domain.StatusDeleting) {
 		t.Fatalf("row = %v, want it still owned by the teardown", inst)
 	}
-	for path := range vault.data {
+	for path := range vault.all() {
 		t.Errorf("the aborted provision left a vault secret behind: %s", path)
 	}
 	if !prov.abortedCtx {

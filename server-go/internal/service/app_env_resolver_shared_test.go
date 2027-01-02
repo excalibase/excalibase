@@ -13,8 +13,8 @@ import (
 
 func TestAppEnvResolver_ResolveSharedReadsTheProjectsOwnVariable(t *testing.T) {
 	vault := newFakeVault()
-	vault.data[sharedvars.Prefix(resolverProject)+"STRIPE_KEY"] = map[string]string{"value": "sk_shared"}
-	vault.data[sharedvars.Prefix("proj-other")+"STRIPE_KEY"] = map[string]string{"value": "someone-elses"}
+	vault.file(sharedvars.Prefix(resolverProject)+"STRIPE_KEY", map[string]string{"value": "sk_shared"})
+	vault.file(sharedvars.Prefix("proj-other")+"STRIPE_KEY", map[string]string{"value": "someone-elses"})
 	resolver := NewAppEnvResolver(vault, fakestore.NewInstances())
 
 	got, err := resolver.ResolveShared(resolverProject, "STRIPE_KEY")

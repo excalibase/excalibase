@@ -23,7 +23,7 @@ func TestAMigrationOfAnUnreachableDatabaseNamesNoAddress(t *testing.T) {
 	env := newAsyncEnv(t)
 	env.svc.open = env.svc.openPostgresSession
 	vault := newFakeVault()
-	vault.data["projects/"+asyncProject+"/credentials/excalibase_app"] = map[string]string{"host": "127.0.0.1", "port": "1", "database": "app", "username": "u", "password": "p"}
+	vault.file("projects/"+asyncProject+"/credentials/excalibase_app", map[string]string{"host": "127.0.0.1", "port": "1", "database": "app", "username": "u", "password": "p"})
 	env.svc.vault = vault
 	env.svc.overrides = dsnOverrides{host: "127.0.0.1", port: "1", sslmode: "disable"}
 	logged := captureLog(t)

@@ -14,7 +14,7 @@ import (
 // runs every 5 minutes, tells the engine without waiting for another change.
 
 func (h *mongoUsersHarness) closeNoted() bool {
-	_, found := h.vault.data[documentCloseOwedVaultPath(mongoProject)]
+	_, found := h.vault.filed(documentCloseOwedVaultPath(mongoProject))
 	return found
 }
 

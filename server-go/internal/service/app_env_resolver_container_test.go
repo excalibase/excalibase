@@ -23,10 +23,10 @@ func containerResolverWith(t *testing.T, on bool) (*AppEnvResolver, *appDatabase
 	f := newAppDatabasesFixture(t)
 	vault := newFakeVault()
 	for id, host := range map[string]string{appDBFirst: resolverHost, appDBSecond: secondHost, appDBOther: "billing-host"} {
-		vault.data[vaultCredentialPath(id, roleRuntime)] = map[string]string{
+		vault.file(vaultCredentialPath(id, roleRuntime), map[string]string{
 			"host": host, "port": "5432", "database": f.instances.Items[id].DatabaseName,
 			"username": roleRuntime, "password": runtimePassword + id,
-		}
+		})
 	}
 	resolver := NewAppEnvResolver(vault, f.instances)
 	resolver.SetFeatures(features.NewStatic())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ const graceProject = "grace-db"
 // stoppingPauser stands in for PauseService: it records the call and leaves
 // the project PAUSED, as a real pause does.
 type stoppingPauser struct {
+	mu     sync.Mutex // many deletes may pause at once
 	store  storage.InstanceStore
 	calls  []string
 	reason string
@@ -26,6 +28,8 @@ type stoppingPauser struct {
 }
 
 func (p *stoppingPauser) StopOpenUpgrade(_ context.Context, inst *domain.DatabaseInstance) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return p.err
 	}
@@ -35,21 +39,32 @@ func (p *stoppingPauser) StopOpenUpgrade(_ context.Context, inst *domain.Databas
 
 // PauseForDeletion stops the apps once the pause would be recorded; a call counts once they stopped.
 func (p *stoppingPauser) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
-	if p.err != nil {
-		p.calls = append(p.calls, projectID)
-		return p.err
-	}
-	if err := stopApps(ctx); err != nil {
+	if err := p.refusal(projectID); err != nil {
 		return err
 	}
+	if err := stopApps(ctx); err != nil { // outside the lock: the stops ask how many were paused before
+		return err
+	}
+	p.mu.Lock()
 	p.calls = append(p.calls, projectID)
 	p.reason = PauseReasonDeletion
+	p.mu.Unlock()
 	inst, err := p.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return errors.New("not found")
 	}
 	inst.Status = string(domain.StatusPaused)
 	return p.store.Update(inst)
+}
+
+// refusal is the error this double answers with; a refused call counts too.
+func (p *stoppingPauser) refusal(projectID string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		p.calls = append(p.calls, projectID)
+	}
+	return p.err
 }
 
 type graceHarness struct {

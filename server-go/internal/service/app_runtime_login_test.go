@@ -39,14 +39,14 @@ func TestReconcileProjectRoles_CreatesTheRuntimeLoginOfAnOlderProject(t *testing
 	h.seedPreSchedulerCluster(t)
 	h.svc.SetFeatures(features.NewStatic())
 	// The scheduler login is already filed: only the runtime login is missing.
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)})
 
 	report := h.svc.ReconcileProjectRoles(context.Background())
 	if report.Reconciled != 1 || len(report.Failed) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
-	record := h.vault.data[vaultCredentialPath(rotProject, roleRuntime)]
+	record := h.vault.at(vaultCredentialPath(rotProject, roleRuntime))
 	if record["username"] != roleRuntime || len(record["password"]) < 32 || record["database"] != "app" || record["host"] != "h.local" {
 		t.Fatalf("runtime record = %v", record)
 	}
@@ -62,7 +62,7 @@ func TestReconcileProjectRoles_CreatesTheRuntimeLoginOfAnOlderProject(t *testing
 	if again := h.svc.ReconcileProjectRoles(context.Background()); again.Reconciled != 0 || len(again.Failed) != 0 {
 		t.Fatalf("second pass = %+v", again)
 	}
-	if h.vault.data[vaultCredentialPath(rotProject, roleRuntime)]["password"] != filed {
+	if h.vault.at(vaultCredentialPath(rotProject, roleRuntime))["password"] != filed {
 		t.Fatal("a second pass minted a new runtime password")
 	}
 	// One batched probe: auth access, platform schemas and stored verifiers (EXC-821).
@@ -74,13 +74,13 @@ func TestReconcileProjectRoles_CreatesTheRuntimeLoginOfAnOlderProject(t *testing
 func TestRotateCredentialsReplacesTheRuntimeLogin(t *testing.T) {
 	h := newRotationHarness(t)
 	path := vaultCredentialPath(rotProject, roleRuntime)
-	h.vault.data[path] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleRuntime, "password": testutil.FixturePassword(roleRuntime)}
+	h.vault.file(path, map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleRuntime, "password": testutil.FixturePassword(roleRuntime)})
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatalf("RotateCredentials: %v", err)
 	}
-	if h.vault.data[path]["password"] == testutil.FixturePassword(roleRuntime) || h.vault.data[path]["username"] != roleRuntime {
-		t.Fatalf("the runtime login was not rotated: %v", h.vault.data[path])
+	if h.vault.at(path)["password"] == testutil.FixturePassword(roleRuntime) || h.vault.at(path)["username"] != roleRuntime {
+		t.Fatalf("the runtime login was not rotated: %v", h.vault.at(path))
 	}
 	order := rotatedRoleOrder(t, h.kube.ExecStdin)
 	if len(order) != 4 || order[2] != roleRuntime || order[3] != rotOwner {

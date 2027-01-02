@@ -80,7 +80,7 @@ func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 	path := apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path
 
 	removeSecretVar(t, apphost.ReapingSecrets(svc.apps, vault, deploys, marks), app)
-	if _, kept := vault.data[path]; !kept {
+	if _, kept := vault.filed(path); !kept {
 		t.Fatal("the serving deploy still names the secret: the PATCH must not delete it")
 	}
 	second, err := svc.DeployApp(ctx, app.ProjectID, app.ID, "dev-1")
@@ -88,12 +88,12 @@ func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForDeployStatus(t, deploys, second.ID, apphost.DeployStatusSucceeded)
-	if _, kept := vault.data[path]; !kept {
+	if _, kept := vault.filed(path); !kept {
 		t.Fatal("the entry must wait out its grace first")
 	}
 	clock = clock.Add(apphost.ReapGrace + time.Second)
 	reaper.SweepApp(app.ProjectID, app.ID)
-	if _, kept := vault.data[path]; kept {
+	if _, kept := vault.filed(path); kept {
 		t.Fatal("no kept deploy names the secret any more: its vault entry must be gone")
 	}
 }
@@ -140,7 +140,7 @@ func TestRedeployOfAnOlderDeployWhoseSecretIsGoneIsRefusedBeforeTheCluster(t *te
 		t.Fatal(err)
 	}
 	waitForDeployStatus(t, deploys, second.ID, apphost.DeployStatusSucceeded)
-	delete(vault.data, apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path) // reaped
+	vault.drop(apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path) // reaped
 	before, calls := len(deploys.deploys), len(kube.Calls)
 
 	_, err = svc.RedeployApp(ctx, app.ProjectID, app.ID, first.ID, "dev-1")
