@@ -33,6 +33,8 @@ type StorageReaperConfig struct {
 	Grace time.Duration
 	// Interval between sweeps; defaults to DefaultStorageReapInterval.
 	Interval time.Duration
+	// Older is asked before each sweep: an upload confirmed since would be taken for an abandoned one.
+	Older RemovalGate
 	// Now is injectable for tests; defaults to time.Now.
 	Now    func() time.Time
 	Logger *log.Logger
@@ -49,6 +51,7 @@ type StorageReaper struct {
 	leadership *Leadership
 	grace      time.Duration
 	interval   time.Duration
+	older      RemovalGate
 	now        func() time.Time
 	logger     *log.Logger
 
@@ -61,7 +64,7 @@ type StorageReaper struct {
 func NewStorageReaper(c StorageReaperConfig) *StorageReaper {
 	s := &StorageReaper{
 		storage: c.Storage, leadership: NewLeadership(c.Lock),
-		grace: c.Grace, interval: c.Interval, now: c.Now, logger: c.Logger,
+		grace: c.Grace, interval: c.Interval, older: c.Older, now: c.Now, logger: c.Logger,
 	}
 	if s.grace <= 0 {
 		s.grace = storagesvc.DefaultUnconfirmedGrace
@@ -146,5 +149,8 @@ func (s *StorageReaper) tick(parent context.Context) {
 
 // RunOnce sweeps once without touching the leader lock.
 func (s *StorageReaper) RunOnce(ctx context.Context) (storagesvc.ReapReport, error) {
+	if s.older.mayRemove(ctx) != nil {
+		return storagesvc.ReapReport{}, nil
+	}
 	return s.storage.ReapUnconfirmedUploads(ctx, s.grace, s.now())
 }

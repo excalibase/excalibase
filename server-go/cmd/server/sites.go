@@ -111,16 +111,25 @@ func runLeading(ctx context.Context, leadership *service.Leadership, interval ti
 	}()
 }
 
+// unlessOlder runs a pass that removes by our rows only when refuse lets it (service.RefuseRemoving).
+func unlessOlder(refuse func(context.Context) error, pass func(context.Context)) func(context.Context) {
+	return func(ctx context.Context) {
+		if refuse(ctx) == nil {
+			pass(ctx)
+		}
+	}
+}
+
 // startPreviewSweep removes previews idle past their lifetime and finishes removals that failed.
-func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership, refuse func(context.Context) error) {
 	if !sitesSvc.KeepsPreviews() {
 		return
 	}
-	runLeading(ctx, leadership, previewSweepInterval, func(ctx context.Context) {
+	runLeading(ctx, leadership, previewSweepInterval, unlessOlder(refuse, func(ctx context.Context) {
 		if report := sitesSvc.SweepPreviews(ctx); report.Removed > 0 || report.Failed > 0 {
 			log.Printf("sites: previews removed=%d failed=%d", report.Removed, report.Failed)
 		}
-	})
+	}))
 }
 
 // newSiteHandler serves Sites and audits its deploy tokens (EXC-620).

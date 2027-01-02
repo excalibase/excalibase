@@ -339,7 +339,7 @@ func runServer(cfg config.AppConfig) {
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
 	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc, deps.adminHandler.FinishOrgDeletes), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
-	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
+	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc, removalGateOf(provSvc))
 	defer stopStorageReap()
 
 	wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, retryEscalator, projectDB, deps.schemaHandler)
@@ -907,7 +907,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc), siteSharedReader(vc), projectCorsList(sqlStore, provSvc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
-	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))
+	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)), provSvc.RefuseRemoving)
 	provSvc.SetSitePurger(sitesSvc)
 	provSvc.SetSiteRouter(sitesSvc)
 	appRegistry := appRegistryPartsAt(cfg, sqlStore, store, internalRegistry, a.singleHostApps).asking(removalGateOf(provSvc))
@@ -919,8 +919,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			platformDB: sqlStore.DB(), locks: innerLockOf(sqlStore), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), database: service.NewPreviewDatabase(provSvc, apppreviews.NewPostgresStore(sqlStore.DB())),
 				gate: newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore, provSvc),
-				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
-				standing:   apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))}}})
+				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)), refuseRemoving: provSvc.RefuseRemoving,
+				standing: apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)

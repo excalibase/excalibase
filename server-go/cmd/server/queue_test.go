@@ -108,8 +108,8 @@ func TestEverySweepIsGivenTheGate(t *testing.T) {
 	all := strings.Join(productFiles("*.go"), "")
 	given := strings.Count(all, "removalGateOf(") - 1 + strings.Count(all, "Older: gate.Older")
 	fields := len(anOlderField.FindAllString(strings.Join(productFiles("../../internal/service/*.go"), "\n"), -1))
-	// and the backup service and the provisioning service, by their setters
-	if given != fields+1 || strings.Count(all, "SetRemovalGate(") != 2 {
+	// and the backup service, the check of containers and the provisioning service, by their setters
+	if given != fields+2 || strings.Count(all, "SetRemovalGate(") != 3 {
 		t.Errorf("%d fields named Older, given %d times, %d setters called", fields, given, strings.Count(all, "SetRemovalGate("))
 	}
 	svc := &service.ProvisioningService{}
