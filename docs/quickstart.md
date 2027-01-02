@@ -117,7 +117,8 @@ Empty array on the first call is fine. The user has no rows yet.
 * **Edge functions**: write a Deno handler, deploy it with `curl`,
   invoke it at `/functions/v1/<projectId>/<fnId>`.
   Functions read and write data through the project's GraphQL or REST
-  API with a project key; `ctx.db` is not available. Deployed functions
+  API, or directly at `EXCALIBASE_DB_URL` — see
+  [functions-transactions.md](functions-transactions.md). Deployed functions
   survive runtime restarts — see
   [functions-runtime-replay.md](functions-runtime-replay.md). Outbound
   `fetch()` is off until the project allowlists hosts — see

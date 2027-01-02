@@ -212,8 +212,8 @@ export const attachUpload = mutation({
 ### 2. Attach the resulting `storageId` to a row
 
 Save the `storageId` on your row through the project's GraphQL or REST
-API, from the client SDK or from a function that calls the API with a
-project key kept as a function secret. Functions have no `ctx.db`.
+API, from the client SDK or from a function (see
+[how a function reaches its data](functions-transactions.md)).
 
 ### 3. Client (excalibase-sdk-js)
 

@@ -21,8 +21,7 @@ import (
 )
 
 // setupSchedulerPG spins up Postgres in a container, creates the scheduler
-// tables, and returns a *sql.DB plus a teardown closure. Mirrors the pattern
-// in internal/edgefn/migrator_test.go so the test infra stays consistent.
+// tables, and returns a *sql.DB plus a teardown closure.
 func setupSchedulerPG(t *testing.T) (*sql.DB, func()) {
 	t.Helper()
 	ctx := context.Background()
