@@ -155,9 +155,12 @@ func TestAPostgresPodDumpWithNoClusterOrNoInfraNamesFailsWithoutRunning(t *testi
 	withNames := heldTestInstance(domain.ModeK8s)
 	withNames.Infra = domain.NewInfraNames(heldTestDatabase)
 	noNames := heldTestInstance(domain.ModeK8s)
+	noNames.Infra = domain.InfraNames{}
 	for name, inst := range map[string]*domain.DatabaseInstance{"no cluster": withNames, "no infra names": noNames} {
 		if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"psql"}, io.Discard); err == nil || pods.pod != "" {
 			t.Fatalf("%s: no dump: %v in %q", name, err, pods.pod)
+		} else if errors.Is(err, domain.ErrInfraNamesMissing) != (name == "no infra names") {
+			t.Fatalf("%s: refused for another reason: %v", name, err)
 		}
 	}
 }

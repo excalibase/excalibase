@@ -115,12 +115,19 @@ func TestOnlyAKubernetesPostgresDatabaseIsWoken(t *testing.T) {
 
 func TestADatabaseWithoutInfraNamesFailsTheBackupInsteadOfGuessingACluster(t *testing.T) {
 	f := newHeldFixture(t, true)
-	f.writer.SetWaker(&fakeSleepWaker{})
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+	waker := &fakeSleepWaker{}
+	f.writer.SetWaker(waker)
+	inst := heldTestInstance(domain.ModeK8s)
+	inst.Infra = domain.InfraNames{}
+	if err := f.writer.Write(context.Background(), inst); err != nil {
 		t.Fatal(err)
 	}
-	if record := f.records.only(t); record.status != "FAILED" || len(f.k8s.commands) != 0 {
-		t.Fatalf("no cluster name, no guess: %+v", record)
+	record := f.records.only(t)
+	if record.status != "FAILED" || !strings.Contains(record.reason, domain.ErrInfraNamesMissing.Error()) || len(f.k8s.commands) != 0 {
+		t.Fatalf("the backup is FAILED because the names are missing, and nothing is dumped: %+v", record)
+	}
+	if len(waker.woken) != 0 {
+		t.Fatalf("no cluster name, no guess: woke %v", waker.woken)
 	}
 }
 
