@@ -1170,7 +1170,7 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	writeRuntimeResponse(w, fn.ProjectID, resp)
+	h.writeCallAnswer(w, fn.ProjectID, auth, resp)
 }
 
 // --- Secrets ---

@@ -12,7 +12,7 @@ import { SidePanel } from '../../../ui/SidePanel';
 import { Skeleton } from '../../../ui/Skeleton';
 import { ErrorState } from '../../../ui/v2/ErrorState';
 import { AllRowsQuestion } from './AllRowsQuestion';
-import { LABEL, cellOn, filterSummary, operationWord, pendingChanges, ruleKey, type AccessTable, type Draft, type RuleChange } from './apiAccessModel';
+import { ALL_ROWS, LABEL, cellOn, filterSummary, openAnyway, operationWord, pendingChanges, ruleKey, type AccessTable, type Draft, type RuleChange } from './apiAccessModel';
 import { dataSearch } from './dataModel';
 
 interface Editing {
@@ -24,11 +24,21 @@ interface Editing {
 function RuleEditor({ projectId, editing, onClose }: { readonly projectId: string; readonly editing: Editing; readonly onClose: () => void }) {
   const doc = usePermissionDocument(projectId, true);
   const columns = useColumns(projectId, editing.table.name);
-  if (!doc.data || !columns.data) return null;
+  // Once open it stays open: a later reread does not take away what is being typed.
+  const [ready, setReady] = useState(false);
+  if (!ready && columns.data && !doc.isFetching) setReady(true);
+  const { name } = editing.table;
+  const notice = columns.isError && !columns.data
+    ? (
+      <ErrorState title={apiErrorMessage(columns.error, `The columns of ${name} could not be read`)} onRetry={() => void columns.refetch()}>
+        No rule was changed. A rule can be edited here once the columns of {name} can be read.
+      </ErrorState>
+    )
+    : <p className="text-sm text-text-tertiary">Reading the rule and the columns of {name}…</p>;
   const key = tableKey(editing.table.schema, editing.table.name);
   return (
     <PermissionEditor projectId={projectId} table={key} role={editing.role} operation={editing.operation} existing={permissionFor(doc.data, key, editing.role, editing.operation)}
-      columns={columns.data.map((c) => c.name)} onClose={onClose} />
+      columns={(columns.data ?? []).map((c) => c.name)} onClose={onClose} notice={ready ? undefined : notice} />
   );
 }
 
@@ -155,6 +165,7 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
               {shown.flatMap((t) => roles.map((role) => {
                 const key = tableKey(t.schema, t.name);
                 const existing = OPERATIONS.filter((operation) => permissionFor(doc.data, key, role, operation) !== undefined);
+                const reads = filterSummary(doc.data, key, role);
                 return (
                   <tr key={`${key}|${role}`} className="border-t border-border-primary">
                     <td className="px-3 py-[9px]">{t.name}</td>
@@ -166,7 +177,8 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
                       </td>
                     ))}
                     <td className="px-3 py-[9px]">
-                      <code className={filterSummary(doc.data, key, role) === 'all rows' ? 'text-text-tertiary' : ''}>{filterSummary(doc.data, key, role)}</code>
+                      <code className={reads === ALL_ROWS ? 'text-warn-text' : ''}>{reads}</code>
+                      {openAnyway(doc.data, key, role) && <p className="text-xs text-warn-text">But anyone can read all rows without signing in (anon).</p>}
                       <span className="mt-1 flex flex-wrap gap-1">
                         {existing.map((operation) => (
                           <button key={operation} type="button" className="rounded border border-border-secondary px-1.5 py-0.5 text-xs text-purple-400 hover:bg-surface-hover" aria-label={`Edit ${operationWord(operation)} rule of ${role} on ${t.name}`}

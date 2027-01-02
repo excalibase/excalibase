@@ -3,7 +3,9 @@ import { useCreateEdgeFunction } from '../../../hooks/useEdgeFunctions';
 import type { EdgeFunction } from '../../../types/edgefn';
 import { serverErrorCode, serverErrorMessage } from '../../../utils/serverError';
 import { Alert } from '../../ui/v2/PageParts';
-import { canDeploy, deployProblem, draftOf, blankDraft, INDEX, type Draft } from './functionDraft';
+import { canDeploy, deployProblem, draftOf, blankDraft, INDEX, isUntouched, withId, withScheduleExample, type Draft } from './functionDraft';
+import { useInstance } from '../../../hooks/useProvisioning';
+import { canSchedule } from '../../../utils/engine';
 import { FilesEditor } from './FilesEditor';
 import { ImportsToAllow } from './ImportsToAllow';
 import { remoteImports } from '../../../utils/functionImports';
@@ -24,6 +26,7 @@ interface Props {
 export function DeployForm({ projectId, editing, onNew, onDone, onOpen }: Props) {
   const create = useCreateEdgeFunction(projectId);
   const inFlight = useRef(false);
+  const { data: project } = useInstance(projectId);
   const [draft, setDraft] = useState<Draft>(() => (editing ? draftOf(editing) : blankDraft()));
   // Deploying over a record that cannot be read: the empty file it starts with is not the person's code yet.
   const unwritten = editing?.broken === true && draft.files.some((f) => f.path === INDEX && f.content.trim() === '');
@@ -79,13 +82,16 @@ export function DeployForm({ projectId, editing, onNew, onDone, onOpen }: Props)
           <div className="flex flex-col gap-1.5">
             <label htmlFor="fn-id-field">ID (slug)</label>
             <input id="fn-id-field" className="inp font-mono" readOnly={redeploy} value={draft.id} placeholder="hello-world"
-              onChange={(e) => setDraft({ ...draft, id: e.target.value })} data-testid="fn-id-input" />
+              onChange={(e) => setDraft(withId(draft, e.target.value))} data-testid="fn-id-input" />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="fn-name-field">Display name</label>
             <input id="fn-name-field" className="inp" value={draft.name} placeholder="Hello World" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           </div>
         </div>
+        {!redeploy && canSchedule(project) && isUntouched(draft) && (
+          <p className="text-xs text-text-tertiary">Start from an example: <button type="button" className="ghost" onClick={() => setDraft(withScheduleExample(draft))}>Run on a schedule</button></p>
+        )}
         <FilesEditor draft={draft} active={active} onActive={setActive} onChange={setDraft} />
         {imports.length > 0 && <ImportsToAllow projectId={projectId} imports={imports} />}
         {problem && <p id="deploy-problem" data-testid="files-problem" className="text-xs text-bad-text">{problem}</p>}

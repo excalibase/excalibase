@@ -67,6 +67,8 @@ const functionsSegment = "/functions/"
 
 // functionContract is what deploy_function's caller must write and how the function is reached (EXC-640).
 const functionContract = "index.ts must use export default (req: Request) => Response (async is fine); a file with only named exports is refused. " +
+	"To run it on a schedule (UTC; Postgres projects only, at most once a minute), index.ts also has import { cronJobs } from \"@excalibase/server\"; const crons = cronJobs(); " +
+	"crons.interval(\"job\", { minutes: 5 }, { moduleName: \"<this id>\", exportName: \"default\" }, {}); or crons.cron(\"job\", \"0 6 * * 1\", ...) or crons.daily(\"job\", { hourUTC: 6, minuteUTC: 0 }, ...); each run posts {\"args\": ...}. " +
 	"The function answers POST /functions/v1/{projectId}/{id} with the caller's token. " +
 	"The SDK's db.functions.<id>(args), or db.functions.<a>.<b>(args) for an id \"a.b\", sends {\"args\": ...} as the body and returns data from a {\"data\": ...} answer; " +
 	"failures and console output are in get_logs source=function."

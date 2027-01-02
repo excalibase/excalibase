@@ -1,5 +1,5 @@
 import type { ProjectServices } from '../useProjectServices';
-import { isAddingDatabase } from '../../../../utils/engine';
+import { canSchedule, isAddingDatabase } from '../../../../utils/engine';
 import { APPS_STAGE, FUNCTIONS_STAGE, MYSQL_STAGE, STAGE_WORDS, type StageNote } from '../../../../utils/stage';
 
 // 'sibling' is another database beside the one the project has.
@@ -25,6 +25,10 @@ const ALL: readonly AddChoice[] = [
 ];
 
 // The server refuses every new service of a project waiting to be deleted.
+// A schedule is kept in the project's Postgres database.
+const withSchedule = (choice: AddChoice, services: ProjectServices): AddChoice =>
+  choice.kind === 'functions' && !canSchedule(services.project) ? { ...choice, detail: 'An edge function on a URL.' } : choice;
+
 export const isScheduledForDeletion = (services: ProjectServices): boolean => services.project?.status === 'PENDING_DELETION';
 
 // Only what this install offers and this caller may create.
@@ -38,13 +42,13 @@ export function addChoices(services: ProjectServices): AddChoice[] {
     storage: services.canDevelop && services.storageOffered,
     sibling: services.canAdmin && services.database !== undefined && services.containerId !== undefined,
   };
-  return ALL.filter((choice) => offered[choice.kind]);
+  return ALL.filter((choice) => offered[choice.kind]).map((choice) => withSchedule(choice, services));
 }
 
 // The open dialog's list: what is offered, and the chosen kind even once it no longer is.
 export function dialogChoices(services: ProjectServices, chosen: AddKind): AddChoice[] {
   const offered = new Set(addChoices(services).map((choice) => choice.kind));
-  return ALL.filter((choice) => choice.kind === chosen || offered.has(choice.kind));
+  return ALL.filter((choice) => choice.kind === chosen || offered.has(choice.kind)).map((choice) => withSchedule(choice, services));
 }
 
 const KINDS: ReadonlySet<string> = new Set(ALL.map((choice) => choice.kind));

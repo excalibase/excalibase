@@ -117,11 +117,14 @@ test.describe('Add service and the first API call', () => {
     await expect(step2.getByText('Reference · Database app › DATABASE_URL')).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('add-app.png') });
     await step2.getByRole('button', { name: 'Back', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Add a service' }).getByLabel('Name')).toHaveValue('web');
+    await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('web');
+    // Step 2 stays in the page with what was typed, but is away for the keyboard and a screen reader.
+    await expect(dialog.getByRole('textbox')).toHaveCount(1);
+    await expect(dialog.getByRole('button', { name: 'Deploy app' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Image', { exact: true }).fill('ghcr.io/me/web:2.0');
-    await page.getByLabel('Health check path').fill('/healthz');
-    await page.getByLabel(/Start command/).fill('node server.js');
+    await expect(page.getByLabel('Image', { exact: true })).toHaveValue('ghcr.io/me/web:2.0');
+    await expect(page.getByLabel('Health check path')).toHaveValue('/healthz');
+    await expect(page.getByLabel(/Start command/)).toHaveValue('node server.js');
     await page.getByRole('dialog').getByRole('button', { name: 'Deploy app' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page).toHaveURL(/service=app%3Aapi/);
@@ -130,6 +133,33 @@ test.describe('Add service and the first API call', () => {
     expect(sent?.body).toContain('"args":["node","server.js"]');
     expect(sent?.body).toContain('"healthCheckPath":"/healthz"');
     expect(world.posts.some((post) => post.url.endsWith('/apps/api/deploy'))).toBe(true);
+    expect(problems).toEqual([]);
+  });
+
+  test('after Back, Tab stays in the dialog while a new database password is on screen', async ({ page }) => {
+    const world = fresh();
+    const problems = await mockWorld(page, world);
+    const bare = { ...PROJECT, noDatabase: true, canAddDatabase: true };
+    const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) });
+    await page.route('**/api/provision', (route) => route.fulfill(json([bare])));
+    await page.route('**/api/provision/p1', (route) => route.fulfill(json(bare)));
+    await page.route('**/api/postgres/catalog', (route) => route.fulfill(json({ majors: [{ major: '17', available: true, documentDb: false }] })));
+    await page.route('**/api/provision/p1/database', (route) => route.fulfill(json({ ...PROJECT, password: 'not-a-real-password' })));
+    await page.goto('/project/p1?add=app');
+    const dialog = page.getByRole('dialog', { name: 'Add a service' });
+    await dialog.getByLabel('Name').fill('web');
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await dialog.getByRole('radio', { name: /^Database/ }).check();
+    await dialog.getByLabel('Engine and version').selectOption({ index: 1 });
+    await dialog.getByRole('button', { name: 'Create database' }).click();
+    const copy = dialog.getByRole('button', { name: 'Copy password' });
+    const saved = dialog.getByRole('button', { name: "I've saved it" });
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(saved).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(copy).toBeFocused();
     expect(problems).toEqual([]);
   });
 

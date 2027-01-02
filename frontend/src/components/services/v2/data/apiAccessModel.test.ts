@@ -46,7 +46,7 @@ describe('another schema', () => {
 });
 
 describe('filterSummary', () => {
-  it('says all rows with no filter', () => expect(filterSummary(doc, 'public.customers', 'user')).toBe('all rows'));
+  it('says all rows with no filter', () => expect(filterSummary(doc, 'public.customers', 'user')).toBe('reads all rows, no filter'));
   it('shows the filter of a row rule', () => expect(filterSummary(doc, 'public.orders', 'user')).toBe('{"customer_id":{"_eq":"X-Excalibase-User-Id"}}'));
-  it('says all rows where the role has no rule', () => expect(filterSummary(doc, 'public.orders', 'anon')).toBe('all rows'));
+  it('says no rights where the role has no rule', () => expect(filterSummary(doc, 'public.orders', 'anon')).toBe('no rights'));
 });

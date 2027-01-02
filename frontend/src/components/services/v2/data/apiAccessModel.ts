@@ -43,8 +43,17 @@ export function pendingChanges(doc: PermissionDocument | undefined, draft: Draft
   return changes;
 }
 
-// The row filter of a role's read rule, as the document has it.
+export const ALL_ROWS = 'reads all rows, no filter';
+
+// Which rows a role reads by the saved rules: its filter, or in words that it reads all of them or has no right to.
 export function filterSummary(doc: PermissionDocument | undefined, table: string, role: string): string {
-  const filter = permissionFor(doc, table, role, 'select')?.filter;
-  return filter && Object.keys(filter).length > 0 ? JSON.stringify(filter) : 'all rows';
+  const entry = doc?.tables.find((t) => t.table === table && t.role === role);
+  if (!entry?.select) return entry && (entry.insert || entry.update || entry.delete) ? 'no right to read' : 'no rights';
+  const filter = entry.select.filter ?? {};
+  return Object.keys(filter).length > 0 ? JSON.stringify(filter) : ALL_ROWS;
+}
+
+// True where a role has no right to read, or a filter, while anon reads every row: the table is open all the same.
+export function openAnyway(doc: PermissionDocument | undefined, table: string, role: string): boolean {
+  return role !== 'anon' && filterSummary(doc, table, role) !== ALL_ROWS && filterSummary(doc, table, 'anon') === ALL_ROWS;
 }

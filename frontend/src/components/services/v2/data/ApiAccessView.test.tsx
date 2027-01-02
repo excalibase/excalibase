@@ -38,7 +38,8 @@ describe('API access grid', () => {
   test('shows the row filter of a read rule, and all rows where there is none', async () => {
     open();
     expect(await screen.findByText('{"customer_id":{"_eq":"X-Excalibase-User-Id"}}')).toBeInTheDocument();
-    expect(screen.getAllByText('all rows').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('reads all rows, no filter')).toHaveLength(1);
+    expect(screen.getAllByText('no rights')).toHaveLength(4);
   });
 
   test('Save rules is off until something is ticked, and sends nothing for an untouched custom rule', async () => {

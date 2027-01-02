@@ -30,6 +30,10 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
   const navigate = useNavigate();
   const onApp = step === 2 && kind === 'app';
   const nameMissing = onApp && !isValidAppName(name);
+  // Once opened, step 2 stays mounted, so Back keeps what was typed there.
+  const [opened, setOpened] = useState(false);
+  const showApp = onApp && !nameMissing;
+  if (showApp && !opened) setOpened(true);
 
   useEffect(() => {
     if (nameMissing) onChange('app', 1);
@@ -56,7 +60,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
       locked={locked}
       busy={busy}
     >
-      {onApp && !nameMissing ? (
+      {opened && <div hidden={!showApp}>
         <AppStep
           projectId={projectId}
           name={name}
@@ -69,7 +73,8 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
           onDeployFailed={deployFailed}
           onBusy={setBusy}
         />
-      ) : (
+      </div>}
+      {!showApp && (
         <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} onSecret={setLocked} onBusy={setBusy} />
       )}
     </DialogFrame>

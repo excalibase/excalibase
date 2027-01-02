@@ -178,7 +178,9 @@ describe('a live collection', () => {
     await open();
     const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
     await userEvent.selectOptions(who, 'users');
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith(READERS, { readers: 'users' }));
+    expect(api.put).not.toHaveBeenCalled();
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Allow signed-in users' }));
+    await waitFor(() => expect(vi.mocked(api.put).mock.calls).toEqual([[READERS, { readers: 'users' }]]));
     vi.mocked(api.put).mockClear();
     await userEvent.selectOptions(who, 'public');
     expect(api.put).not.toHaveBeenCalled();

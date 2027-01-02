@@ -64,6 +64,23 @@ describe('DialogFrame Tab trap', () => {
   });
 });
 
+// A step that stays in the page while another is shown: nothing of it may take or hold the focus.
+describe('DialogFrame with a hidden step', () => {
+  const kept = <div hidden><input aria-label="kept" /><button>kept button</button></div>;
+  const shown = <div><button>copy</button><button>done</button></div>;
+  test('locked: focus starts on a shown control and Tab goes round the shown ones', async () => {
+    const user = userEvent.setup();
+    mount(<>{kept}{shown}{kept}</>, { locked: true });
+    const copy = screen.getByRole('button', { name: 'copy' });
+    const done = screen.getByRole('button', { name: 'done' });
+    expect(copy).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(done).toHaveFocus();
+    await user.tab();
+    expect(copy).toHaveFocus();
+  });
+});
+
 describe('DialogFrame closing', () => {
   test('Escape and the close button close it', async () => {
     const user = userEvent.setup();

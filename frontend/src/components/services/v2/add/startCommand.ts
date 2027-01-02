@@ -26,3 +26,8 @@ export function parseStartCommand(text: string): StartCommand {
   if (inWord) args.push(word);
   return { args };
 }
+
+// The words as text that parseStartCommand reads back as the same words.
+export function writeStartCommand(args: readonly string[]): string {
+  return args.map((arg) => (arg === '' || /[\s'"]/.test(arg) ? `'${arg.replaceAll("'", `'"'"'`)}'` : arg)).join(' ');
+}
