@@ -8,12 +8,15 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -139,30 +142,88 @@ func TestPostgresFailsClosedWhenTheDatabaseIsGone(t *testing.T) {
 	}
 }
 
-// The hot path is one statement, so a hit should cost about what an empty query does. The
-// numbers go to the log for the PR; a loose bound still catches a second round trip creeping in.
+// turnCounter dials Postgres and counts how often the driver sent something and then waited for the answer.
+type turnCounter struct{ turns atomic.Int64 }
+
+func (c *turnCounter) Dial(network, address string) (net.Conn, error) {
+	return c.DialTimeout(network, address, 0)
+}
+
+func (c *turnCounter) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout(network, address, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return &countedConn{Conn: conn, count: &c.turns}, nil
+}
+
+type countedConn struct {
+	net.Conn
+	count *atomic.Int64
+	sent  atomic.Bool
+}
+
+func (c *countedConn) Write(b []byte) (int, error) {
+	c.sent.Store(true)
+	return c.Conn.Write(b)
+}
+
+func (c *countedConn) Read(b []byte) (int, error) {
+	if c.sent.Swap(false) { // an answer that comes in several pieces is still one turn
+		c.count.Add(1)
+	}
+	return c.Conn.Read(b)
+}
+
+// The hot path is one statement: a hit takes exactly the turns on the wire that one statement with as many
+// parameters takes. They are counted, not timed, so a slow disk or a busy machine cannot change the answer.
 func TestPostgresTakeCostsAboutOneRoundTrip(t *testing.T) {
-	db := sharedDB(t)
-	counter := ratelimit.NewPostgres(db)
+	_, url := pgstore.NewWithURL(t)
+	connector, err := pq.NewConnector(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := &turnCounter{}
+	connector.Dialer(wire)
+	db := sql.OpenDB(connector)
+	defer db.Close()
 	ctx := context.Background()
-	const runs = 300
-	timed := func(run func(i int)) time.Duration {
-		start := time.Now()
-		for i := 0; i < runs; i++ {
-			run(i)
+	if err := db.PingContext(ctx); err != nil { // the turns of opening the connection are not a hit's
+		t.Fatal(err)
+	}
+	turns := func(run func()) int64 {
+		before := wire.turns.Load()
+		run()
+		return wire.turns.Load() - before
+	}
+	one := turns(func() {
+		var sum float64
+		if err := db.QueryRowContext(ctx, "SELECT length($1::text) + $2::int + $3::float8", "k", 5, 1.5).Scan(&sum); err != nil {
+			t.Fatal(err)
 		}
-		return time.Since(start) / runs
-	}
-	baseline := timed(func(int) {
-		var one int
-		_ = db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 	})
-	allowed := timed(func(i int) { _, _ = counter.Take(ctx, "k-"+string(rune('a'+i%26))+time.Now().String(), 5, time.Hour) })
-	refused := timed(func(int) { _, _ = counter.Take(ctx, "same", 1, time.Hour) })
-	t.Logf("SELECT 1: %s, take (new key): %s, take (refused): %s", baseline, allowed, refused)
-	if allowed > 10*baseline+time.Millisecond || refused > 10*baseline+time.Millisecond {
-		t.Fatalf("take is far above one round trip: baseline %s, allowed %s, refused %s", baseline, allowed, refused)
+	if one < 1 {
+		t.Fatalf("one statement took %d turns: the counter does not see the connection", one)
 	}
+	counter := ratelimit.NewPostgres(db)
+	for i := range 300 {
+		for _, hit := range []struct {
+			key   string
+			limit int
+			want  bool
+		}{{fmt.Sprintf("new-%d", i), 5, true}, {"same", 1, i == 0}} {
+			var res ratelimit.Result
+			var err error
+			took := turns(func() { res, err = counter.Take(ctx, hit.key, hit.limit, time.Hour) })
+			if err != nil || res.Allowed != hit.want {
+				t.Fatalf("hit %d on %q: %+v %v, want allowed %v", i, hit.key, res, err, hit.want)
+			}
+			if took != one {
+				t.Fatalf("hit %d on %q (allowed %v) took %d turns, one statement takes %d", i, hit.key, hit.want, took, one)
+			}
+		}
+	}
+	t.Logf("turns: one statement %d, each of 600 hits the same", one)
 }
 
 // A refund names the window its hit was counted in; it must not free a hit of a later window.
