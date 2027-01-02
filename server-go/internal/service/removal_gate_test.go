@@ -35,6 +35,9 @@ func TestNoPassRemovesAnythingWhileTheDatabaseIsOlder(t *testing.T) {
 			if gone := h.row(t) == nil; gone != (name == "all well") {
 				t.Errorf("the project is gone: %v", gone)
 			}
+			if err := h.svc.RefuseRemoving(ctx); (err == nil) != (name == "all well") {
+				t.Errorf("who removes outside the service was told %v", err)
+			}
 			f := newCreateFixture(t)
 			row := f.startCut(t, postgresCreate())
 			f.dieAt(t, row, domain.StageWaitingForReady, true, true)

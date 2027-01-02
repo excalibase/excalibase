@@ -41,6 +41,11 @@ func (g RemovalGate) mayRemove(ctx context.Context) error {
 	return err
 }
 
+// RefuseRemoving is the gate for who removes by our rows outside this package; nil: go on.
+func (s *ProvisioningService) RefuseRemoving(ctx context.Context) error {
+	return s.older.mayRemove(ctx)
+}
+
 // SetRemovalGate wires the gate of the service's own passes.
 func (s *ProvisioningService) SetRemovalGate(gate RemovalGate) { s.older = gate }
 
