@@ -339,8 +339,8 @@ describe('Danger zone', () => {
     })));
   });
 
-  test('delete now says the apps and members go when the other database is going too', async () => {
-    second('PENDING_DELETION');
+  test('delete now says the apps and members go when the other database is being deleted already', async () => {
+    second('DELETING');
     await askNow();
     expect(await screen.findByText(/its data, files, apps and members go, and all its backups are deleted too/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('What stays:');

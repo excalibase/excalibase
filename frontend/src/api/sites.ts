@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { takeOut, takeOutOfProject } from './projectContainers';
 import { PUBLISH_TIMEOUT_MS } from './requestLimits';
 import { parseInstant } from '../utils/instant';
 
@@ -270,7 +271,10 @@ export const useDeleteSite = (projectId: string, siteId: string) => {
     mutationFn: () => deleteSite(projectId, siteId),
     onSuccess: () => {
       qc.removeQueries({ queryKey: siteKey(projectId, siteId) });
-      return qc.invalidateQueries({ queryKey: sitesKey(projectId), exact: true });
+      return Promise.all([
+        takeOut<Site[]>(qc, sitesKey(projectId), (held) => held.filter((s) => s.id !== siteId)),
+        takeOutOfProject(qc, 'site', siteId),
+      ]);
     },
   });
 };

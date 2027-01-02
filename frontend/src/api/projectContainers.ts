@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './client';
 import type { DatabaseInstance, DatabaseSettings, WithPassword } from '../types';
 
@@ -38,6 +38,17 @@ export const containersKey = ['instances', 'containers'] as const;
 
 export const isBuilding = (container: ProjectContainer | undefined): boolean =>
   container?.services.some((service) => service.status === PROVISIONING) ?? false;
+
+// A deleted thing leaves a list the page holds: an answer from before the deletion is dropped, then the list is read again.
+export async function takeOut<T>(qc: QueryClient, queryKey: QueryKey, without: (held: T) => T): Promise<void> {
+  await qc.cancelQueries({ queryKey, exact: true });
+  qc.setQueryData<T>(queryKey, (held) => (held === undefined ? held : without(held)));
+  await qc.invalidateQueries({ queryKey, exact: true });
+}
+
+export const takeOutOfProject = (qc: QueryClient, kind: string, id: string): Promise<void> =>
+  takeOut<ProjectContainer[]>(qc, containersKey, (held) =>
+    held.map((c) => ({ ...c, services: c.services.filter((s) => s.kind !== kind || s.id !== id) })));
 
 const listContainers = async () => (await api.get<ProjectContainer[]>('/projects')).data;
 

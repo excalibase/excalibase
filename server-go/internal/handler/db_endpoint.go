@@ -93,7 +93,7 @@ type dbEndpointResponse struct {
 	ConnectionStrings dbEndpointConnectionStrings `json:"connectionStrings"`
 	CACertificate     string                      `json:"caCertificate"`
 	// Internal is the cluster address, for platform admins only: an app hosted
-	// on the platform gets DATABASE_URL injected and needs no address (EXC-759).
+	// on the platform refers to the database in a variable and needs no address (EXC-759).
 	Internal *dbEndpointInternal `json:"internal,omitempty"`
 	// mongoPort is the public port a MongoDB client dials and
 	// mongoAvailable whether the gateway behind it is serving right now —

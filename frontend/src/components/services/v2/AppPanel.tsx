@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { lazyPart } from '../../../utils/lazyPart';
 import { Link } from 'react-router-dom';
 import { apiErrorMessage, useApp, useAppFollowsDeploys, useDeploys, type App, type Deploy } from '../../../api/apps';
@@ -9,7 +10,7 @@ import { LazyPart } from '../../ui/v2/LazyPart';
 import { AppDeploysTab } from './app/AppDeploysTab';
 import { AppSettingsTab } from './app/AppSettingsTab';
 import { AppVariablesTab } from './app/AppVariablesTab';
-import { draftKey, useVariableDrafts } from './app/variableDrafts';
+import { draftKey, unsavedEdits, useVariableDrafts } from './app/variableDrafts';
 import { appCardStatus } from './cardStatus';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
@@ -40,6 +41,11 @@ interface TabBodyProps {
 }
 
 function TabBody({ tab, projectId, app, deploys, onClose }: TabBodyProps) {
+  const appId = app.id;
+  const onDeleted = useCallback(() => {
+    useVariableDrafts.getState().forget(projectId, appId);
+    onClose();
+  }, [projectId, appId, onClose]);
   switch (tab) {
     case 'variables':
       return <AppVariablesTab projectId={projectId} app={app} />;
@@ -48,7 +54,7 @@ function TabBody({ tab, projectId, app, deploys, onClose }: TabBodyProps) {
     case 'logs':
       return <AppLogs projectId={projectId} appId={app.id} />;
     case 'settings':
-      return <AppSettingsTab projectId={projectId} app={app} onDeleted={onClose} />;
+      return <AppSettingsTab projectId={projectId} app={app} onDeleted={onDeleted} />;
     default:
       return <AppDeploysTab projectId={projectId} app={app} deploys={deploys} />;
   }
@@ -65,7 +71,9 @@ interface AppPanelProps {
 export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProps) {
   const { data: app, error } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, POLL_MS);
-  const typed = useVariableDrafts((state) => state.typed[draftKey(projectId, appId)]);
+  const drafts = useVariableDrafts((state) => state.typed);
+  const typed = drafts[draftKey(projectId, appId)];
+  const changed = unsavedEdits(drafts, projectId, appId);
   useAppFollowsDeploys(projectId, appId, currentDeploy(deploys));
   if (error || !app) {
     return (
@@ -79,6 +87,12 @@ export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProp
       {typed && tab !== 'variables' && (
         <p role="status" className="mb-4 text-sm text-warn-text">
           The variable {typed.name || 'you typed'} is not added yet, so a deploy does not include it.{' '}
+          <button type="button" className="underline" onClick={() => onTab('variables')}>Open Variables</button>
+        </p>
+      )}
+      {changed.length > 0 && tab !== 'variables' && (
+        <p role="status" className="mb-4 text-sm text-warn-text">
+          The change of {changed.join(', ')} is not saved yet, so a deploy does not include it.{' '}
           <button type="button" className="underline" onClick={() => onTab('variables')}>Open Variables</button>
         </p>
       )}

@@ -32,7 +32,7 @@ import { engineLabel, hasMaintenanceWindow, isMySQLProject, MYSQL_USERS_NOT_KEPT
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
 import { PageHeader } from '../components/ui/v2/PageParts';
-import { scheduledForDeletion } from '../utils/deletionNotice';
+import { deletionSubject, scheduledForDeletion, untilDeletion } from '../utils/deletionNotice';
 import { formatInstant } from '../utils/instant';
 import { useOrgAccess } from '../hooks/useOrgAccess';
 import { useAuthStore } from '../stores/auth-store';
@@ -249,11 +249,7 @@ function DeletionScheduled({ project, cancelDeletion }: Readonly<{ project: Data
     <div data-testid="deletion-scheduled">
       <p className="text-xs text-text-secondary mb-3">
         {scheduledForDeletion(project.deletionDueAt, alone)}{' '}
-        {project.noDatabase === true
-          ? 'Its containers are stopped and its files kept until then. An org owner can cancel. Then start the apps that were running with one button.'
-          : alone
-            ? 'It is stopped and its data kept until then. The project and its other databases stay. An org owner can cancel; then resume the database.'
-            : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
+        {untilDeletion(project.noDatabase === true, alone)}
       </p>
       {project.deletionHeldBy ? (
         <output className="block text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by">
@@ -312,6 +308,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
   const setProtection = useSetDeletionProtection();
   const cancelDeletion = useCancelDeletion();
   const siblings = useKnownSiblings(project.projectId);
+  const alone = useLeavesAlone(project.projectId);
   // Of several databases in a project, this deletes one: the page names it and says the rest stays (EXC-946).
   const ofSeveral = siblings !== undefined && siblings.others.length > 0 ? siblings : undefined;
   return (
@@ -327,7 +324,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
       )}
       {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p className="text-xs text-red-400 mb-3 break-words" data-testid="delete-error" role="alert">
-          {ofSeveral ? `The database ${ofSeveral.self.name}` : 'The project'} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
+          {deletionSubject(alone, 'The project')} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? (

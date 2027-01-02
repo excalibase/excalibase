@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { deletionPoll, forgetApp, noteDeletion, withDeletions } from './appDeletions';
 import { timedOut, tookTooLong } from '../utils/requestTimeout';
 import { serverErrorStatus } from '../utils/serverError';
 import type { TierType } from '../types';
@@ -549,15 +550,26 @@ export const resizeAppDisk = async (
 
 const NO_APPS: App[] = [];
 
+// Every reader of the shared list goes through this one, or its answer would undo the mark of the others.
+export const readApps = async (qc: QueryClient, projectId: string): Promise<App[]> => {
+  const listed = await listApps(projectId);
+  return withDeletions(qc, projectId, qc.getQueryData<App[]>(appsKey(projectId)), listed);
+};
+
+// Read by the card of an app while its pause, resume or deletion runs.
+const lifecycleKey = (projectId: string, appId: string) => [...appKey(projectId, appId), 'lifecycle'] as const;
+
 // A project's apps. Where the install does not host apps its route answers 404; that is no apps, never a failure.
 // Every observer of the project's list goes through this gate: observers share one cache entry, so one that asked
 // anyway would leave its 404 as the error of all of them (a delete dialog, the services page).
 export const useApps = (projectId: string, enabled = true) => {
+  const qc = useQueryClient();
   const hosting = useAppHostingEnabled();
   const query = useQuery({
     queryKey: appsKey(projectId),
-    queryFn: () => listApps(projectId),
+    queryFn: () => readApps(qc, projectId),
     enabled: enabled && hosting.enabled && !!projectId,
+    refetchInterval: (q) => deletionPoll(qc, q.state.data, (id) => lifecycleKey(projectId, id)),
   });
   if (hosting.isLoading || hosting.enabled) return query;
   return { ...query, data: NO_APPS, error: null, isError: false, isLoading: false, isPending: false, isSuccess: true } as typeof query;
@@ -565,9 +577,10 @@ export const useApps = (projectId: string, enabled = true) => {
 
 // The apps filed under several ids, as one list that is known only when every one of them is.
 export const useAppsOf = (projectIds: readonly string[], enabled = true) => {
+  const qc = useQueryClient();
   const hosting = useAppHostingEnabled();
   const lists = useQueries({
-    queries: projectIds.map((id) => ({ queryKey: appsKey(id), queryFn: () => listApps(id), enabled: enabled && hosting.enabled })),
+    queries: projectIds.map((id) => ({ queryKey: appsKey(id), queryFn: () => readApps(qc, id), enabled: enabled && hosting.enabled })),
   });
   const off = !hosting.isLoading && !hosting.enabled;
   // A person may have no right to one of them: that is an answer, not a failure to try again.
@@ -726,10 +739,19 @@ export const usePauseApp = (projectId: string, appId: string) =>
 export const useResumeApp = (projectId: string, appId: string) =>
   useLifecycle(projectId, appId, 'resume', resumeApp);
 
-export const useDeleteApp = (projectId: string, appId: string, confirmDeleteDisk: boolean) =>
-  useLifecycle(projectId, appId, 'deletion', (project, app) =>
-    deleteApp(project, app, confirmDeleteDisk),
-  );
+export const useDeleteApp = (projectId: string, appId: string, confirmDeleteDisk: boolean) => {
+  const qc = useQueryClient();
+  return useLifecycle(projectId, appId, 'deletion', async (project, app) => {
+    const accepted = await deleteApp(project, app, confirmDeleteDisk);
+    noteDeletion(qc, appsKey(project), project, app, accepted.acceptedAt);
+    return accepted;
+  });
+};
+
+export const useForgetApp = (projectId: string, appId: string) => {
+  const qc = useQueryClient();
+  return useCallback(() => forgetApp(qc, appsKey(projectId), appId), [qc, projectId, appId]);
+};
 
 // Re-reads the project's containers, their deploys and disks.
 export const useRefreshApps = (projectId: string) => {
@@ -747,7 +769,7 @@ export const useFollowLifecycle = (
 ) => {
   const qc = useQueryClient();
   return useQuery({
-    queryKey: [...appKey(projectId, appId), 'lifecycle', pending?.acceptedAt],
+    queryKey: [...lifecycleKey(projectId, appId), pending?.acceptedAt],
     queryFn: async (): Promise<LifecycleOutcome> => {
       const app = await findApp(projectId, appId);
       if (app) qc.setQueryData(appKey(projectId, appId), app);

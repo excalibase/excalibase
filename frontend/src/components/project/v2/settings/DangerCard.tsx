@@ -10,7 +10,7 @@ import { projectOperationMessage } from '../../../../hooks/projectFollow';
 import { DELETION_PROTECTED_REASON } from '../../../../utils/deletionProtection';
 import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../../../utils/restoreState';
 import { serverErrorMessage } from '../../../../utils/serverError';
-import { scheduledForDeletion } from '../../../../utils/deletionNotice';
+import { deletionSubject, scheduledForDeletion, untilDeletion } from '../../../../utils/deletionNotice';
 import { isMySQLProject, MYSQL_USERS_NOT_KEPT } from '../../../../utils/engine';
 import type { DatabaseInstance } from '../../../../types';
 import { PageSection } from '../ProjectPage';
@@ -50,6 +50,7 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
   const mayProtect = platformAdmin || can('project:SetDeletionProtection');
   const setProtection = useSetDeletionProtection();
   const siblings = useKnownSiblings(project.projectId);
+  const alone = useLeavesAlone(project.projectId);
   const several = siblings !== undefined && siblings.others.length > 0 ? siblings : undefined;
   return (
     <PageSection id="settings-danger" title="Danger zone" tone="danger">
@@ -57,7 +58,7 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
       {deletionUnfinished(project) && !deleting && <p role="status" data-testid="deletion-continues" className={NOTE}>{DELETION_CONTINUES}</p>}
       {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p role="alert" data-testid="delete-error" className="break-words text-xs text-bad-text">
-          {several ? `The database ${several.self.name}` : 'The project'} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
+          {deletionSubject(alone, 'The project')} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} mayDelete={mayDelete} /> : deletionUnfinished(project) ? null : (
@@ -89,13 +90,12 @@ function DeleteNowInstead({ project }: { readonly project: DatabaseInstance }) {
   const [asking, setAsking] = useState(false);
   const navigate = useNavigate();
   const deprovision = useDeprovisionDatabase();
-  const siblings = useKnownSiblings(project.projectId);
-  const what = siblings !== undefined && siblings.others.length > 0 ? `The database ${siblings.self.name}` : 'The project';
+  const alone = useLeavesAlone(project.projectId);
   return (
     <>
       {deprovision.error != null && !deprovision.isPending && (
         <p role="alert" data-testid="delete-now-error" className="w-full break-words text-xs text-bad-text">
-          {what} was not deleted: {projectOperationMessage(deprovision.error, 'the request was refused')}
+          {deletionSubject(alone, 'The project')} was not deleted: {projectOperationMessage(deprovision.error, 'the request was refused')}
         </p>
       )}
       <button type="button" className="dng" data-testid="delete-now-btn" disabled={deprovision.isPending} onClick={() => setAsking(true)}>Delete now instead of waiting</button>
@@ -117,11 +117,7 @@ function DeletionScheduled({ project, mayDelete }: { readonly project: DatabaseI
     <div data-testid="deletion-scheduled" className="space-y-3">
       <p className={NOTE}>
         {scheduledForDeletion(project.deletionDueAt, alone)}{' '}
-        {project.noDatabase === true
-          ? 'Its containers are stopped and its files kept until then. An org owner can cancel. Then start the apps that were running with one button.'
-          : alone
-            ? 'It is stopped and its data kept until then. The project and its other databases stay. An org owner can cancel; then resume the database.'
-            : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
+        {untilDeletion(project.noDatabase === true, alone)}
       </p>
       {project.deletionHeldBy ? (
         <output data-testid="deletion-held-by" className="block break-words text-xs text-warn-text">

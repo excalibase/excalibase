@@ -89,7 +89,7 @@ describe('credentials never display a stored password', () => {
   test('a project that hosts apps shows the DATABASE_URL note and no address', async () => {
     mockApi({ apps: [{ id: 'a1', name: 'web' }] });
     wrap(<ConnectionStrings projectId="p-1" documentDb={false} endpoint={PRIVATE_ENDPOINT as never} />);
-    expect(await screen.findByTestId('apps-database-url-note')).toHaveTextContent(/DATABASE_URL injected automatically/);
+    expect(await screen.findByTestId('apps-database-url-note')).toHaveTextContent(/only when one of its variables refers to it/);
     expect(screen.queryByTestId('conn-postgres-internal')).not.toBeInTheDocument();
     expectNoLeaks(document.body.textContent ?? '');
   });

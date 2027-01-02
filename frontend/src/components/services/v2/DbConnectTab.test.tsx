@@ -103,7 +103,7 @@ describe('Connect tab sections follow the canvas', () => {
     expect(within(card).getByText(/appears once you open the public port/i)).toBeInTheDocument();
   });
 
-  test('apps are told DATABASE_URL arrives by itself', async () => {
+  test('apps are told to add a variable that refers to the database', async () => {
     await open();
     const card = screen.getByRole('region', { name: 'From your apps in this project' });
     expect(card).toHaveTextContent('DATABASE_URL');

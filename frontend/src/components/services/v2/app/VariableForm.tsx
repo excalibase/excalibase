@@ -13,6 +13,8 @@ interface Props {
   // What was typed before this form was last left, and where each change of it is kept.
   readonly draft?: TypedVariable;
   readonly onDraft?: (typed: TypedVariable | undefined) => void;
+  // What happened to the variable while its change was typed.
+  readonly note?: string;
   readonly busy: boolean;
   readonly error?: string;
   readonly onSubmit: (draft: VariableDraft) => void;
@@ -35,18 +37,21 @@ export interface TypedVariable {
 const field = 'flex min-w-0 flex-1 flex-col gap-1 text-xs text-text-tertiary';
 
 // One form for a new variable and for changing one. Secrets are typed, sent once and never filled back in.
-export function VariableForm({ editing, initial, databases = [], draft, onDraft, busy, error, onSubmit, onCancel }: Props) {
-  const [typed, setTyped] = useState<TypedVariable>(draft ?? {
+export function VariableForm({ editing, initial, databases = [], draft, onDraft, note, busy, error, onSubmit, onCancel }: Props) {
+  const start: TypedVariable = {
     name: editing ?? '',
     secret: initial ? initial.kind === 'Secret' : true,
     value: initial?.kind === 'Plain' ? initial.value : '',
     reference: initial?.reference,
-  });
+  };
+  const [typed, setTyped] = useState<TypedVariable>(draft ?? start);
   const { name, secret, value, reference } = typed;
   const set = (patch: Partial<TypedVariable>) => {
     const next = { ...typed, ...patch };
     setTyped(next);
-    onDraft?.(next.name === '' && next.value === '' && !next.reference ? undefined : next);
+    // Typed back to what the form began with is no change.
+    const same = next.name === start.name && next.value === start.value && next.reference?.variable === start.reference?.variable && next.reference?.source === start.reference?.source;
+    onDraft?.(same && (!editing || next.secret === start.secret) ? undefined : next);
   };
   const referencing = reference !== undefined;
   const title = editing ? `Edit ${editing}` : 'Add a variable';
@@ -98,6 +103,7 @@ export function VariableForm({ editing, initial, databases = [], draft, onDraft,
           </select>
         </label>
       )}
+      {note && <p role="status" className="text-xs text-warn-text">{note}</p>}
       {error && <p role="alert" className="break-words text-xs text-bad-text">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className="pri" disabled={busy}>{editing ? 'Save variable' : 'Add variable'}</button>
