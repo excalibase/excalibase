@@ -32,6 +32,7 @@ function severalMessage(siblings: DatabaseSiblings, projectId: string, timing: T
   const { self, others, container, readers } = siblings;
   const reading =
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
+  const unread = siblings.unread.length > 0 ? ` Apps added from the page of ${siblings.unread.join(', ')} could not be listed: they may read it too.` : '';
   const which = `the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now`;
   const lead: Record<Timing, string> = {
     wait: `This stops ${which} and permanently deletes it after 7 days; an org owner can cancel until then.`,
@@ -41,7 +42,7 @@ function severalMessage(siblings: DatabaseSiblings, projectId: string, timing: T
   return (
     `${lead[timing]} ` +
     `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. ${timing === 'now' ? 'All its backups are deleted too.' : 'Its backups are kept for 13 days.'} ` +
-    `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
+    `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading}${unread} ` +
     (timing === 'now' ? "This can't be undone." : 'A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.')
   );
 }

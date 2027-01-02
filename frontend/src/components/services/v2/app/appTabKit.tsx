@@ -6,6 +6,7 @@ import { vi } from 'vitest';
 import { api } from '../../../../api/client';
 import { useAuthStore } from '../../../../stores/auth-store';
 import { AppPanel } from '../AppPanel';
+import { useVariableDrafts } from './variableDrafts';
 
 export const APP = {
   id: 'api', projectId: 'p1', name: 'api', image: 'ghcr.io/me/api:1', env: [] as unknown[], port: 8080, replicas: 1, tier: 'FREE',
@@ -54,6 +55,7 @@ export function renderApp(tab: string) {
 
 export function setupApi() {
   vi.clearAllMocks();
+  useVariableDrafts.setState({ typed: {} });
   resetWorld();
   useAuthStore.setState({ user: { id: '1', username: 'u', email: 'e', role: 'user' } } as never);
   vi.mocked(api.get).mockImplementation(route as never);

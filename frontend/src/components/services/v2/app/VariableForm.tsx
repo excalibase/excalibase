@@ -1,42 +1,73 @@
 import { useState } from 'react';
 import { DATABASE_VARIABLES, MYSQL_DATABASE_VARIABLES } from '../../../../api/apps';
+import type { DatabaseOption } from '../../../../api/projectDatabases';
 import { looksSecret } from '../../../containers/appFormModel';
 import { PORT_VARIABLE_NOTE } from '../../../containers/pipelineCopy';
 import type { VariableDraft } from './variableEdits';
 
 interface Props {
   readonly editing?: string;
-  readonly initial?: { readonly kind: 'Reference' | 'Secret' | 'Plain'; readonly value: string; readonly variable?: string };
-  // The project's database, when it has one, so a variable can follow it.
-  readonly database?: { readonly name: string; readonly mysql: boolean };
+  readonly initial?: { readonly kind: 'Reference' | 'Secret' | 'Plain'; readonly value: string; readonly reference?: PickedReference };
+  // The project's databases, this app's own first, so a variable can follow one of them.
+  readonly databases?: readonly DatabaseOption[];
+  // What was typed before this form was last left, and where each change of it is kept.
+  readonly draft?: TypedVariable;
+  readonly onDraft?: (typed: TypedVariable | undefined) => void;
   readonly busy: boolean;
   readonly error?: string;
   readonly onSubmit: (draft: VariableDraft) => void;
   readonly onCancel?: () => void;
 }
 
+// A variable of a database; no source is the app's own.
+export interface PickedReference {
+  readonly source?: string;
+  readonly variable: string;
+}
+
+export interface TypedVariable {
+  readonly name: string;
+  readonly value: string;
+  readonly secret: boolean;
+  readonly reference?: PickedReference;
+}
+
 const field = 'flex min-w-0 flex-1 flex-col gap-1 text-xs text-text-tertiary';
 
 // One form for a new variable and for changing one. Secrets are typed, sent once and never filled back in.
-export function VariableForm({ editing, initial, database, busy, error, onSubmit, onCancel }: Props) {
-  const [name, setName] = useState(editing ?? '');
-  const [secret, setSecret] = useState(initial ? initial.kind === 'Secret' : true);
-  const [value, setValue] = useState(initial?.kind === 'Plain' ? initial.value : '');
-  const [reference, setReference] = useState(initial?.variable ?? '');
-  const referencing = reference !== '';
+export function VariableForm({ editing, initial, databases = [], draft, onDraft, busy, error, onSubmit, onCancel }: Props) {
+  const [typed, setTyped] = useState<TypedVariable>(draft ?? {
+    name: editing ?? '',
+    secret: initial ? initial.kind === 'Secret' : true,
+    value: initial?.kind === 'Plain' ? initial.value : '',
+    reference: initial?.reference,
+  });
+  const { name, secret, value, reference } = typed;
+  const set = (patch: Partial<TypedVariable>) => {
+    const next = { ...typed, ...patch };
+    setTyped(next);
+    onDraft?.(next.name === '' && next.value === '' && !next.reference ? undefined : next);
+  };
+  const referencing = reference !== undefined;
   const title = editing ? `Edit ${editing}` : 'Add a variable';
-  const names = database?.mysql ? MYSQL_DATABASE_VARIABLES : DATABASE_VARIABLES;
+  // The app's own database is its variable alone, so a pick made before the other databases are known still holds.
+  const own = databases[0]?.ref;
+  const keyOf = ({ source, variable }: PickedReference) => (source === undefined || source === own ? variable : `${source} ${variable}`);
+  const choices = databases.flatMap(({ ref, label, mysql }) =>
+    (mysql ? MYSQL_DATABASE_VARIABLES : DATABASE_VARIABLES).map((variable) => ({ pick: { source: ref, variable } as PickedReference, text: `${label} → ${variable}` })));
+  // What is stored stays on offer, also when its database is gone or not ready.
+  const stored = initial?.reference;
+  if (stored && !choices.some(({ pick }) => keyOf(pick) === keyOf(stored))) choices.push({ pick: stored, text: `${stored.source ?? 'Database'} → ${stored.variable}` });
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (referencing) onSubmit({ name, kind: 'reference', variable: reference });
+    if (reference) onSubmit({ name, kind: 'reference', variable: reference.variable, source: reference.source ?? own });
     else onSubmit({ name, kind: secret ? 'secret' : 'literal', value });
   };
   // A name that holds a credential cannot be a plain value; the form follows the name.
   const rename = (next: string) => {
-    setName(next);
-    if (looksSecret(next)) setSecret(true);
+    set(looksSecret(next) ? { name: next, secret: true } : { name: next });
   };
 
   return (
@@ -50,20 +81,20 @@ export function VariableForm({ editing, initial, database, busy, error, onSubmit
           <input
             className="inp" type={secret && !referencing ? 'password' : 'text'} value={referencing ? '' : value} disabled={referencing}
             placeholder={initial?.kind === 'Secret' ? 'Leave empty to keep the current value' : 'Value'} autoComplete="new-password"
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => set({ value: e.target.value })}
           />
         </label>
       </div>
       <label className="flex items-center gap-2 text-sm text-text-primary">
-        <input type="checkbox" checked={secret && !referencing} disabled={referencing || looksSecret(name)} onChange={(e) => setSecret(e.target.checked)} />
+        <input type="checkbox" checked={secret && !referencing} disabled={referencing || looksSecret(name)} onChange={(e) => set({ secret: e.target.checked })} />
         Secret <span className="text-text-tertiary">(recommended, on by default)</span>
       </label>
       {name === 'PORT' && <p className="text-xs text-text-tertiary">{PORT_VARIABLE_NOTE}</p>}
-      {database && (
+      {choices.length > 0 && (
         <label className={field}>Reference a database variable
-          <select className="inp" value={reference} onChange={(e) => setReference(e.target.value)}>
+          <select className="inp" value={reference ? keyOf(reference) : ''} onChange={(e) => set({ reference: choices.find(({ pick }) => keyOf(pick) === e.target.value)?.pick })}>
             <option value="">None: use the value above</option>
-            {names.map((variable) => <option key={variable} value={variable}>{database.name} → {variable}</option>)}
+            {choices.map(({ pick, text }) => <option key={keyOf(pick)} value={keyOf(pick)}>{text}</option>)}
           </select>
         </label>
       )}

@@ -1,18 +1,24 @@
 import { useState } from 'react';
 import { apiErrorMessage, useUpdateApp, type App } from '../../../../api/apps';
+import { useDatabaseOptions } from '../../../../api/projectDatabases';
 import { useInstance } from '../../../../hooks/useProvisioning';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
-import { isMySQLProject } from '../../../../utils/engine';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { Notice, headRow, tableClass, tableWrap, td, th } from '../sections';
 import { SharedVariablesCard } from './SharedVariablesCard';
 import { VariableForm } from './VariableForm';
+import { draftKey, useVariableDrafts } from './variableDrafts';
 import { addVariable, describeVariables, editVariable, removeVariable, type EditResult, type VariableDraft } from './variableEdits';
 
 interface Props {
   readonly projectId: string;
   readonly app: App;
 }
+
+const storedReference = (app: App, name: string) => {
+  const reference = app.env.find((variable) => variable.name === name)?.reference;
+  return reference && { source: reference.sourceName || undefined, variable: reference.variable };
+};
 
 const link = 'text-accent-primary-hover hover:underline';
 
@@ -25,8 +31,11 @@ export function AppVariablesTab({ projectId, app }: Props) {
   const [error, setError] = useState<string | null>(null);
   // A new key empties the add form after a save, so a secret typed there does not linger.
   const [formKey, setFormKey] = useState(0);
-  const databaseName = instance?.databaseName || undefined;
-  const database = databaseName ? { name: databaseName, mysql: isMySQLProject(instance) } : undefined;
+  const databases = useDatabaseOptions(projectId, instance);
+  const databaseName = databases[0]?.ref;
+  const key = draftKey(projectId, app.id);
+  const kept = useVariableDrafts((state) => state.typed[key]);
+  const keep = useVariableDrafts((state) => state.keep);
   const rows = describeVariables(app.env);
 
   const save = (result: EditResult, done: () => void) => {
@@ -35,12 +44,11 @@ export function AppVariablesTab({ projectId, app }: Props) {
       return;
     }
     setError(null);
-    update.mutate({ ...result.submission, version: app.version }, {
-      onSuccess: done,
-      onError: (err) => setError(apiErrorMessage(err, 'The variable was not saved')),
-    });
+    // The promise, not mutate's callbacks: those are dropped when the tab is left before the answer, and the text stayed.
+    update.mutateAsync({ ...result.submission, version: app.version })
+      .then(done, (err: unknown) => setError(apiErrorMessage(err, 'The variable was not saved')));
   };
-  const add = (draft: VariableDraft) => save(addVariable(app, draft, databaseName), () => setFormKey((k) => k + 1));
+  const add = (draft: VariableDraft) => save(addVariable(app, draft, databaseName), () => { keep(key, undefined); setFormKey((k) => k + 1); });
   const edit = (name: string, draft: VariableDraft) => save(editVariable(app, name, draft, databaseName), () => setEditing(null));
   const remove = () => {
     const name = deleting;
@@ -80,12 +88,12 @@ export function AppVariablesTab({ projectId, app }: Props) {
       )}
       {canDevelop && editingRow && (
         <VariableForm
-          key={editingRow.name} editing={editingRow.name} database={database} busy={update.isPending} error={error ?? undefined}
-          initial={{ kind: editingRow.kind, value: editingRow.value, variable: app.env.find((e) => e.name === editingRow.name)?.reference?.variable }}
+          key={editingRow.name} editing={editingRow.name} databases={databases} busy={update.isPending} error={error ?? undefined}
+          initial={{ kind: editingRow.kind, value: editingRow.value, reference: storedReference(app, editingRow.name) }}
           onSubmit={(draft) => edit(editingRow.name, draft)} onCancel={() => { setEditing(null); setError(null); }}
         />
       )}
-      {canDevelop && !editingRow && <VariableForm key={formKey} database={database} busy={update.isPending} error={error ?? undefined} onSubmit={add} />}
+      {canDevelop && !editingRow && <VariableForm key={formKey} databases={databases} draft={kept} onDraft={(typed) => keep(key, typed)} busy={update.isPending} error={error ?? undefined} onSubmit={add} />}
       {!canDevelop && error && <p role="alert" className="text-xs text-bad-text">{error}</p>}
       <SharedVariablesCard projectId={projectId} />
       <ConfirmModal

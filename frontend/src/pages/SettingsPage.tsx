@@ -327,7 +327,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
       )}
       {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p className="text-xs text-red-400 mb-3 break-words" data-testid="delete-error" role="alert">
-          The project was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
+          {ofSeveral ? `The database ${ofSeveral.self.name}` : 'The project'} was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? (

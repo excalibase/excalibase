@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useApps, type App } from '../../../../api/apps';
-import { databasesOf, isLeaving } from '../../../../api/projectDatabases';
+import type { App } from '../../../../api/apps';
+import { databasesOf, isLeaving, readsDatabase, useProjectApps } from '../../../../api/projectDatabases';
 import { containerOfDatabase, useProjectContainers } from '../../../../api/projectContainers';
 import { useInstances } from '../../../../hooks/useProvisioning';
 import type { DatabaseInstance } from '../../../../types';
@@ -51,25 +51,24 @@ interface RunningApps {
 
 const RUNNING = new Set(['ACTIVE', 'RESUMING']);
 
-const readsDatabase = (app: App, ref: string | undefined): boolean =>
-  app.env.some(({ kind, reference }) => kind === 'reference' && reference?.sourceKind === 'database' && (ref === undefined || reference.sourceName === ref));
+const readsAny = (app: App): boolean => app.env.some(({ kind, reference }) => kind === 'reference' && reference?.sourceKind === 'database');
 
 function useRunningApps({ projectId, kind }: DatabaseInstance): RunningApps | 'loading' | 'unread' {
   const list = useProjectContainers();
   const instances = useInstances();
   const services = containerOfDatabase(list.containers, projectId)?.services ?? [];
   const databaseIds = services.filter((service) => service.kind === 'database' && !isLeaving(service.status)).map(({ id }) => id);
-  // The apps of a project are listed under its first database, whichever of them is paused.
-  const apps = useApps(databaseIds[0] ?? projectId, list.loaded);
+  // A database in no project container has its own apps only.
+  const apps = useProjectApps(databaseIds.length > 0 ? services : [{ kind: 'database', id: projectId, name: '', status: '' }], instances, list.loaded);
   // Which database an app reads only matters, and is only known from the instances, where there are several.
   const several = databaseIds.length > 1;
-  if (list.error || apps.isError || (several && instances.isError)) return 'unread';
+  if (list.error || apps.isError || apps.unread.length > 0 || (several && instances.isError)) return 'unread';
   if (!list.loaded || !apps.data || (several && !instances.data)) return 'loading';
   const databases = several ? databasesOf(services, instances.data ?? []) : [];
   const self = databases.length > 1 ? databases.find(({ id }) => id === projectId) : undefined;
   const running = apps.data.filter((app) => RUNNING.has(app.status) && app.replicas !== 0);
   // No variable names a read replica, so no app is known to use one.
-  const reads = (app: App) => kind !== 'READ_REPLICA' && readsDatabase(app, self?.ref);
+  const reads = (app: App) => kind !== 'READ_REPLICA' && (self ? readsDatabase(databases, app, self.id) : readsAny(app));
   return { reading: running.filter(reads), others: running.filter((app) => !reads(app)), name: self?.name };
 }
 
@@ -107,7 +106,7 @@ function AppsToPause({ project }: { readonly project: DatabaseInstance }) {
       {reading.length + others.length === 0 && <p>No app of this project is running.</p>}
       <div className="max-h-[35vh] space-y-3 overflow-y-auto">
         <AppLinks title="These apps use it and will fail until you resume" apps={reading} />
-        <AppLinks title="These apps have no variable from it" note="They keep working unless they use its API, or its address was typed in by hand." apps={others} />
+        <AppLinks title="These apps have no variable from it" note={`They keep working unless they use its API, or its address was typed in by hand.${name ? ' An app whose variables were changed still uses the old ones until its next deploy.' : ''}`} apps={others} />
       </div>
       {reading.length > 0 && <p>{ORDER}</p>}
       {reading.length + others.length > 0 && <p>Pausing the database does not stop an app: each one counts in your usage until you pause it.</p>}

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { VariableForm } from './VariableForm';
 import { PORT_VARIABLE_NOTE } from '../../../containers/pipelineCopy';
 
-const DB = { name: 'main', mysql: false };
+const DB = [{ ref: 'main', label: 'main', mysql: false }];
 
 describe('VariableForm', () => {
   test('a new variable is a secret by default and sends its draft', async () => {
@@ -28,16 +28,16 @@ describe('VariableForm', () => {
 
   test('choosing a database variable turns the value off and sends a reference', async () => {
     const onSubmit = vi.fn();
-    render(<VariableForm busy={false} database={DB} onSubmit={onSubmit} />);
+    render(<VariableForm busy={false} databases={DB} onSubmit={onSubmit} />);
     await userEvent.type(screen.getByLabelText('Name'), 'HOST');
     await userEvent.selectOptions(screen.getByLabelText('Reference a database variable'), 'PGHOST');
     expect(screen.getByLabelText('Value')).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Add variable' }));
-    expect(onSubmit).toHaveBeenCalledWith({ name: 'HOST', kind: 'reference', variable: 'PGHOST' });
+    expect(onSubmit).toHaveBeenCalledWith({ name: 'HOST', kind: 'reference', variable: 'PGHOST', source: 'main' });
   });
 
   test('a MySQL project offers the MySQL variables', () => {
-    render(<VariableForm busy={false} database={{ name: 'main', mysql: true }} onSubmit={vi.fn()} />);
+    render(<VariableForm busy={false} databases={[{ ref: 'main', label: 'main', mysql: true }]} onSubmit={vi.fn()} />);
     expect(screen.getByRole('option', { name: 'main → MYSQL_HOST' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'main → PGHOST' })).not.toBeInTheDocument();
   });

@@ -61,6 +61,9 @@ func (e *DatabaseHoldsAppsError) Error() string {
 
 func (e *DatabaseHoldsAppsError) Unwrap() error { return ErrDatabaseHoldsApps }
 
+// CustomerSentence is what the customer reads of this refusal: the ids stay in the log.
+func (e *DatabaseHoldsAppsError) CustomerSentence() string { return ErrDatabaseHoldsApps.Error() }
+
 // ErrDatabasesChanged refuses a delete whose caller described the project's databases differently from what
 // the store finds: it told the user this was the last database, or that others stay, and that is no longer so.
 var ErrDatabasesChanged = errors.New("the project's databases changed since the delete was confirmed: reload and confirm again")
@@ -86,6 +89,9 @@ func (e *AppsNamespaceHeldError) Error() string {
 }
 
 func (e *AppsNamespaceHeldError) Unwrap() error { return ErrDatabaseHoldsProjectApps }
+
+// CustomerSentence is what the customer reads of this refusal: it names the database to delete first.
+func (e *AppsNamespaceHeldError) CustomerSentence() string { return e.Error() }
 
 // DeletionHoldRecorder stores on a scheduled row the sibling that keeps its due deletion from starting
 // (EXC-946). Only a row still PENDING_DELETION is written; any other answers ErrProjectStatusChanged.
