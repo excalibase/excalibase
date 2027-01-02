@@ -40,9 +40,26 @@ func (s *Service) RefreshPendingHostnames(ctx context.Context) SweepReport {
 	return report
 }
 
+// expired: its time is over, and so is the day one proven late gets for its certificate.
 func (s *Service) expired(hostname *CustomHostname) bool {
 	return hostname.Status != HostnameActive && hostname.InactiveSince != nil &&
-		s.now().Sub(*hostname.InactiveSince) > PendingHostnameLifetime
+		s.now().Sub(*hostname.InactiveSince) > PendingHostnameLifetime &&
+		(hostname.VerifiedAt == nil || s.now().Sub(*hostname.VerifiedAt) > provenHostnameGrace)
+}
+
+// inOrderAfterAll looks once more before a domain is dropped: the pass may have waited while the owner put its DNS right.
+func (s *Service) inOrderAfterAll(ctx context.Context, site *Site, hostname *CustomHostname, report *SweepReport) bool {
+	refreshed, err := s.refreshHeld(ctx, site, hostname, s.routingFor(site))
+	switch {
+	case errors.Is(err, ErrHostnameTaken), errors.Is(err, ErrCustomDomainsFull):
+		return false
+	case err != nil:
+		report.Failed++
+		return true // nobody could tell: the next pass asks again
+	case refreshed.Status == HostnameActive:
+		report.Activated++
+	}
+	return !s.expired(refreshed)
 }
 
 // sweepOne acts only on the hostname as it is once the project's lifecycle
@@ -88,7 +105,9 @@ func (s *Service) sweepHeld(ctx context.Context, listed *CustomHostname, report 
 		return
 	}
 	if s.expired(hostname) {
-		s.expire(ctx, site, hostname, report)
+		if !s.inOrderAfterAll(ctx, site, hostname, report) {
+			s.expire(ctx, site, hostname, report)
+		}
 		return
 	}
 	report.Checked++

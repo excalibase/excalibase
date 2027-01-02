@@ -54,7 +54,7 @@ var ledPasses = map[string]struct {
 	"hostLogsLockID":               {why: "ships logs"},
 	"hostMySQLBackupLockID":        {why: "makes backups"},
 	"hostPostgresWALLockID":        {why: "ships logs of databases"},
-	"hostnameSweepLockID":          {why: "drops domains that did not work within their time"},
+	"hostnameSweepLockID":          {asks: "sites.go startHostnameSweep"},
 	"idlePauseLockID":              {why: "pauses projects; their data stays"},
 	"importReapLockID":             {why: "marks runs whose server stopped"},
 	"logPlanSweepLockID":           {why: "labels namespaces"},

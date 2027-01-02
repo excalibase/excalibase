@@ -80,7 +80,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"app preview waits for its deploy":        "support.Deploys = args.deploys",
 		"app preview sweep leader":                "leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID))",
 		"app preview standing":                    "standing: apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))",
-		"custom-domain sweep leader":              "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))",
+		"custom-domain sweep leader":              "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)), provSvc.RefuseRemoving)",
 		"function deploy turn across replicas":    "fnHandler.UseTurnStore(edgefn.NewPostgresTurnStore(pg.DB()))",
 		"function calls wake the due-work table":  "fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))",
 		"backup schedules keep their due rows":    "Due: dueWorkStoreOf(sqlStore)",

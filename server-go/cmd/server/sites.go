@@ -259,17 +259,17 @@ func reconcileServerSitesIfLeading(ctx context.Context, reconciler serverSitesRe
 }
 
 // startHostnameSweep routes custom domains once their DNS is in place and drops abandoned ones.
-func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership, refuse func(context.Context) error) {
 	if !sitesSvc.CustomDomainsAvailable() {
 		return
 	}
-	runLeading(ctx, leadership, hostnameSweepInterval, func(ctx context.Context) {
+	runLeading(ctx, leadership, hostnameSweepInterval, unlessOlder(refuse, func(ctx context.Context) {
 		report := sitesSvc.RefreshPendingHostnames(ctx)
 		if report.Activated > 0 || report.Expired > 0 || report.Failed > 0 {
 			log.Printf("sites: custom domains checked=%d activated=%d expired=%d failed=%d",
 				report.Checked, report.Activated, report.Expired, report.Failed)
 		}
-	})
+	}))
 }
 
 // siteSecretReader reads the project secrets server sites are bound with; with no vault, none are offered.

@@ -905,7 +905,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	schemaHandler := newSchemaHandler(cfg, vc, store)
 	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc), siteSharedReader(vc), projectCorsList(sqlStore, provSvc))
-	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
+	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)), provSvc.RefuseRemoving)
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
 	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)), provSvc.RefuseRemoving)
 	provSvc.SetSitePurger(sitesSvc)

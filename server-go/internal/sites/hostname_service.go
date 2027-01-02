@@ -17,6 +17,8 @@ const (
 	// ActiveHostnameRecheckInterval spaces the checks of a serving hostname:
 	// its proof, Cloudflare's state and its certificate.
 	ActiveHostnameRecheckInterval = time.Hour
+	// provenHostnameGrace is how long one proven at the end of its time waits for its certificate.
+	provenHostnameGrace = 24 * time.Hour
 	// WithdrawnHostnameCooldown spaces a withdrawn hostname's next proof, so an
 	// answer flipping every few seconds cannot make Cloudflare re-issue its certificate each time.
 	WithdrawnHostnameCooldown = 15 * time.Minute
