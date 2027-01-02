@@ -69,9 +69,9 @@ function DiskUsage({ status }: { readonly status: AppDiskStatus }) {
           className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400"
           data-testid="disk-over-plan"
         >
-          This disk is larger than the plan allows ({formatDiskBytes(status.planMaxBytes)}). The
-          next deploy or resume makes it that size if its data fits; if not, the container is
-          stopped and what is on the disk is kept. Write to support.
+          This disk is larger than the plan allows ({formatDiskBytes(status.planMaxBytes)}). What is on
+          it is kept, and a running container keeps running, but it cannot be deployed or started
+          again. Write to support.
         </p>
       )}
     </div>
@@ -127,7 +127,7 @@ export function AppDiskCard({ app }: AppDiskCardProps) {
       </p>
       <p className="text-xs text-text-secondary">{DISK_NOT_BACKED_UP}</p>
       <RoleGate projectId={app.projectId} need="developer" what="measuring and resizing the disk" className="block">
-        <AppDiskResize app={app} usedBytes={disk.data?.usedBytes} />
+        <AppDiskResize app={app} />
       </RoleGate>
     </section>
   );

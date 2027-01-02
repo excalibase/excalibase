@@ -117,12 +117,11 @@ describe('AppDiskCard', () => {
     );
   });
 
-  test('a disk above the plan warns what the next deploy does', async () => {
+  test('a disk above the plan says what still works and what to do', async () => {
     renderCard({}, { planMax: '1Gi', planMaxBytes: GI, overPlan: true });
     const warning = await screen.findByTestId('disk-over-plan');
-    expect(warning).toHaveTextContent(/next deploy/i);
     expect(warning).toHaveTextContent('1Gi');
-    expect(warning).toHaveTextContent('the container is stopped and what is on the disk is kept. Write to support.');
+    expect(warning).toHaveTextContent('What is on it is kept, and a running container keeps running, but it cannot be deployed or started again. Write to support.');
   });
 
   test('grows the disk to a size in Mi', async () => {
@@ -134,23 +133,6 @@ describe('AppDiskCard', () => {
     await enterSize(user, '800', 'Mi');
     await user.click(screen.getByTestId('disk-resize'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(DISK_URL, { size: '800Mi' }));
-  });
-
-  test('a running container cannot make its disk smaller', async () => {
-    const user = renderCard();
-    await enterSize(user, '2', 'Gi');
-    expect(screen.getByTestId('disk-resize')).toBeDisabled();
-    expect(screen.getByTestId('disk-resize-hint')).toHaveTextContent(/stop the container/i);
-  });
-
-  test('a stopped container can lower its disk, never below what it holds', async () => {
-    vi.mocked(api.post).mockResolvedValue({ data: { id: 'app-1', disk } } as never);
-    const user = renderCard({ status: 'PAUSED' });
-    await screen.findByTestId('disk-usage');
-    expect(screen.getByTestId('disk-resize-hint')).toHaveTextContent('120Mi');
-    await enterSize(user, '512', 'Mi');
-    await user.click(screen.getByTestId('disk-resize'));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(DISK_URL, { size: '512Mi' }));
   });
 
   test('the same size, or less than 64Mi, is not offered', async () => {

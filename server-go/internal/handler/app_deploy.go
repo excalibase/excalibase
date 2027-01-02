@@ -297,8 +297,7 @@ type appDiskResizeBody struct {
 	Size string `json:"size"`
 }
 
-// ResizeDisk grows the app's disk up to its plan's cap, or lowers a stopped
-// app's disk to any size at or above what it holds (whole Mi or Gi).
+// ResizeDisk grows the app's disk up to its plan's cap (whole Mi or Gi).
 func (h *AppDeployHandler) ResizeDisk(w http.ResponseWriter, r *http.Request) {
 	projectID, appID, ok := h.appPath(w, r)
 	if !ok {
@@ -356,8 +355,7 @@ func (h *AppDeployHandler) writeDiskError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apphost.ErrInvalidDisk), errors.Is(err, service.ErrAppDiskSameSize):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, apphost.ErrDiskAbovePlan), errors.Is(err, service.ErrAppHasNoDisk),
-		errors.Is(err, k8s.ErrAppDiskNotExpandable), errors.Is(err, service.ErrAppDiskBelowUsage),
-		errors.Is(err, service.ErrAppDiskLowerNeedsStop), errors.Is(err, service.ErrAppDiskUsageAbovePlan),
+		errors.Is(err, k8s.ErrAppDiskNotExpandable), errors.Is(err, service.ErrAppDiskOnlyGrows),
 		errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, k8s.ErrAppDiskUsageUnavailable), errors.Is(err, k8s.ErrAppDiskBusy):
 		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, k8s.ErrAppDiskJob):

@@ -108,9 +108,10 @@ export function appDisplayStatus(app: App, lastDeploy?: Deploy): { label: string
   }
 }
 
-const DISK_OVER_PLAN = /disk holds more than the plan allows/;
+const DISK_OVER_PLAN = /disk is larger than the plan allows/;
+// The reason of deploys made before a disk could only grow.
+const DISK_HELD_TOO_MUCH = /disk holds more than the plan allows/;
 const DISK_STOP = /disk holds more than the plan allows|the app was stopped/;
-// Mirrors the server: a disk is only made smaller while nothing writes to it.
 const RUNNING = new Set(['ACTIVE', 'PAUSING', 'RESUMING', 'DELETING']);
 
 export const isAppRunning = (app: App): boolean => RUNNING.has(app.status);
@@ -143,6 +144,10 @@ const FAILURE_RULES: Array<[RegExp, string]> = [
   ],
   [
     DISK_OVER_PLAN,
+    "The container's disk is larger than the plan allows, so this version was not deployed. What is on the disk is kept. Write to support.",
+  ],
+  [
+    DISK_HELD_TOO_MUCH,
     "The container's disk holds more than the plan allows, so it was stopped. What is on the disk is kept. Write to support.",
   ],
   [

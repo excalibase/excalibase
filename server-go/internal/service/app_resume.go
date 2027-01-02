@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -17,9 +16,6 @@ import (
 const errLookUpNewestDeploy = "look up the newest deploy: %w"
 
 var resumeRefusals = []error{ErrAppOverPlan, ErrOrgTierUnresolved, ErrAppCapacity, ErrAppNoSandboxNode, k8s.ErrAppNotPaused, k8s.ErrAppNotDeployed}
-
-// diskRefusals leave a resume undone: the app stays as it was, on its old disk.
-var diskRefusals = []error{ErrAppDiskUsageAbovePlan, apphost.ErrDiskAbovePlan, ErrOrgTierUnresolved, k8s.ErrAppDiskJob, storagebudget.ErrExceeded}
 
 // ErrAppDeployStarting answers a resume that arrives while a deploy is already bringing the app up: the
 // deploy lifts the pause at once, and the app reads as stopped until its rollout finishes.

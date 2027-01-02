@@ -208,10 +208,7 @@ func (c *Client) CopyAppDisk(ctx context.Context, namespace string, app *apphost
 			Add:  []corev1.Capability{"CHOWN", capDACOverride, "FOWNER", "FSETID"},
 		}})
 	if _, err := c.runDiskJob(ctx, namespace, job, opts.Timeout); err != nil {
-		if delErr := c.deleteClaimAndWait(ctx, namespace, target.Name, opts.Timeout); delErr != nil {
-			return errors.Join(err, fmt.Errorf("remove the unfinished copy: %w", delErr))
-		}
-		return err
+		return errors.Join(err, c.removeUnusedDisk(ctx, namespace, app.ID, target.Name, opts.Timeout))
 	}
 	return nil
 }
@@ -246,10 +243,20 @@ func (c *Client) CreateAppDisk(ctx context.Context, namespace string, app *appho
 		[]corev1.VolumeMount{{Name: "disk", MountPath: diskMountPath}},
 		&corev1.SecurityContext{RunAsUser: &root})
 	if _, err := c.runDiskJob(ctx, namespace, job, opts.Timeout); err != nil {
-		if delErr := c.deleteClaimAndWait(ctx, namespace, name, opts.Timeout); delErr != nil {
-			return errors.Join(err, fmt.Errorf("remove the new disk: %w", delErr))
-		}
-		return err
+		return errors.Join(err, c.removeUnusedDisk(ctx, namespace, app.ID, name, opts.Timeout))
+	}
+	return nil
+}
+
+// removeUnusedDisk removes a disk that was not finished. One a Deployment of the app mounts stays, and so does one
+// whose use cannot be read.
+func (c *Client) removeUnusedDisk(ctx context.Context, namespace, appID, name string, timeout time.Duration) error {
+	mounted, err := c.claimsMountedBy(ctx, namespace, appID)
+	if err == nil && !mounted[name] {
+		err = c.deleteClaimAndWait(ctx, namespace, name, timeout)
+	}
+	if err != nil {
+		return fmt.Errorf("remove the unfinished disk: %w", err)
 	}
 	return nil
 }

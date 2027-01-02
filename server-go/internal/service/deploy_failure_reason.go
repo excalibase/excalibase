@@ -48,8 +48,8 @@ func (s said) CustomerSentence() string { return string(s) }
 // (domain.Refuse) and needs no entry here.
 var refusalSentences = []error{
 	// The plan, the budget and the disk.
-	ErrAppOverPlan, ErrAppDiskUsageAbovePlan, apphost.ErrDiskAbovePlan, ErrAppDiskBelowUsage, apphost.ErrInvalidDisk,
-	ErrAppHasNoDisk, ErrAppDiskLowerNeedsStop, ErrAppDiskDeleteUnconfirmed, k8s.ErrAppDiskNotExpandable, k8s.ErrNoVolumeRoom,
+	ErrAppOverPlan, apphost.ErrDiskAbovePlan, ErrAppDiskOnlyGrows, apphost.ErrInvalidDisk,
+	ErrAppHasNoDisk, ErrAppDiskDeleteUnconfirmed, k8s.ErrAppDiskNotExpandable, k8s.ErrNoVolumeRoom,
 	k8s.ErrAppDiskUsageUnavailable, k8s.ErrAppDiskBusy, apphost.ErrPreviewsRemain,
 	storagebudget.ErrExceeded, storagebudget.ErrBudgetBusy, storagebudget.ErrCountFailed,
 	// The account.

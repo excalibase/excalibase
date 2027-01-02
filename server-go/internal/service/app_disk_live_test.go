@@ -39,7 +39,7 @@ func TestLiveAppDisk(t *testing.T) {
 	t.Run("a disk above the plan is refused and nothing is made", func(t *testing.T) {
 		setDisk(&apphost.AppDisk{MountPath: "/data", Size: "2Gi"})
 		deploy := lab.deploy(t, svc, app)
-		if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "plan allows up to 1Gi") {
+		if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "the plan allows 1Gi") {
 			t.Fatalf("got %q %q, want a refusal naming the 1Gi plan cap", deploy.Status, deploy.FailureReason)
 		}
 		lab.expectClaims(t, namespace, 0)
