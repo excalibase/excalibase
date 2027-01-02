@@ -88,6 +88,8 @@ func writeHeldActionError(w http.ResponseWriter, backupID string, err error) {
 		httpError(w, "held backup not found", http.StatusNotFound)
 	case errors.Is(err, service.ErrHeldRestoreNotConfigured):
 		httpError(w, err.Error(), http.StatusNotImplemented)
+	case errors.Is(err, service.ErrHeldBackupUnreadable):
+		httpError(w, service.ErrHeldBackupUnreadable.Error(), http.StatusServiceUnavailable)
 	case isHeldConflict(err):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:
@@ -97,7 +99,7 @@ func writeHeldActionError(w http.ResponseWriter, backupID string, err error) {
 
 func isHeldConflict(err error) bool {
 	for _, known := range []error{service.ErrHeldRestoreNotRestorable, service.ErrHeldBackupNotCompleted, service.ErrHeldBackupExpiring,
-		service.ErrHeldRestoreProjectGone, service.ErrHeldNotDownloadable, service.ErrHeldRestoreIntoStub} {
+		service.ErrHeldRestoreProjectGone, service.ErrHeldBackupNewer, service.ErrHeldNotDownloadable, service.ErrHeldRestoreIntoStub} {
 		if errors.Is(err, known) {
 			return true
 		}

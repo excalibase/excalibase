@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,6 +160,8 @@ func TestARestoreFailureIsToldPlainlyAndWithoutInternals(t *testing.T) {
 		"unfinished backup":  {service.ErrHeldBackupNotCompleted, http.StatusConflict, "did not finish"},
 		"expiring":           {service.ErrHeldBackupExpiring, http.StatusConflict, "expires too soon"},
 		"project gone":       {service.ErrHeldRestoreProjectGone, http.StatusConflict, "no longer exists"},
+		"a newer Postgres":   {service.ErrHeldBackupNewer, http.StatusConflict, "download it instead"},
+		"store not readable": {fmt.Errorf("get 10.0.0.1: %w", service.ErrHeldBackupUnreadable), http.StatusServiceUnavailable, "nothing was changed; try again"},
 		"not found":          {storage.ErrRetainedBackupNotFound, http.StatusNotFound, "not found"},
 		"suspended org":      {orgguard.ErrOrgSuspended, http.StatusForbidden, ""},
 		"name taken":         {service.ErrDatabaseNameTaken, http.StatusConflict, ""},

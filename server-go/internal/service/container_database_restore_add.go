@@ -21,7 +21,16 @@ var ErrHeldRestoreIntoStub = errors.New("this project has no database yet; add a
 type HeldDatabaseBuilt func(ctx context.Context, databaseID string, ok bool, release func())
 
 // HeldRestoreInterruptedReason is why a restore the process did not live to finish was removed.
-const HeldRestoreInterruptedReason = "the restore was interrupted before the backup was loaded, so the new database was removed and nothing else was changed"
+const HeldRestoreInterruptedReason = "the restore was interrupted before the backup was loaded, so the new database was removed; the backup is still kept. Restore it again, or download it"
+
+// HeldRestoreInterruptedReasonBefore is the sentence projects were given before it said what to do next.
+const HeldRestoreInterruptedReasonBefore = "the restore was interrupted before the backup was loaded, so the new database was removed and nothing else was changed"
+
+// HeldRestoreReasons are all the reasons a kept backup's restore leaves on its project once its database was built. Each
+// is a fixed sentence of ours that the project's members read.
+func HeldRestoreReasons() []string {
+	return []string{HeldRestoreNoSpaceReason, HeldRestoreFailedReason, HeldRestoreInterruptedReason, HeldRestoreInterruptedReasonBefore}
+}
 
 // AddRestoringDatabase admits an add of a database exactly as AddContainerDatabase does, so the org's suspension, its
 // credit, its plan and the container's own limits all apply (EXC-944), and answers 202-style once it is PROVISIONING.

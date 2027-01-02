@@ -64,6 +64,19 @@ describe('HeldBackupsSection', () => {
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 
+  test.each([['pg_dump', /make the disk larger and add copies afterwards/], ['mysqldump', /make the disk larger afterwards/]])(
+    'says before a restore of a %s what comes back and what can be made larger', async (type, later) => {
+      mockApi({ projectcontainers: true }, [{ ...backup, kind: 'database', type }]);
+      renderSection();
+      await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      const box = await screen.findByTestId('held-restore-confirm');
+      expect(box).toHaveTextContent('It comes back with one copy and the disk your plan starts with, even if the old one had more.');
+      expect(box).toHaveTextContent(later);
+      expect(box).toHaveTextContent(`the restore does not finish and the new database is removed. This backup stays until ${new Date(backup.retainedUntil).toLocaleDateString()}`);
+      expect(box).toHaveTextContent('You can then download it and load it yourself into a database with a larger disk.');
+      if (type === 'mysqldump') expect(box).not.toHaveTextContent(/add copies/);
+    });
+
   test('says so when nothing is kept', async () => {
     mockApi({ projectcontainers: true }, []);
     renderSection();

@@ -28,6 +28,9 @@ const (
 	// and a role the new server does not have (a role the customer made, which a dump never carries). A load that exits
 	// non-zero must say, as pg_restore does, how many errors it ignored, and may carry no fatal line of its own (anything
 	// but a statement that failed): a truncated archive or a dropped stream is never a finished load.
+	//
+	// The file is compressed, so it can fit where its data does not. Postgres then stops in the middle and the client only
+	// sees a closed connection, so a load that failed with less than two WAL files (32 MiB) left is told as a full disk.
 	heldPgRestoreBody = `dir=$(dirname "${PGDATA:-/tmp/x}"); [ -w "$dir" ] || dir=/tmp; ` +
 		`need=$((size + size / 10 + 104857600)); free=$(df -Pk "$dir" | awk 'NR==2 {print $4 * 1024}'); ` +
 		`[ "${free:-0}" -ge "$need" ] || { echo "` + heldNoSpaceText + `" >&2; exit 1; }; ` +
@@ -46,9 +49,11 @@ const (
 		`[ -z "$ext" ] || skip="$skip|^[0-9]+; [0-9]+ [0-9]+ (EXTENSION - |COMMENT - EXTENSION )($ext) "; ` +
 		`grep -Ev "$skip" "$list" >"$keep"; [ -s "$keep" ] || exit 1; ` +
 		`PGPASSWORD=$pw pg_restore -h 127.0.0.1 -U "$login" -L "$keep" "$@" "$spool" 2>"$err"; rc=$?; ` +
+		`left=$(df -Pk "${PGDATA:-$dir}" | awk 'NR==2 {print $4 * 1024}'); ` +
 		`if [ "$rc" -ne 0 ]; then ` +
 		`if ! grep -qa 'errors ignored on restore:' "$err" || grep -a 'pg_restore: error:' "$err" | grep -qav 'could not execute query' ` +
-		`|| grep -a 'ERROR:' "$err" | grep -qaEv '` + heldPgTolerated + `'; then head -c 4000 "$err" >&2; exit 1; fi; fi; ` +
+		`|| grep -a 'ERROR:' "$err" | grep -qaEv '` + heldPgTolerated + `'; then ` +
+		`if [ "${left:-33554432}" -lt 33554432 ] || grep -qaE '` + heldPgDiskFull + `' "$err"; then echo "` + heldNoSpaceText + `" >&2; fi; head -c 4000 "$err" >&2; exit 1; fi; fi; ` +
 		`printf '%s' "$mark"`
 	// heldPgSkippedEntries are the archive entries a restore leaves out: they need a superuser or the owner of something
 	// the platform made, and the new database has its own. They are the event triggers, the publications and what is in
@@ -57,6 +62,9 @@ const (
 	// --exclude-schema, which names each schema exactly.
 	heldPgSkippedEntries = `^[0-9]+; [0-9]+ [0-9]+ (EVENT TRIGGER|PUBLICATION|DEFAULT ACL)|^[0-9]+; [0-9]+ [0-9]+ COMMENT - (EVENT TRIGGER|PUBLICATION)|` +
 		`^[0-9]+; [0-9]+ [0-9]+ (SCHEMA - |(ACL|COMMENT) - SCHEMA )(auth|excalibase|excalibase_cdc|excalibase_claim) [^ ]+$`
+	// heldPgDiskFull is Postgres saying the disk is full: the room of an index that failed is free again when the script
+	// looks. Shared memory that ran out also says "No space left on device" and is not the disk, so the file is named.
+	heldPgDiskFull = `could not extend file|could not write .*file.*No space left on device`
 	// heldPgTolerated matches the error lines a load may carry and still be whole.
 	heldPgTolerated = `role ".*" does not exist|already exists|must be owner of (extension|schema public)`
 	// heldMySQLRestoreBody reads the dump in binary mode, which turns off the client's own commands (\! and system) for

@@ -38,6 +38,16 @@ const USERS_IN_FILE: Record<string, string> = {
   mysqldump: ' The downloaded file does not hold them either.',
 };
 
+// The record of a kept backup holds neither the copies nor the disk of the old database, so a restore takes the plan's
+// start for both. Copies cannot be added in Studio for MySQL.
+const COMES_BACK = 'It comes back with one copy and the disk your plan starts with, even if the old one had more.';
+// The way on when the plan's disk is too small: a restore always starts with that disk.
+const DOWNLOAD_INSTEAD = ' You can then download it and load it yourself into a database with a larger disk.';
+const LARGER_LATER: Record<string, string> = {
+  pg_dump: ' Where your plan allows it, you can make the disk larger and add copies afterwards.',
+  mysqldump: ' Where your plan allows it, you can make the disk larger afterwards.',
+};
+
 // What a downloaded file holds, said beside Download where a customer could take it wrong. A DocumentDB backup is a
 // physical copy of the whole server.
 const FILE_HOLDS: Record<string, string> = {
@@ -103,6 +113,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
             <div className="p-3 rounded border border-border-primary space-y-2">
               <p className="text-text-primary">Restore into a new database of {backup.projectName || backup.projectId}?</p>
               <p>Nothing that exists is changed: the data is loaded into a new database, which counts against your plan and credit like any new database.</p>
+              <p className="text-text-primary">{COMES_BACK}{LARGER_LATER[backup.type] ?? ''} If the data does not fit that disk, the restore does not finish and the new database is removed. This backup stays until {dayText(backup.retainedUntil)}.{backup.downloadable ? DOWNLOAD_INSTEAD : ''}</p>
               <p className="text-text-primary">{usersNote}</p>
               <label className="block">Name for the new database (needed if the project already has one)
                 <input className="ml-2 px-2 py-1 rounded border border-border-primary bg-transparent" value={name} maxLength={63}
