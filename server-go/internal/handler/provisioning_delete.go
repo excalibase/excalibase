@@ -41,7 +41,7 @@ func (h *ProvisioningHandler) delete(w http.ResponseWriter, r *http.Request, pro
 		scheduled, err = h.svc.ScheduleDeletionInBackground(r.Context(), projectID, opts)
 	} else {
 		var ended bool
-		scheduled, ended, err = withinAnswerLimit(r, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		scheduled, ended, err = withinAnswerLimit(r, "deprovision", func(ctx context.Context) (*domain.DatabaseInstance, error) {
 			return h.svc.ScheduleDeletion(ctx, projectID, opts)
 		})
 		if !ended {

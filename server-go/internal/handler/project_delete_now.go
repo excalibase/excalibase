@@ -52,7 +52,7 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 	}
 	// The audit entry is written after the answer when the teardown outlasts it, so it keeps its own request.
 	asked := r.Clone(context.WithoutCancel(r.Context()))
-	_, ended, err := withinAnswerLimit(r, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+	_, ended, err := withinAnswerLimit(r, "deprovision", func(ctx context.Context) (*domain.DatabaseInstance, error) {
 		if err := h.svc.DeleteNow(ctx, projectID, opts); err != nil {
 			log.Printf("tenant=%s action=delete_now status=failed err=%v", safeLog(tenant), err)
 			return nil, err

@@ -206,8 +206,9 @@ func (h *ProvisioningHandler) Pause(w http.ResponseWriter, r *http.Request) {
 		h.writeLifecycleStarted(r.Context(), w, projectID, started, err)
 		return
 	}
-	if err := h.pauseSvc.Pause(r.Context(), projectID, body.Reason); err != nil {
-		h.writeLifecycleError(r.Context(), w, projectID, err)
+	if !h.lifecycleEnded(w, r, projectID, "pause", func(ctx context.Context) error {
+		return h.pauseSvc.Pause(ctx, projectID, body.Reason)
+	}) {
 		return
 	}
 	if h.instances != nil {
@@ -240,8 +241,9 @@ func (h *ProvisioningHandler) Resume(w http.ResponseWriter, r *http.Request) {
 		h.writeLifecycleStarted(r.Context(), w, projectID, started, err)
 		return
 	}
-	if err := h.pauseSvc.Resume(r.Context(), projectID); err != nil {
-		h.writeLifecycleError(r.Context(), w, projectID, err)
+	if !h.lifecycleEnded(w, r, projectID, "resume", func(ctx context.Context) error {
+		return h.pauseSvc.Resume(ctx, projectID)
+	}) {
 		return
 	}
 	if h.instances != nil {

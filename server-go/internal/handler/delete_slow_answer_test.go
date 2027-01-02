@@ -133,9 +133,9 @@ func waitForStatus(t *testing.T, store *storage.FileSystemStore, want domain.Pro
 
 func shortDeleteAnswerLimit(t *testing.T, limit time.Duration) {
 	t.Helper()
-	before := deleteAnswerLimit
-	deleteAnswerLimit = limit
-	t.Cleanup(func() { deleteAnswerLimit = before })
+	before := answerLimit
+	answerLimit = limit
+	t.Cleanup(func() { answerLimit = before })
 }
 
 // Delete now tears the project down on the context it is given: the caller hanging up must not end it half way.
@@ -144,7 +144,7 @@ func TestADeleteIsNotCancelledByTheCallerHangingUp(t *testing.T) {
 	hangUp()
 	r := httptest.NewRequestWithContext(ctx, "DELETE", "/api/provision/"+graceHandlerProject, nil)
 
-	_, ended, err := withinAnswerLimit(r, func(work context.Context) (*domain.DatabaseInstance, error) {
+	_, ended, err := withinAnswerLimit(r, "deprovision", func(work context.Context) (*domain.DatabaseInstance, error) {
 		return nil, work.Err()
 	})
 
@@ -156,7 +156,7 @@ func TestADeleteIsNotCancelledByTheCallerHangingUp(t *testing.T) {
 func TestAPanicInADeleteIsAnErrorNotTheServersEnd(t *testing.T) {
 	r := httptest.NewRequest("DELETE", "/api/provision/"+graceHandlerProject, nil)
 
-	_, ended, err := withinAnswerLimit(r, func(context.Context) (*domain.DatabaseInstance, error) {
+	_, ended, err := withinAnswerLimit(r, "deprovision", func(context.Context) (*domain.DatabaseInstance, error) {
 		panic("boom")
 	})
 
