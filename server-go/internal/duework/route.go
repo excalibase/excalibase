@@ -402,6 +402,7 @@ func (r *Runner) save(ctx context.Context, step Step, job *storage.RouteJob) err
 // failed decides between again, later and round.
 func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, cause error) error {
 	var wait later
+	spent := false
 	switch {
 	case errors.Is(cause, errLost):
 		return cause
@@ -426,7 +427,7 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 			job.Asleep = wait.asleep
 			return r.putBack(ctx, job, wait.in, wait.why)
 		}
-		job.Looks, cause = 0, fmt.Errorf("%w: not ready after all this time: %s", ErrRefused, wait.why)
+		spent, cause = true, fmt.Errorf("%w: not ready after all this time: %s", ErrRefused, wait.why)
 	case ctx.Err() != nil:
 		return r.putBack(ctx, job, 0, "the server stopped")
 	}
@@ -437,6 +438,9 @@ func (r *Runner) failed(ctx context.Context, route Route, job storage.RouteJob, 
 	if why := r.away(ctx); why != nil {
 		job.Hung = true
 		return errors.Join(cause, r.putBack(ctx, job, 10*time.Second, "a service of ours does not answer: "+why.Error()))
+	}
+	if spent {
+		job.Looks = 0 // only now: an outage just at the last look would give all of them again
 	}
 	return r.again(ctx, route, job, cause)
 }
