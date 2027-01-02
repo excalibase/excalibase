@@ -13,8 +13,8 @@ const creditEntryColumns = `SELECT id, org_id, kind, amount_micros, idempotency_
 
 // Each entry query is one constant, so what reaches the database is never built at the call site.
 const (
-	creditEntriesPageSQL    = creditEntryColumns + ` FROM credit_entries WHERE org_id = $1 AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`
-	creditStatementEntrySQL = creditEntryColumns + ` FROM credit_entries WHERE org_id = $1 AND COALESCE(period_start, created_at) >= $2 AND COALESCE(period_start, created_at) < $3 ORDER BY COALESCE(period_start, created_at), id LIMIT $4`
+	creditEntriesPageSQL    = `SELECT id, org_id, kind, amount_micros, idempotency_key, period_start, period_end, actor, reason, details, created_at FROM credit_entries WHERE org_id = $1 AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`
+	creditStatementEntrySQL = `SELECT id, org_id, kind, amount_micros, idempotency_key, period_start, period_end, actor, reason, details, created_at FROM credit_entries WHERE org_id = $1 AND COALESCE(period_start, created_at) >= $2 AND COALESCE(period_start, created_at) < $3 ORDER BY COALESCE(period_start, created_at), id LIMIT $4`
 	creditEntryByKeySQL     = creditEntryColumns + ` FROM credit_entries WHERE idempotency_key = $1`
 )
 

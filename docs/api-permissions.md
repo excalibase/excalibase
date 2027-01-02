@@ -80,8 +80,8 @@ judges both writes with the engine's own rules, and saves nothing that fails.
   Admin) and off with `DELETE` on the same path. Switching on a collection that is on already is `409`
   and changes nothing. A new switch starts with no rule; switching off removes the collection's rules,
   for reading and writing. The first switch is `409` while the API serves SQL tables, views or tracked
-  functions (tables an edge function made in `nosql` count); it removes rules left over for tables that
-  no longer exist.
+  functions (tables an edge function once made in `nosql` count); it removes rules left over for tables that no
+  longer exist.
 - **Fields** of a live collection are changed with `PATCH documentdb/collections/{collection}` and
   `{"add":{name:type},"remove":[name]}` (Admin). It is applied to what is stored, so two callers do not
   undo each other; a name in both gets the new type, and adding a name that is declared with another

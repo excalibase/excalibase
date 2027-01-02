@@ -6,8 +6,8 @@
 // Platform metadata therefore lives in the reserved `excalibase` schema,
 // which the generated APIs do not expose.
 //
-// The package is deliberately dependency-free so both the deploy-time
-// migrator (internal/edgefn) and the runtime worker (internal/scheduler)
+// The package is deliberately dependency-free so both the role set-up
+// (internal/service) and the runtime worker (internal/scheduler)
 // can share one source of truth for this DDL without importing each other.
 package platformdb
 

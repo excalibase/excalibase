@@ -294,6 +294,10 @@ func (s *Store) userIDs(ctx context.Context, query string, args ...any) ([]strin
 	return ids, rows.Err()
 }
 
+const creditTrialEligibleSQL = `SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.email_verified_at IS NOT NULL AND u.active
+		   AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)
+		   AND EXISTS (SELECT 1 FROM orgs o WHERE o.owner_id = u.id AND UPPER(o.tier) = 'FREE'))`
+
 // CreditTrialState is where the person stands: granted, refused or none, and whether a grant can come at all.
 func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.TrialState, error) {
 	var entry sql.NullInt64
@@ -307,7 +311,7 @@ func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.Tr
 		return credits.TrialState{}, err
 	}
 	var eligible bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND `+creditTrialEligible+`)`, userID).Scan(&eligible); err != nil {
+	if err := s.db.QueryRowContext(ctx, creditTrialEligibleSQL, userID).Scan(&eligible); err != nil {
 		return credits.TrialState{}, err
 	}
 	return credits.TrialState{State: "none", Blocked: !eligible}, nil

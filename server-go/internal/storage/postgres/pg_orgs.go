@@ -439,51 +439,6 @@ func (s *Store) UpdateProjectMemberRole(ctx context.Context, projectID, userID, 
 	})
 }
 
-func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]*domain.ProjectMember, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT m.project_id, m.org_id, m.user_id, m.role, m.created_at, u.email, u.username
-		 FROM project_members m JOIN users u ON m.user_id = u.id
-		 WHERE `+memberOfProject, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var members []*domain.ProjectMember
-	for rows.Next() {
-		m := &domain.ProjectMember{}
-		var createdAt sql.NullTime
-		if err := rows.Scan(&m.ProjectID, &m.OrgID, &m.UserID, &m.Role, &createdAt, &m.Email, &m.Username); err != nil {
-			return nil, err
-		}
-		if createdAt.Valid {
-			m.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
-		}
-		members = append(members, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return members, nil
-}
-
-func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) (*domain.ProjectMember, error) {
-	m := &domain.ProjectMember{}
-	var createdAt sql.NullTime
-	err := s.db.QueryRowContext(ctx,
-		`SELECT m.project_id, m.org_id, m.user_id, m.role, m.created_at, u.email, u.username
-		 FROM project_members m JOIN users u ON m.user_id = u.id
-		 WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID,
-	).Scan(&m.ProjectID, &m.OrgID, &m.UserID, &m.Role, &createdAt, &m.Email, &m.Username)
-	if err != nil {
-		return nil, readOrGone("project member", err)
-	}
-	if createdAt.Valid {
-		m.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
-	}
-	return m, nil
-}
-
 // --- Pending Invites ---
 
 // RestorePendingInvite files a spent invite again, but never over one that

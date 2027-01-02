@@ -28,6 +28,10 @@ func scanPreview(row rowScanner) (*Preview, error) {
 	return preview, err
 }
 
+const heldPreviewSQL = `SELECT id, site_id, project_id, source, ref, from_fork, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), file_count, total_bytes, cors_claimed, created_by, created_at, updated_at, deployed_at FROM site_previews
+		WHERE site_id = $1 AND project_id = $2 AND source = $3 AND ref = $4`
+
 func (s *PostgresStore) OpenPreview(ctx context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -37,8 +41,7 @@ func (s *PostgresStore) OpenPreview(ctx context.Context, preview *Preview, maxPe
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, previewLockSpace); err != nil {
 		return nil, fmt.Errorf("lock preview counts: %w", err)
 	}
-	held, err := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM site_previews
-		WHERE site_id = $1 AND project_id = $2 AND source = $3 AND ref = $4`, preview.SiteID, preview.ProjectID, preview.Source, preview.Ref))
+	held, err := scanPreview(tx.QueryRowContext(ctx, heldPreviewSQL, preview.SiteID, preview.ProjectID, preview.Source, preview.Ref))
 	switch {
 	case err == nil:
 		return s.reopenPreview(ctx, tx, held, preview)
@@ -88,9 +91,12 @@ func (s *PostgresStore) reopenPreview(ctx context.Context, tx *sql.Tx, held, ask
 	return held, tx.Commit()
 }
 
+const getPreviewSQL = `SELECT id, site_id, project_id, source, ref, from_fork, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), file_count, total_bytes, cors_claimed, created_by, created_at, updated_at, deployed_at FROM site_previews
+		WHERE id = $1 AND project_id = $2 AND site_id = $3`
+
 func (s *PostgresStore) GetPreview(ctx context.Context, projectID, siteID, id string) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM site_previews
-		WHERE id = $1 AND project_id = $2 AND site_id = $3`, id, projectID, siteID))
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, getPreviewSQL, id, projectID, siteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -100,9 +106,12 @@ func (s *PostgresStore) GetPreview(ctx context.Context, projectID, siteID, id st
 	return preview, nil
 }
 
+const findPreviewSQL = `SELECT id, site_id, project_id, source, ref, from_fork, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), file_count, total_bytes, cors_claimed, created_by, created_at, updated_at, deployed_at FROM site_previews
+		WHERE project_id = $1 AND site_id = $2 AND source = $3 AND ref = $4`
+
 func (s *PostgresStore) FindPreview(ctx context.Context, projectID, siteID, source, ref string) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM site_previews
-		WHERE project_id = $1 AND site_id = $2 AND source = $3 AND ref = $4`, projectID, siteID, source, ref))
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, findPreviewSQL, projectID, siteID, source, ref))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

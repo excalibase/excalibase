@@ -55,14 +55,15 @@ func (s *Store) TakenBack(ctx context.Context, job storage.RouteJob) (bool, erro
 	return false, err
 }
 
+const endTakenBackSQL = `WITH ended AS (DELETE FROM due_work WHERE kind = 'project' AND NOT on_hold AND COALESCE(lease_expires_at < clock_timestamp(), TRUE)
+			AND EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = due_work.project_id AND i.state_since > due_work.said_at) RETURNING project_id, route, done, undoing)
+		INSERT INTO audit_log (action, resource, resource_id, project_id, details, timestamp)
+		SELECT $1, 'project', project_id, project_id, jsonb_build_object('route', route, 'done', done, 'undoing', undoing)::text, clock_timestamp() FROM ended`
+
 // EndTakenBack removes the jobs nobody wants any more, with what they had done in the audit log. It undoes nothing: the
 // customer goes on with what is there. A job a server holds, or staff hold, is left for later.
 func (s *Store) EndTakenBack(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `WITH ended AS (DELETE FROM due_work WHERE kind = 'project' AND NOT on_hold AND COALESCE(lease_expires_at < clock_timestamp(), TRUE)
-			AND `+takenBack+` RETURNING project_id, route, done, undoing)
-		INSERT INTO audit_log (action, resource, resource_id, project_id, details, timestamp)
-		SELECT $1, 'project', project_id, project_id, jsonb_build_object('route', route, 'done', done, 'undoing', undoing)::text, clock_timestamp() FROM ended`,
-		storage.AuditTakenBack)
+	_, err := s.db.ExecContext(ctx, endTakenBackSQL, storage.AuditTakenBack)
 	if err != nil {
 		return fmt.Errorf("end the jobs taken back: %w", err)
 	}

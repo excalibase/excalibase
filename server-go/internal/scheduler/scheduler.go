@@ -79,7 +79,7 @@ var ErrNotJudged = errors.New("the platform could not be read")
 // without harm.
 //
 // The DDL itself lives in internal/platformdb — one source of truth shared
-// with the deploy-time migrator, which applies exactly the same schema.
+// with the project's role set-up (internal/service), which creates the same tables.
 func EnsureTables(ctx context.Context, db *sql.DB) error {
 	return platformdb.EnsureSchedulerTables(ctx, db)
 }

@@ -16,6 +16,12 @@ func TestQueryTextMatchesSharedColumns(t *testing.T) {
 		{"findDeployTokenSQL", findDeployTokenSQL, `SELECT ` + tokenColumns + ` FROM site_deploy_tokens WHERE token_hash = $1`},
 		{"getHostnameSQL", getHostnameSQL, `SELECT ` + hostnameColumns + `
 		FROM site_hostnames WHERE project_id = $1 AND site_id = $2 AND id = $3`},
+		{"findPreviewSQL", findPreviewSQL, `SELECT ` + previewColumns + ` FROM site_previews
+		WHERE project_id = $1 AND site_id = $2 AND source = $3 AND ref = $4`},
+		{"getPreviewSQL", getPreviewSQL, `SELECT ` + previewColumns + ` FROM site_previews
+		WHERE id = $1 AND project_id = $2 AND site_id = $3`},
+		{"heldPreviewSQL", heldPreviewSQL, `SELECT ` + previewColumns + ` FROM site_previews
+		WHERE site_id = $1 AND project_id = $2 AND source = $3 AND ref = $4`},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
@@ -103,8 +102,12 @@ func (s *Store) RemoveStudioMFA(ctx context.Context, userID string) error {
 	if _, err := tx.ExecContext(ctx, stampSecondStepSQL, userID, time.Now().UTC()); err != nil {
 		return err
 	}
-	for _, table := range []string{"studio_mfa_challenges", "studio_mfa_recovery_codes", "studio_mfa"} {
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, table), userID); err != nil {
+	for _, query := range []string{
+		`DELETE FROM studio_mfa_challenges WHERE user_id = $1`,
+		`DELETE FROM studio_mfa_recovery_codes WHERE user_id = $1`,
+		`DELETE FROM studio_mfa WHERE user_id = $1`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, userID); err != nil {
 			return err
 		}
 	}

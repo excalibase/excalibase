@@ -29,16 +29,26 @@ const (
 	// Projects with no updated_at sort last, so after a row that has one they all
 	// still come, and after one that has none only the smaller ids do.
 	failedPageSQL = `
-		WITH usage AS (` + latestMetricsSQL + `)
-		SELECT ` + projectBriefColumns + `, di.updated_at` + projectBriefFrom + `
-		WHERE (` + failedFilter + `)
+		WITH usage AS (
+	SELECT DISTINCT ON (project_id) project_id, cpu_usage_cores, memory_usage_mb
+	FROM database_metrics
+	WHERE timestamp > NOW() - INTERVAL '15 minutes'
+	ORDER BY project_id, timestamp DESC)
+		SELECT di.project_id, COALESCE(di.project_name, ''), di.org_id, COALESCE(u.email, ''), CASE WHEN s.user_id IS NOT NULL THEN 'suspended' WHEN NOT u.active THEN 'disabled' ELSE 'active' END,
+	       di.status, COALESCE(di.failure_reason, ''), COALESCE(usage.cpu_usage_cores, 0), COALESCE(usage.memory_usage_mb, 0), di.updated_at
+	FROM database_instances di
+	JOIN orgs o ON o.id = di.org_id
+	JOIN users u ON u.id = o.owner_id
+	LEFT JOIN abuse_suspensions s ON s.user_id = u.id
+	LEFT JOIN usage ON usage.project_id = di.project_id 
+		WHERE (di.status = 'FAILED' OR di.current_stage = 'FAILED')
 		  AND (NOT $1::bool
 		       OR ($2::timestamptz IS NOT NULL AND (di.updated_at IS NULL OR (di.updated_at, di.project_id) < ($2::timestamptz, $3::text)))
 		       OR ($2::timestamptz IS NULL AND di.updated_at IS NULL AND di.project_id < $3::text))
 		ORDER BY di.updated_at DESC NULLS LAST, di.project_id DESC
 		LIMIT $4`
 
-	failedTotalSQL = `SELECT COUNT(*) FROM database_instances di WHERE ` + failedFilter
+	failedTotalSQL = `SELECT COUNT(*) FROM database_instances di WHERE di.status = 'FAILED' OR di.current_stage = 'FAILED'`
 )
 
 const (
@@ -51,16 +61,16 @@ const (
 	stuckPageSQL = `
 		SELECT id, name, org_id, org_name, apps, sites, marked_at FROM (
 			SELECT p.id, p.name, p.org_id, COALESCE(o.name, '') AS org_name,
-			       (SELECT COUNT(*) FROM apps t WHERE ` + stuckHeldBy + `) AS apps,
-			       (SELECT COUNT(*) FROM sites t WHERE ` + stuckHeldBy + `) AS sites,
+			       (SELECT COUNT(*) FROM apps t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))) AS apps,
+			       (SELECT COUNT(*) FROM sites t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))) AS sites,
 			       COALESCE(p.deleted_at, p.updated_at) AS marked_at
 			FROM projects p LEFT JOIN orgs o ON o.id = p.org_id
-			WHERE ` + stuckFilter + `) marked
+			WHERE p.status = 'DELETED' AND (EXISTS (SELECT 1 FROM apps t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))) OR EXISTS (SELECT 1 FROM sites t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))))) marked
 		WHERE (NOT $1::bool OR (marked_at, id) < ($2::timestamptz, $3::text))
 		ORDER BY marked_at DESC, id DESC
 		LIMIT $4`
 
-	stuckTotalSQL = `SELECT COUNT(*) FROM projects p WHERE ` + stuckFilter
+	stuckTotalSQL = `SELECT COUNT(*) FROM projects p WHERE p.status = 'DELETED' AND (EXISTS (SELECT 1 FROM apps t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))) OR EXISTS (SELECT 1 FROM sites t WHERE (t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))))`
 )
 
 // cursorArgs are a cursor's time and id as query arguments; a nil time is SQL NULL.
