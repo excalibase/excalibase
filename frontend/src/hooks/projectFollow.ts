@@ -38,14 +38,21 @@ function outcome(operation: ProjectOperation, project: DatabaseInstance): 'pendi
   return 'pending';
 }
 
-// A project torn down at once is followed until it is gone.
-async function readProject(projectId: string, operation: ProjectOperation): Promise<DatabaseInstance | null> {
+const unseen = (operation: ProjectOperation): string =>
+  `Studio cannot see how far the ${operation} is. It may still be running; reload the page to see its state.`;
+
+// No answer, or a server that could not give one just now: the operation goes on, so Studio asks again.
+const isLost = (status: number | undefined): boolean => status === undefined || status === 408 || status === 429 || status >= 500;
+
+// null: a project torn down at once is gone, which ends its deletion. undefined: this answer was lost.
+async function readProject(projectId: string, operation: ProjectOperation): Promise<DatabaseInstance | null | undefined> {
   try {
-    return (await api.get<DatabaseInstance>(`/provision/${projectId}`)).data;
+    return (await api.get<DatabaseInstance>(`/provision/${projectId}`)).data || undefined;
   } catch (err) {
     const status = (err as { response?: { status?: number } } | null)?.response?.status;
     if (operation === 'deletion' && status === 404) return null;
-    throw err;
+    if (isLost(status)) return undefined;
+    throw new ProjectOperationError(unseen(operation));
   }
 }
 
@@ -57,14 +64,16 @@ export async function followProject(
   intervalMs: number,
 ): Promise<DatabaseInstance> {
   const deadline = Date.now() + FOLLOW_LIMIT_MS;
+  let seen = true;
   while (Date.now() < deadline) {
     const project = await readProject(projectId, operation);
     if (project === null) return { projectId, status: 'DELETED' } as DatabaseInstance;
-    if (outcome(operation, project) === 'done') return project;
+    seen = project !== undefined;
+    if (project && outcome(operation, project) === 'done') return project;
     await sleep(intervalMs);
   }
   throw new ProjectOperationError(
-    `The ${operation} has not finished after 20 minutes; the project's status shows where it is.`,
+    seen ? `The ${operation} has not finished after 20 minutes; the project's status shows where it is.` : unseen(operation),
   );
 }
 
