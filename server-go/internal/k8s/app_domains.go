@@ -207,8 +207,7 @@ func (c *Client) applyUnstructured(ctx context.Context, gvr schema.GroupVersionR
 
 // removeUnwantedDomains deletes the route before the certificate and its key.
 func (c *Client) removeUnwantedDomains(ctx context.Context, namespace string, app *apphost.App, wanted map[string]bool) error {
-	selector := "excalibase.io/app=" + app.ID + ",app.kubernetes.io/managed-by=" + appManagedByValue +
-		",app.kubernetes.io/name=" + app.Name + "," + appDomainLabel
+	selector := appOwnedSelector(app.ID) + "," + appDomainLabel
 	opts := metav1.ListOptions{LabelSelector: selector}
 	unwanted := func(labels map[string]string) bool { return !wanted[labels[appDomainLabel]] }
 	ingresses := c.clientset.NetworkingV1().Ingresses(namespace)

@@ -1,13 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { listMyOrgs } from '../api/orgs';
 import { useAuthStore } from '../stores/auth-store';
+import { serverErrorStatus } from '../utils/serverError';
 import type { DatabaseInstance } from '../types';
 
-// The caller's org role on a project, as the control plane's
-// RequireProjectRole reads it: the membership role in the project's org
-// (Owner ⊇ Admin ⊇ Developer ⊇ Viewer), everything for a platform admin.
-// Only hides controls; the server enforces the same rule on every call.
+// What the caller may do on a project: their role in its org (Owner ⊇ Admin ⊇ Developer ⊇ Viewer), or what the server
+// says for this one project where that is more, since access can be given for a single project (EXC-1562). Everything
+// for a platform admin. This is the one place in Studio that reads a role's name for a project; it only hides
+// controls, and the server enforces its own rule on every call.
 
 const RANK: Record<string, number> = { viewer: 1, developer: 2, admin: 3, owner: 4 };
 
@@ -22,6 +23,49 @@ export interface ProjectRole {
   isLoading: boolean;
   // The role could not be read (the project or the organizations failed to load); nothing is granted.
   failed: boolean;
+}
+
+// The server's answer for this caller on this project (ProjectRightsHandler): canDelete is what a Developer may,
+// canAdminister what an Admin may, by role or by policy.
+interface ProjectRights {
+  canDelete?: boolean;
+  canAdminister?: boolean;
+}
+
+async function readRights(projectId: string, known: ProjectRights | undefined): Promise<ProjectRights> {
+  try {
+    return (await api.get<ProjectRights>(`/projects/${projectId}/access/`)).data ?? {};
+  } catch (error) {
+    const status = serverErrorStatus(error) ?? 0;
+    const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    return refused ? {} : known ?? {};
+  }
+}
+
+function withRights(role: string | null, rights: ProjectRights | undefined): string | null {
+  const given = rights?.canAdminister ? 'admin' : rights?.canDelete ? 'developer' : null;
+  return given && !holds(role, given) ? given : role;
+}
+
+// A project being deleted or restored answers 409, and a failed read says nothing: then the org role alone counts. Such a
+// read is an empty answer and not an error: an error is asked again by every part that opens, and the page would
+// fall back to loading each time. A later read that fails without a refusal keeps what the server said before.
+function useProjectRights(projectId: string, enabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = ['project-rights', projectId];
+  return useQuery({
+    queryKey,
+    queryFn: () => readRights(projectId, client.getQueryData<ProjectRights>(queryKey)),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+// The same for a project container, whose page knows its org: whether the caller may add a database to it.
+export function useContainerAdmin(containerId: string, orgRole: string | null): { allowed: boolean; isLoading: boolean } {
+  const byRole = holds(orgRole, 'admin');
+  const rights = useProjectRights(containerId, containerId !== '' && !byRole);
+  return { allowed: byRole || rights.data?.canAdminister === true, isLoading: !byRole && rights.isLoading };
 }
 
 export function useProjectRole(projectId: string): ProjectRole {
@@ -39,17 +83,21 @@ export function useProjectRole(projectId: string): ProjectRole {
     staleTime: 60_000,
   });
 
+  const orgRole = orgs.data?.find((org) => org.id === project.data?.orgId)?.role ?? null;
+  const loading = project.isLoading || orgs.isLoading;
+  const failed = project.isError || orgs.isError;
+  // Asked beside the role, not after it, so nobody waits longer than for the slowest of the three; an org Admin waits for none of it.
+  const rights = useProjectRights(projectId, !!projectId && !platformAdmin);
+
   if (platformAdmin) return { role: 'owner', canDevelop: true, canAdmin: true, isLoading: false, failed: false };
 
-  const orgId = project.data?.orgId;
-  const role = orgs.data?.find((org) => org.id === orgId)?.role ?? null;
-  const rank = role ? (RANK[role] ?? 0) : 0;
+  const role = withRights(orgRole, rights.data);
   return {
     role,
-    canDevelop: rank >= RANK.developer,
-    canAdmin: rank >= RANK.admin,
-    isLoading: project.isLoading || orgs.isLoading,
-    failed: project.isError || orgs.isError,
+    canDevelop: holds(role, 'developer'),
+    canAdmin: holds(role, 'admin'),
+    isLoading: loading || (!holds(orgRole, 'admin') && rights.isLoading),
+    failed,
   };
 }
 

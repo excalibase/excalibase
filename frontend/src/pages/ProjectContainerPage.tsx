@@ -28,6 +28,7 @@ import {
   type ProjectContainer,
 } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
+import { useContainerAdmin } from '../hooks/useProjectRole';
 import { plainAddFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
 import type { DatabaseSettings } from '../types';
@@ -48,7 +49,6 @@ const STATUS_TONES: Record<string, Tone> = {
   FAILED: 'error',
   DOWN: 'error',
 };
-const ADMIN_ROLES = new Set(['owner', 'admin']);
 // The entry of a project that has no database: it locates the project and is not a service.
 const NO_DATABASE = 'NO_DATABASE';
 export const ADD_DENIED = 'Only an owner or admin can add a database.';
@@ -298,6 +298,8 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   const { container, isLoading, error, refetch } = useProjectContainer(containerId);
   const orgs = useMemberOrgs();
   const usage = useContainerDatabases(container);
+  const orgRole = orgs.orgs.find((org) => org.id === container?.orgId)?.role ?? null;
+  const { allowed: mayAdd, isLoading: asking } = useContainerAdmin(container && !orgs.isLoading ? containerId : '', orgRole);
   // "Add a service" sends an admin here to add another database (EXC-1214), so the form is open on arrival.
   const [params] = useSearchParams();
   const [adding, setAdding] = useState(() => params.get('add') === 'database');
@@ -314,9 +316,6 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
     );
   }
   if (!container) return <p className="rounded-lg border border-dashed border-border-secondary px-4 py-6 text-center text-sm text-text-secondary">This project was not found.</p>;
-
-  const role = orgs.orgs.find((org) => org.id === container.orgId)?.role ?? '';
-  const mayAdd = ADMIN_ROLES.has(role);
 
   if (issued) {
     return (
@@ -337,7 +336,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
         description="The services in this project, databases first."
         actions={!(adding && mayAdd) && <button type="button" className="pri" disabled={!mayAdd} onClick={() => setAdding(true)}>Add database</button>}
       />
-      {!mayAdd && <p className="text-xs text-text-tertiary">{ADD_DENIED}</p>}
+      {!mayAdd && !asking && <p className="text-xs text-text-tertiary">{ADD_DENIED}</p>}
       <AddFailure container={container} />
       {adding && mayAdd && (
         <AddDatabaseForm

@@ -44,6 +44,9 @@ export async function loginAs(page: Page, user = { id: '1', username: 'admin', e
   // Every project page carries the disk warning banner, which reads the project's open alerts: none unless a spec
   // answers this route itself (a route registered later wins).
   await page.route('**/api/alerts/project/*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  // A project page also asks what this one project gives the caller: nothing beyond the role in the organization,
+  // unless a spec answers this route itself.
+  await page.route('**/api/projects/*/access/', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ role: 'viewer', canDelete: false, canAdminister: false }) }));
 }
 
 export async function mockCloudMode(page: Page) {

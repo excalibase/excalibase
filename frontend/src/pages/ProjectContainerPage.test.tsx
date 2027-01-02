@@ -66,6 +66,21 @@ describe('ProjectContainerPage', () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  test.each(['viewer', 'developer'])('a %s reads that they cannot add a database only once the server has said so (EXC-1562)', async (role) => {
+    world.role = role;
+    let answer: (value: unknown) => void = () => undefined;
+    const usual = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/projects/prj-1/access/' ? new Promise((resolve) => { answer = resolve; }) as never : usual(url)));
+    renderPage();
+    const add = await screen.findByRole('button', { name: 'Add database' });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/projects/prj-1/access/'));
+    expect(add).toBeDisabled();
+    expect(screen.queryByText(/only an owner or admin can add a database/i)).toBeNull();
+    await act(async () => answer({ data: { role, canDelete: true, canAdminister: false } }));
+    expect(await screen.findByText(/only an owner or admin can add a database/i)).toBeInTheDocument();
+    expect(add).toBeDisabled();
+  });
+
   test('lists the services, databases first, with type and status', async () => {
     renderPage();
     const rows = await screen.findAllByTestId('service-row');
