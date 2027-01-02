@@ -159,6 +159,16 @@ describe('backups tab', () => {
     expect(await screen.findByTestId('restore-window')).toBeInTheDocument();
   });
 
+  test.each([['PAUSED', true], ['ACTIVE', false]])('a %s Postgres shows the latest time it can be restored to: %s', async (status, shown) => {
+    const pausedList = { ...LIST, restoreWindow: { earliest: '2026-10-01T00:00:00Z', latest: '2026-10-03T00:00:00Z' } };
+    plane.routes['/provision/p1/backup/list'] = pausedList;
+    plane.routes['/provision/p1'] = database({ status });
+    renderTab(<DbBackupsTab project={database({ status })} />);
+    expect(await screen.findByText('b-old')).toBeInTheDocument();
+    if (shown) expect(screen.getByTestId('restore-window')).toHaveTextContent('This database is paused');
+    else expect(screen.queryByTestId('restore-window')).not.toBeInTheDocument();
+  });
+
   test('a developer cannot back up or restore, and is told who can', async () => {
     plane.role = 'developer';
     open();

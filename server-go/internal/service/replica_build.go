@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
 // ErrReplicaNeedsReaderLogin is a source with no read-only login filed: a replica serves reads through that
@@ -190,17 +191,22 @@ func replicaSecretsOf(replica *domain.DatabaseInstance) replicaSecretNames {
 }
 
 // copySecrets puts the streaming password and the source's CA certificate into the replica's namespace. The
-// source's own CA Secret holds the CA's private key as well; only the certificate is copied.
+// source's own CA Secret holds the CA's private key as well; only a certificate is copied, one that outlasts the
+// source's own.
 func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec) (replicaSecretNames, error) {
 	k := b.s.k8sClient
 	names := replicaSecretsOf(replica)
-	sourceCA, err := k.GetSecret(ctx, source.Namespace, source.Infra.PostgresCASecret())
-	if err != nil || len(sourceCA[cnpgCAKey]) == 0 {
-		return names, fmt.Errorf("read the source's CA certificate: %w", errors.Join(err, errNoCACertificate))
+	authority, err := sourceAuthority(ctx, k, source)
+	if err != nil {
+		return names, err
+	}
+	lasting, err := tenantcert.LongLivedCA(authority, time.Now())
+	if err != nil {
+		return names, fmt.Errorf("copy the source's CA certificate: %w", err)
 	}
 	for name, data := range map[string]map[string][]byte{
 		names.password: {recordUsernameKey: []byte(access.Role), recordPasswordKey: []byte(access.Password)},
-		names.ca:       {cnpgCAKey: sourceCA[cnpgCAKey]},
+		names.ca:       {cnpgCAKey: lasting},
 	} {
 		if err := k.DeleteSecret(ctx, replica.Namespace, name); err != nil {
 			return names, err
@@ -211,8 +217,6 @@ func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *d
 	}
 	return names, nil
 }
-
-var errNoCACertificate = errors.New("the source's CA Secret holds no certificate")
 
 func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) error {
 	opts, err := b.replicaClusterOpts(replica, source, tier, access, names)

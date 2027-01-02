@@ -255,6 +255,7 @@ func replicaFlowStreams(t *testing.T, lab *failureLab, source *domain.DatabaseIn
 	if got := lab.sql(t, replica, "SELECT pg_is_in_recovery()"); got != "t" {
 		t.Fatalf("the replica is not in recovery: %q", got)
 	}
+	replicaFlowKeepsItsAuthority(t, lab, source, replica)
 	return replica
 }
 

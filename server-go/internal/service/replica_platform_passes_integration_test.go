@@ -51,7 +51,7 @@ type standbyCase struct {
 }
 
 // newStandbyCase is a read replica as its build leaves it: a running standby of a registered primary, a
-// READ_REPLICA row, and the read-only login as the one credential filed.
+// READ_REPLICA row, the read-only login as its one credential filed, and a lasting copy of its source's authority.
 func newStandbyCase(t *testing.T) *standbyCase {
 	t.Helper()
 	// Its own server: the standby is a second one inside the container, and it keeps running.
@@ -74,6 +74,7 @@ func newStandbyCase(t *testing.T) *standbyCase {
 	c := &standbyCase{store: store, vault: newFakeVault(), kube: &standbyKube{MockClient: k8s.NewMockClient(), pg: primary.pg}, now: time.Now()}
 	c.vault.file(vaultCredentialPath(passReplica, roleReader), map[string]string{"username": roleReader, "password": "Reader-1122"})
 	c.seedCluster(t, row)
+	c.seedSource(t, row)
 	c.svc = NewProvisioningService(store, nil, c.kube)
 	c.svc.SetVault(c.vault)
 	c.renewer = NewRoleCertificateRenewer(RoleCertificateRenewerConfig{
@@ -99,6 +100,22 @@ func (c *standbyCase) seedCluster(t *testing.T, row *domain.DatabaseInstance) {
 		t.Fatal(err)
 	}
 	c.kube.CRDs[row.Namespace+"/"+row.Infra.PostgresCluster()] = cluster
+}
+
+// seedSource files the primary the replica streams from: a replica's source stays in the store as long as the
+// replica does. It is paused, so the reconcile leaves it and only the replica's database could be reached, and its
+// logins are not due at either renewal.
+func (c *standbyCase) seedSource(t *testing.T, replica *domain.DatabaseInstance) {
+	t.Helper()
+	source := &domain.DatabaseInstance{ProjectID: replica.SourceProjectID, OrgID: replica.OrgID, Namespace: "ns-source",
+		Infra: domain.NewInfraNames(replica.SourceProjectID), DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s,
+		Status: string(domain.StatusPaused)}
+	if err := c.store.Create(source); err != nil {
+		t.Fatal(err)
+	}
+	c.kube.Secrets[source.Namespace+"/"+source.Infra.PostgresCASecret()] = k8s.MockClusterCA()
+	c.kube.Secrets[replica.Namespace+"/"+replicaSecretsOf(replica).ca] = map[string][]byte{cnpgCAKey: lastingCopy(t, mockAuthority(), c.now)}
+	filePlatformLogins(t, c.vault, source.ProjectID, c.now.Add(tenantcert.Validity))
 }
 
 // promote does what a finished promotion does to the two things the passes read: the database leaves recovery

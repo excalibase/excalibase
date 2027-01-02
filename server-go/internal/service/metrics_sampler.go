@@ -77,6 +77,7 @@ func (s *MetricsService) sampleIfLeader(ctx context.Context, leader LeaderChecke
 	}
 	if leading {
 		s.SampleAll(ctx)
+		s.replicaCheck.start(ctx)
 	}
 }
 

@@ -10,7 +10,7 @@ import {
   type RestoreResult,
 } from '../../hooks/useProvisioning';
 import { Button } from '../Button';
-import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
+import { timeBounds, toZonedInstant } from '../../utils/zonedInstant';
 import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorMessage } from '../../utils/serverError';
 import { inputClass, type LatestBackup, type RestoreWindow } from './RestoreForm';
@@ -110,9 +110,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBacku
   }
   const atTime = point === 'time';
   const ready = name.trim() !== '' && (!atTime || (time.value !== '' && !time.wrong));
-  const bounds = engine === 'mysql' && restoreWindow
-    ? { min: toLocalInput(restoreWindow.earliest), max: toLocalInput(restoreWindow.latest) }
-    : {};
+  const bounds = timeBounds(engine === 'mysql', restoreWindow);
 
   function submit() {
     setRefusal(null);

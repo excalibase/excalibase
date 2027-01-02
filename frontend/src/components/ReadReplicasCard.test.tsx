@@ -83,7 +83,54 @@ describe('ReadReplicasCard', () => {
     ]);
     expect(await screen.findByTestId('replica-lag-a')).toHaveTextContent('caught up');
     expect(screen.getByTestId('replica-lag-b')).toHaveTextContent('not receiving changes');
-    expect(screen.getByTestId('replica-lag-c')).toHaveTextContent('lag unknown');
+    expect(screen.getByTestId('replica-lag-c')).toHaveTextContent('Not known');
+  });
+
+  // EXC-1604: a replica that stopped receiving says so, and how old its data is.
+  const cutOff = (state: string, more = {}) => ({
+    ...running,
+    lag: { streaming: false, bytes: 285_054_664, seconds: 0, state, dataUntil: '2027-01-02T14:05:00Z', ...more },
+  });
+
+  test('a cut-off replica says what it lacks and until when its data goes', async () => {
+    renderCard([cutOff('not_receiving')]);
+    const note = await screen.findByTestId('replica-receiving-r-1');
+    expect(note).toHaveTextContent('Not receiving changes');
+    expect(note).toHaveTextContent(new Date('2027-01-02T14:05:00Z').toLocaleString());
+    expect(note).toHaveTextContent('285 MB');
+  });
+
+  test('a replica that can never catch up says it has to be made again', async () => {
+    renderCard([cutOff('lost')]);
+    const note = await screen.findByTestId('replica-receiving-r-1');
+    expect(note).toHaveTextContent('can no longer catch up');
+    expect(note).toHaveTextContent('Delete it and create a new one');
+  });
+
+  test('a stopped source is named as the reason', async () => {
+    renderCard([cutOff('source_stopped')]);
+    expect(await screen.findByTestId('replica-receiving-r-1')).toHaveTextContent('Its source is not running');
+  });
+
+  test('what could not be asked reads as not known, never as fine', async () => {
+    renderCard([cutOff('unknown', { bytes: undefined, seconds: undefined }), { ...running, projectId: 'r-3', lag: undefined }]);
+    expect(await screen.findByTestId('replica-receiving-r-1')).toHaveTextContent('not known');
+    expect(screen.getByTestId('replica-lag-r-3')).toHaveTextContent('Not known');
+    expect(screen.getByTestId('read-replicas-card')).not.toHaveTextContent(/caught up|0 bytes|0 MB/);
+  });
+
+  // A server from before these fields still gets a true sentence.
+  test('an answer without a state says it is not receiving and claims no more', async () => {
+    renderCard([{ ...running, lag: { streaming: false, bytes: 0, seconds: 0 } }]);
+    const note = await screen.findByTestId('replica-receiving-r-1');
+    expect(note).toHaveTextContent('Not receiving changes');
+    expect(note).not.toHaveTextContent(/MB|undefined|Invalid Date/);
+  });
+
+  test('a receiving replica carries no warning', async () => {
+    renderCard([{ ...running, lag: { ...running.lag, state: 'receiving' } }]);
+    await screen.findByTestId('replica-lag-r-1');
+    expect(screen.queryByTestId('replica-receiving-r-1')).not.toBeInTheDocument();
   });
 
   test('promotes only after a confirm that says it is one way, naming the replica', async () => {

@@ -11,6 +11,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
+// clusterStatus is the part of a Cluster the operator writes.
+const clusterStatus = "status"
+
 // waitForClusterReady polls the Cluster status until the primary is
 // ready. CNPG leaves status.phase at "Cluster in healthy state" while
 // hibernated, so the phase is not a usable signal: readiness is
@@ -35,12 +38,12 @@ func (p *PostgreSQLProvisioner) waitForClusterReady(ctx context.Context, namespa
 }
 
 func clusterPrimaryReady(cluster *unstructured.Unstructured) bool {
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, clusterStatus, "readyInstances")
 	return ready >= 1 && !clusterHibernated(cluster)
 }
 
 func clusterHibernated(cluster *unstructured.Unstructured) bool {
-	conditions, _, _ := unstructured.NestedSlice(cluster.Object, "status", "conditions")
+	conditions, _, _ := unstructured.NestedSlice(cluster.Object, clusterStatus, "conditions")
 	for _, raw := range conditions {
 		condition, ok := raw.(map[string]interface{})
 		if !ok {

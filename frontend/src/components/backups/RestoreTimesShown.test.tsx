@@ -38,7 +38,7 @@ describe('the times in a refused restore', () => {
   afterEach(() => { process.env.TZ = home; });
 
   // mysql_replay_limit.go, mysql_backup_catalog.go (twice), mysql_binlog_tail.go; backup_docker_history.go,
-  // backup_adapter_docker_restore.go, backup_archive_abandoned.go
+  // backup_adapter_docker_restore.go, backup_archive_abandoned.go, restore_stopped_source.go
   test.each<[string, 'mysql' | undefined, string, string]>([
     ['MySQL, changes lost', 'mysql', 'Some changes made before that time would be missing, so nothing was changed. You can restore to 2027-01-01T09:33:03Z or 2027-01-01T09:36:10Z, exactly a backup, or take a backup now and restore that.',
       'Some changes made before that time would be missing, so nothing was changed. You can restore to 1/1/2027, 4:33:03 PM GMT+7 or 1/1/2027, 4:36:10 PM GMT+7, exactly a backup, or take a backup now and restore that.'],
@@ -51,6 +51,8 @@ describe('the times in a refused restore', () => {
     ['Postgres, before the first backup', undefined, 'no backup was taken before 2026-12-29T20:00:00Z; restore to a later point', 'no backup was taken before 12/30/2026, 3:00:00 AM GMT+7; restore to a later point'],
     ['Postgres, inside a restore that did not succeed', undefined, 'that time falls within an earlier restore of this project that did not succeed, so the database as it was then cannot be told apart from the failed attempt; choose a time before 2027-01-01T08:00:00Z or after 2027-01-01T08:12:30Z, or restore a backup',
       'that time falls within an earlier restore of this project that did not succeed, so the database as it was then cannot be told apart from the failed attempt; choose a time before 1/1/2027, 3:00:00 PM GMT+7 or after 1/1/2027, 3:12:30 PM GMT+7, or restore a backup'],
+    ['Postgres, paused', undefined, 'the database is paused and can be restored up to 2027-01-01T09:33:03Z; choose that time or an earlier one, or a backup',
+      'the database is paused and can be restored up to 1/1/2027, 4:33:03 PM GMT+7; choose that time or an earlier one, or a backup'],
     ['no time in it', undefined, 'the restore point is in the future', 'the restore point is in the future'],
     ['a backup named, no time', 'mysql', "backup 20270101-093303 is not one of this project's completed backups", "backup 20270101-093303 is not one of this project's completed backups"],
   ])('are in the viewer\'s own time, with its zone: %s', async (_name, engine, said, shown) => {
@@ -77,6 +79,11 @@ describe('the times in a refused restore', () => {
     fireEvent.change(screen.getByLabelText('Copy at'), { target: { value: '2027-01-01T16:40:00' } });
     await userEvent.click(screen.getByRole('button', { name: /Copy database/ }));
     expect((await screen.findByRole('alert')).textContent).toMatch(shown);
+  });
+
+  test('the page of a paused database names the zone of its latest time', () => {
+    live(<RestoreForm projectId="p1" restoreWindow={{ earliest: '2027-01-01T02:00:00Z', latest: '2027-01-01T09:33:03.25Z' }} />);
+    expect(screen.getByTestId('restore-window')).toHaveTextContent('The latest time it can be restored to is 1/1/2027, 4:33:03 PM GMT+7.');
   });
 
   test('west of UTC the day before is said where it is the day before', async () => {

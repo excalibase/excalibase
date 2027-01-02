@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -83,6 +84,10 @@ func TestKubernetesReplicaBuild_CopiesOnlyTheCertificateOfTheSourcesCA(t *testin
 	}
 	if _, key := copied["ca.key"]; key || len(copied) != 1 {
 		t.Errorf("the copy holds more than the certificate: %v", len(copied))
+	}
+	// EXC-1600: the source's own certificate ends within three months, and the copy has to outlast it.
+	if left := time.Until(copyEnds(t, copied["ca.crt"])); left < 9*365*24*time.Hour {
+		t.Errorf("the copy ends in %s, want more than nine years", left)
 	}
 }
 

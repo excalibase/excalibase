@@ -10,7 +10,7 @@ import {
   type RestoreResult,
 } from '../../hooks/useProvisioning';
 import { Button } from '../Button';
-import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
+import { timeBounds, toZonedInstant } from '../../utils/zonedInstant';
 import { useTypedDate } from '../../hooks/useTypedDate';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
 import { formatInstant, parseInstant, withLocalTimes } from '../../utils/instant';
@@ -148,7 +148,7 @@ export interface RestoreWindow {
 
 interface RestoreFormProps {
   readonly projectId: string;
-  // A MySQL project restores to a time inside its backup window only (ADR 0041).
+  // A MySQL project restores to a time inside its backup window only (ADR 0041), a paused one up to its last moment.
   readonly engine?: 'mysql';
   readonly documentDb?: boolean;
   readonly restoreWindow?: RestoreWindow;
@@ -184,6 +184,13 @@ function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup |
 // What leaving the time field blank does; not said when a chosen backup hides that field.
 function TimeNote({ mysql, window }: { readonly mysql: boolean; readonly window?: RestoreWindow }) {
   if (mysql) return <MySQLWindowNote window={window} />;
+  if (window) {
+    return (
+      <p data-testid="restore-window" className="text-sm text-text-secondary">
+        This database is paused. The latest time it can be restored to is {withLocalTimes(window.latest)}. Leave the target time blank to restore the latest backup.
+      </p>
+    );
+  }
   return (
     <p className="text-sm text-text-secondary">
       Leave the target time blank to restore the latest backup, or set a time for Point-in-Time Recovery (PITR).
@@ -214,7 +221,7 @@ interface TargetTimeProps {
 }
 
 function TargetTimeField({ time, mysql, window }: TargetTimeProps) {
-  const bounds = mysql && window ? { min: toLocalInput(window.earliest), max: toLocalInput(window.latest) } : {};
+  const bounds = timeBounds(mysql, window);
   return (
     <div>
       <label htmlFor="restore-target-time" className="text-xs text-text-secondary block mb-1 flex items-center gap-1.5">

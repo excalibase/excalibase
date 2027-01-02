@@ -83,6 +83,9 @@ type KubeClient interface {
 	DeleteSecret(ctx context.Context, namespace, name string) error
 	// UpdateSecret replaces an existing Secret's data; a missing Secret is an error.
 	UpdateSecret(ctx context.Context, namespace, name string, data map[string][]byte) error
+	// UpdateReloadedSecret is UpdateSecret for a Secret a database cluster reads: in the same write it asks
+	// CloudNativePG to carry the change into the running pods.
+	UpdateReloadedSecret(ctx context.Context, namespace, name string, data map[string][]byte) error
 	ExecInPod(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
 	// ExecInPodStdin runs a command inside a pod with stdin attached and
 	// returns stdout. Every element of cmd becomes a query parameter on the

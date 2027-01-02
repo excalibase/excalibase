@@ -116,3 +116,40 @@ func TestArchivingFailures_StillSkipsAPausedDatabase(t *testing.T) {
 		t.Fatalf("failures = %+v", failures)
 	}
 }
+
+// EXC-1561: the pause's note is written over an older one and taken out by an empty one; nothing else is touched.
+func TestNoteLastRestorable_WritesAndTakesOutOnlyItsNote(t *testing.T) {
+	annotations := map[string]string{"other": "kept", lastRestorableAnnotation: "older"}
+	NoteLastRestorable(annotations, "2026-10-11T12:13:14Z")
+	if len(annotations) != 2 || annotations["other"] != "kept" || annotations[lastRestorableAnnotation] != "2026-10-11T12:13:14Z" {
+		t.Errorf("after a note: %v", annotations)
+	}
+	NoteLastRestorable(annotations, "")
+	if len(annotations) != 1 || annotations["other"] != "kept" {
+		t.Errorf("after no note: %v", annotations)
+	}
+}
+
+func TestLastRestorable_IsReadOnlyOfAHibernatedCluster(t *testing.T) {
+	const note = "2026-10-11T12:13:14.123456Z"
+	noted := func(hibernation, moment string) *unstructured.Unstructured {
+		return clusterAnnotated(map[string]string{"cnpg.io/hibernation": hibernation, lastRestorableAnnotation: moment})
+	}
+	cases := map[string]struct {
+		cluster *unstructured.Unstructured
+		want    bool
+	}{
+		"hibernated":                  {noted("on", note), true},
+		"runs again":                  {noted("off", note), false},
+		"hibernated, no note":         {clusterAnnotated(map[string]string{"cnpg.io/hibernation": "on"}), false},
+		"hibernated, unreadable note": {noted("on", "yesterday"), false},
+		"hibernated and serverless":   {serverless(noted("on", note)), false},
+		"no annotation of any kind":   {clusterAnnotated(nil), false},
+	}
+	for name, tc := range cases {
+		at, ok := LastRestorable(tc.cluster)
+		if ok != tc.want || ok && at.Format(time.RFC3339Nano) != note {
+			t.Errorf("%s: %v %v", name, at, ok)
+		}
+	}
+}

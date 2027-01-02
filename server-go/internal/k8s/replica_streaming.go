@@ -303,7 +303,7 @@ func (c *Client) RemoveReplicaStreamingAccess(ctx context.Context, spec ReplicaS
 func (c *Client) applyStreamingSecret(ctx context.Context, spec ReplicaStreamingSpec, name string) error {
 	secrets := c.clientset.CoreV1().Secrets(spec.SourceNamespace)
 	desired := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: spec.SourceNamespace, Labels: map[string]string{"cnpg.io/reload": "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: spec.SourceNamespace, Labels: map[string]string{cnpgReloadLabel: "true"}},
 		Type:       corev1.SecretTypeBasicAuth,
 		Data:       map[string][]byte{usernameKey: []byte(spec.Role), replicaPasswordKey: []byte(spec.Password)},
 	}

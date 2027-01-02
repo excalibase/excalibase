@@ -155,11 +155,14 @@ const futureTargetMargin = time.Minute
 
 const targetTimeInFuture = "that time has not come yet; choose an earlier time, or a backup"
 
-// CheckRestoreTarget refuses, before a restore is filed, a time still to come, a backup the project does not have,
-// a position on a project restored in place and one that does not say which backup it follows.
+// CheckRestoreTarget refuses, before a restore is filed, a time still to come or after the database was stopped,
+// a backup the project does not have, a position on a project restored in place and one that does not say which backup it follows.
 func (a *K8sBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
 	if req.TargetTime != nil && !req.TargetTime.Before(a.clock().Add(futureTargetMargin)) {
 		return &RestoreTargetError{Message: targetTimeInFuture}
+	}
+	if err := a.refusePastTheStop(ctx, inst, req); err != nil {
+		return err
 	}
 	if err := a.refusePositionAfterRebuild(ctx, inst.ProjectID, req); err != nil {
 		return err

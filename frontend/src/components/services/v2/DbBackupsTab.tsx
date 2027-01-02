@@ -107,7 +107,8 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
   const { data } = useListBackups(project.projectId);
   const mysql = isMySQLProject(project);
   const engine = mysql ? 'mysql' : undefined;
-  const restoreWindow = mysql ? data?.restoreWindow : undefined;
+  // The list may be from before a resume, so a Postgres window counts only while the project is paused.
+  const restoreWindow = mysql || project.status === 'PAUSED' ? data?.restoreWindow : undefined;
   return (
     <>
       <Section id="db-restore" title="Restore">

@@ -201,7 +201,7 @@ func (s *PauseService) mayBeStopped(pauser provisioner.Pauser, inst *domain.Data
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), abandonBackupTimeout)
 	defer cancel()
-	stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
+	stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.Infra.ClusterName)
 	if err != nil {
 		log.Printf("pause %s: read whether the database is stopped: %v", inst.ProjectID, err)
 	}

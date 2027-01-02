@@ -534,13 +534,13 @@ func (p *PostgreSQLProvisioner) stageBackup(ctx context.Context, req domain.Prov
 // running database pod. Setting the annotation only asks the operator to
 // shut down; a project recorded PAUSED while its pods are still Terminating
 // is still consuming the CPU capacity admission plans against.
-func (p *PostgreSQLProvisioner) Pause(ctx context.Context, namespace, projectID string) error {
+func (p *PostgreSQLProvisioner) Pause(ctx context.Context, namespace, clusterName string) error {
 	// A hibernated cluster cannot be backed up: stop the nightly run first.
-	if err := k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, projectID, true); err != nil {
+	if err := k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, clusterName, true); err != nil {
 		return err
 	}
-	if err := p.setHibernation(ctx, namespace, projectID, hibernationOn); err != nil {
-		return p.undoPauseBackupSuspend(ctx, namespace, projectID, err)
+	if err := p.setHibernation(ctx, namespace, clusterName, hibernationOn); err != nil {
+		return p.undoPauseBackupSuspend(ctx, namespace, clusterName, err)
 	}
 	return p.pausePoller.WaitUntilClear(ctx, "database pods in "+namespace,
 		func(ctx context.Context) ([]string, error) { return p.runningDatabasePods(ctx, namespace) })
@@ -577,16 +577,16 @@ func (p *PostgreSQLProvisioner) runningDatabasePods(ctx context.Context, namespa
 // timeout returns an error but leaves the annotation off: the
 // operator keeps recovering the cluster while the project stays in
 // RESUMING for the operator to inspect.
-func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, projectID string) error {
-	if err := p.setHibernation(ctx, namespace, projectID, hibernationOff); err != nil {
+func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, clusterName string) error {
+	if err := p.setHibernation(ctx, namespace, clusterName, hibernationOff); err != nil {
 		return err
 	}
-	if err := p.waitForClusterReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresCluster()); err != nil {
+	if err := p.waitForClusterReady(ctx, namespace, domain.NewInfraNames(clusterName).PostgresCluster()); err != nil {
 		return err
 	}
 	// Only once the primary serves: a backup fired at a cluster still coming
 	// back would fail like one fired at a hibernated cluster.
-	return k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, projectID, false)
+	return k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, clusterName, false)
 }
 
 // deleteArchiveStores deletes the project's backup ObjectStore and the one

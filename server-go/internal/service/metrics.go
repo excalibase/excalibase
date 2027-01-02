@@ -40,6 +40,8 @@ type MetricsService struct {
 	host       LoopSampler
 	// cluster checks the Kubernetes cluster itself (pod slots, stuck pods); nil elsewhere.
 	cluster LoopSampler
+	// replicaCheck looks at the read replicas beside the loop (EXC-1604).
+	replicaCheck besideLoop
 	// diskNotices tells a project's owners when its disk fills up (EXC-1060).
 	diskNotices *CustomerDiskNotices
 	// restarts reads whether a database container was killed for lack of memory (EXC-1144).

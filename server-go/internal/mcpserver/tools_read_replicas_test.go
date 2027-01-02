@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -42,9 +43,9 @@ func (replicaSource) SetPromotionObserver(func(context.Context, string, string, 
 
 func (replicaSource) ReplicaLag(_ context.Context, replica *domain.DatabaseInstance) (*domain.ReplicaLag, error) {
 	if replica.ProjectID == "proj-rep00001" {
-		return &domain.ReplicaLag{Streaming: true, Bytes: 2048, Seconds: 1.5}, nil
+		return &domain.ReplicaLag{Streaming: true, Bytes: ptr[int64](2048), Seconds: ptr(1.5)}, nil
 	}
-	return &domain.ReplicaLag{Streaming: true}, nil
+	return &domain.ReplicaLag{Streaming: true, Bytes: ptr[int64](0), Seconds: ptr(0.0)}, nil
 }
 
 // realReplicaList is what the replica list route answers, written by the route's own handler.
@@ -106,8 +107,8 @@ func TestLagSentenceSaysOnlyWhatWasMeasured(t *testing.T) {
 	}{
 		"unread":        {nil, "unknown"},
 		"not receiving": {&replicaLagView{}, "not receiving"},
-		"caught up":     {&replicaLagView{Streaming: true}, "applied everything it received"},
-		"behind":        {&replicaLagView{Streaming: true, Bytes: 10, Seconds: 2}, "10 bytes and 2.0 seconds"},
+		"caught up":     {&replicaLagView{Streaming: true, Bytes: ptr[int64](0), Seconds: ptr(0.0)}, "applied everything it received"},
+		"behind":        {&replicaLagView{Streaming: true, Bytes: ptr[int64](10), Seconds: ptr(2.0)}, "10 bytes and 2.0 seconds"},
 	}
 	for name, c := range cases {
 		if got := lagSentence(c.lag); !strings.Contains(got, c.want) {
@@ -116,6 +117,26 @@ func TestLagSentenceSaysOnlyWhatWasMeasured(t *testing.T) {
 	}
 	if got := lagSentence(&replicaLagView{}); strings.Contains(got, "applied everything") || strings.Contains(got, "0 bytes") {
 		t.Errorf("a replica that is not receiving is described as caught up: %q", got)
+	}
+}
+
+// EXC-1604: the sentence names what is known of a replica that stopped receiving, and no number that is not.
+func TestLagSentenceSaysWhatACutOffReplicaLacks(t *testing.T) {
+	until := time.Date(2027, 1, 2, 14, 5, 0, 0, time.UTC)
+	cases := map[domain.ReplicaState]struct {
+		bytes *int64
+		want  string
+	}{
+		domain.ReplicaNotReceiving:  {ptr[int64](285054664), "about 285054664 bytes"},
+		domain.ReplicaLost:          {ptr[int64](637376200), "can no longer catch up"},
+		domain.ReplicaSourceStopped: {nil, "the distance is unknown"},
+		domain.ReplicaUnknown:       {nil, "the distance is unknown"},
+	}
+	for state, c := range cases {
+		got := lagSentence(&replicaLagView{State: string(state), Bytes: c.bytes, DataUntil: &until})
+		if !strings.Contains(got, c.want) || !strings.Contains(got, "2027-01-02T14:05:00Z") {
+			t.Errorf("%s: %q lacks %q or the time", state, got, c.want)
+		}
 	}
 }
 

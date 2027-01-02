@@ -174,6 +174,8 @@ export const usePauseProject = (followMs = PROJECT_FOLLOW_MS) => {
       // SettingsPage queryKey is ['project', projectId] — invalidate that
       // too so the page repaints with the new status without a manual refresh.
       queryClient.invalidateQueries({ queryKey: ['project', vars.projectId] });
+      // The backup list says up to when a paused database can be restored.
+      queryClient.invalidateQueries({ queryKey: ['backups', vars.projectId] });
     },
   });
 };
@@ -233,7 +235,7 @@ export const useTriggerBackup = () => {
 };
 
 // What GET /backup/list answers. restoreWindow is set for MySQL, whose
-// point-in-time reach is bounded by its oldest and newest runs.
+// point-in-time reach is bounded by its oldest and newest runs, and for a paused Postgres or DocumentDB database.
 export interface BackupList {
   backups: BackupInfo[];
   backupEnabled: boolean;

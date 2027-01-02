@@ -117,6 +117,7 @@ var knownProjectWalks = []string{
 	"public_cert_reconcile.go ReconcilePublicCertNames",
 	"read_replica_recovery.go RecoverInterruptedReplicas",
 	"replica_promote_resume.go markedPromotions",
+	"replica_receiving_monitor.go Sample",
 	"request_metrics.go knownProjects",
 	"restore_in_place_recovery.go RecoverInterruptedInPlaceRestores",
 	"role_cert_renewal.go RenewDue",

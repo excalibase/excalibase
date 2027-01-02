@@ -18,12 +18,12 @@ func (s *PauseService) StartForBackup(ctx context.Context, inst *domain.Database
 	if !ok {
 		return nil
 	}
-	stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
+	stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.Infra.ClusterName)
 	if err != nil {
 		return fmt.Errorf("read whether the database of %s runs: %w", inst.ProjectID, err)
 	}
 	if !stopped {
 		return nil
 	}
-	return pauser.Resume(ctx, inst.Namespace, inst.ProjectID)
+	return pauser.Resume(ctx, inst.Namespace, inst.Infra.ClusterName)
 }

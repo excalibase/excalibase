@@ -17,3 +17,10 @@ export function toLocalInput(instant: string): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
 }
+
+// What the time field takes. A paused Postgres is bounded at its end only; the server judges what came before.
+export function timeBounds(mysql: boolean, window: { earliest: string; latest: string } | undefined): { min?: string; max?: string } {
+  if (!window) return {};
+  const max = toLocalInput(window.latest);
+  return mysql ? { min: toLocalInput(window.earliest), max } : { max };
+}
