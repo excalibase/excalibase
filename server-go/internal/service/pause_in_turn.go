@@ -110,7 +110,9 @@ func (s *PauseService) runInTurn(ctx context.Context, projectID string, retry *s
 		return err
 	}
 	defer endTurn()
-	leave, err := s.takePlace(ctx, projectID)
+	placeCtx, stop := waitingUntil(ctx)
+	defer stop()
+	leave, err := s.takePlace(placeCtx, projectID)
 	if err != nil {
 		return err
 	}

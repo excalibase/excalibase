@@ -28,6 +28,9 @@ const (
 // one that reads as gone.
 func downState(inst *domain.DatabaseInstance) string {
 	switch {
+	case inst.Status == string(domain.StatusPendingDeletion):
+		// Until the deletion is due its owner can cancel it (EXC-1653).
+		return projectStateUnavailable
 	case inst.Status != string(domain.StatusRestoring):
 		return ""
 	case inst.CurrentStep == domain.RestoreStepRestoreStopped:

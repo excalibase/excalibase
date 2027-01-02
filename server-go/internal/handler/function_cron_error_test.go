@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/lib/pq"
@@ -37,6 +38,18 @@ func TestCronSyncFailureAnswer(t *testing.T) {
 		if strings.Contains(msg, leak) {
 			t.Errorf("message %q leaks %q", msg, leak)
 		}
+	}
+}
+
+// EXC-1653: while the project's database is stopped, trying again cannot help; the answer names what does.
+func TestADeployWhileTheDatabaseIsStoppedNamesTheWayOut(t *testing.T) {
+	stopped := fmt.Errorf("open project db: %w", fmt.Errorf("%w: p1 is PAUSED", projectdb.ErrNotServable))
+	msg, code := cronSyncFailure(stopped)
+	if code != http.StatusConflict || !strings.Contains(msg, "database is not running") || !strings.Contains(msg, "when the project runs") {
+		t.Errorf("%d %q", code, msg)
+	}
+	if strings.Contains(msg, "in a moment") || strings.Contains(msg, "p1") {
+		t.Errorf("%q", msg)
 	}
 }
 

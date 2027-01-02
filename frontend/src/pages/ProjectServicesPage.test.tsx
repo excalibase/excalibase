@@ -34,12 +34,14 @@ interface World {
   // The install does not mount storage, so the control plane answers 404.
   bucketsMissing?: boolean;
   config?: Record<string, unknown>;
+  containers?: unknown[];
 }
 
 function stub(world: World) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     const data = (body: unknown) => Promise.resolve({ data: body });
     if (url === '/config') return data({ deploymentMode: 'cloud', appHosting: true, sites: true, features: {}, ...world.config });
+    if (url === '/projects' && world.containers) return data(world.containers);
     if (url === '/provision/p1') return world.projectError ? Promise.reject(new Error('boom')) : data(world.project ?? project());
     if (url === '/postgres/catalog') return data({ majors: [{ major: '17', available: true }] });
     if (url === '/orgs') return data([{ id: 'org-1', name: 'Acme', role: 'owner' }]);
@@ -212,6 +214,18 @@ describe('ProjectServicesPage', () => {
     expect(notice).toHaveTextContent('2026');
     expect(within(notice).getByRole('link', { name: 'Cancel the deletion in Settings' })).toHaveAttribute('href', '/project/p1/settings');
     expect(screen.queryByRole('link', { name: '+ Add service' })).not.toBeInTheDocument();
+  });
+
+  // EXC-1653
+  test('one database of several that is scheduled for deletion is named, not the project', async () => {
+    const service = (id: string, name: string, status: string) => ({ kind: 'database', id, name, status });
+    stub({ project: leaving, config: { features: { projectcontainers: true, multidatabase: true } },
+      containers: [{ id: 'prj-1', orgId: 'org-1', name: 'Shop', status: 'ACTIVE', namespace: 'n', createdAt: 'x',
+        services: [service('p1', 'ledger', 'PENDING_DELETION'), service('p2', 'main', 'ACTIVE')] }] });
+    renderAt('/project/p1');
+    const notice = await screen.findByTestId('services-deletion-scheduled');
+    await waitFor(() => expect(notice).toHaveTextContent('The database ledger is scheduled for deletion on'));
+    expect(notice).not.toHaveTextContent('This project is scheduled');
   });
 
   test('a direct link to the add dialog on a leaving project says why it stays closed', async () => {

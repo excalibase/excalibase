@@ -133,9 +133,11 @@ function TimingChoice({ now, onChange }: Readonly<TimingChoiceProps>) {
 const nowMessage = (projectId: string): string =>
   `This permanently deletes "${projectId}" now, with no 7-day wait: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`;
 
-// The last database of a project: the project goes with it.
-const lastMessage = (legacy: string): string =>
-  `${legacy} This is the project's last database: the project's apps, files and members go with it.`;
+// The last database of a project, or a project that has none: the project goes with it.
+const lastMessage = (legacy: string, noDatabase: boolean): string =>
+  noDatabase
+    ? `${legacy} The project's apps, files and members go with it.`
+    : `${legacy} This is the project's last database: the project's apps, files and members go with it.`;
 
 // Delete confirmation for a database. With the flag off, or no project known for it, it is the confirmation it
 // always was. With the flag on it waits for the project's databases, read afresh; with two or more it names the
@@ -200,7 +202,7 @@ export function DeleteDatabaseModal({
   const last = found.state === 'ready';
   const holdsMore = last && found.siblings.otherServices > 0;
   const waited = atOnce ? `This permanently deletes "${project.projectId}" now. ${STOPPED_RESTORE_DELETE}` : legacyMessage;
-  const message = holdsMore ? lastMessage(waited) : waited;
+  const message = holdsMore ? lastMessage(waited, project.noDatabase === true) : waited;
   const told = (backups: boolean) => (last ? { lastDatabase: true, confirmDeleteBackups: backups } : { confirmDeleteBackups: backups });
   return (
     // A fresh window per timing: what was typed for one choice does not confirm the other.

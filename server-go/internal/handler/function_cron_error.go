@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/lib/pq"
 )
@@ -30,6 +31,9 @@ func cronSyncFailure(err error) (string, int) {
 	}
 	if errors.Is(err, domain.ErrNoDatabase) {
 		return "scheduled functions need a database, and this project has none", http.StatusConflict
+	}
+	if errors.Is(err, projectdb.ErrNotServable) {
+		return "the project's database is not running, so the function was not deployed; deploy it again when the project runs", http.StatusConflict
 	}
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "55P03" {

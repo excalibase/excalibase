@@ -1473,7 +1473,10 @@ service is expected to keep its last-known-good copy.
 
 Pause stops a project's database without deprovisioning it (data and
 credentials stay; the tenant pays nothing for compute). Resume brings it
-back at its tier size. Both are synchronous HTTP calls.
+back at its tier size. The call waits up to 90 seconds for the end and then
+answers `202` with `PAUSING` or `RESUMING`; the work goes on. Read
+`GET /api/provision/<projectId>` until it says `PAUSED` or `ACTIVE`. With
+`Prefer: respond-async` it answers `202` at once.
 
 ```bash
 # Pause (Admin on the org). Takes a backup first; if the backup fails the
@@ -1482,7 +1485,7 @@ curl -sf -X POST -H "Authorization: Bearer $PAT" \
   "https://<host>/api/provision/<projectId>/pause" | jq
 # -> {"projectId":"proj-…","status":"PAUSED","pauseReason":"manual"}
 
-# Resume. Blocks until the database is reachable again (k8s: up to 5 min).
+# Resume. The database is reachable again once the project says ACTIVE (k8s: up to 5 min).
 curl -sf -X POST -H "Authorization: Bearer $PAT" \
   "https://<host>/api/provision/<projectId>/resume" | jq
 # -> {"projectId":"proj-…","status":"ACTIVE"}
@@ -1492,7 +1495,7 @@ What happens per mode:
 
 | Mode | Pause | Resume |
 |---|---|---|
-| k8s (CNPG) | Sets `cnpg.io/hibernation: "on"` on the Cluster. The operator does a clean shutdown, deletes the pods and keeps the PVCs. `spec.instances` is **not** changed, so nothing about the tier is lost. The call returns as soon as the annotation is set; the database itself stays reachable for up to `spec.smartShutdownTimeout` (180 s) because the project's CDC watcher keeps a replication session open and the operator waits for clients before switching to a fast shutdown — expect ~2–3 min until the pod is gone. | Sets the annotation to `"off"` and polls the Cluster until `status.readyInstances >= 1` and the `cnpg.io/hibernation` condition is cleared (bounded at 5 min, 5 s poll). Measured on a 1-instance cluster: ~13 s from annotation to first successful `pg_isready`; ~25 s end-to-end through `POST /resume`. |
+| k8s (CNPG) | Sets `cnpg.io/hibernation: "on"` on the Cluster. The operator does a clean shutdown, deletes the pods and keeps the PVCs. `spec.instances` is **not** changed, so nothing about the tier is lost. While a client such as an app holds a session, the database stays reachable for up to `spec.smartShutdownTimeout` (15 s); the operator then switches to a fast shutdown. | Sets the annotation to `"off"` and polls the Cluster until `status.readyInstances >= 1` and the `cnpg.io/hibernation` condition is cleared (bounded at 5 min, 5 s poll). Measured on a 1-instance cluster: ~13 s from annotation to first successful `pg_isready`; ~25 s end-to-end through `POST /resume`. |
 | docker | Stops the container. | Starts it and waits for the health check. |
 
 Requires CloudNativePG >= 1.20 (declarative hibernation). The

@@ -3,14 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { useCancelDeletion, useDeprovisionDatabase, useSetDeletionProtection } from '../../../../hooks/useProvisioning';
 import { DeleteScheduledNowModal } from '../../../containers/DeleteDatabaseModal';
-import { useKnownSiblings } from '../../../../api/projectDatabases';
+import { useKnownSiblings, useLeavesAlone } from '../../../../api/projectDatabases';
 import { useOrgAccess } from '../../../../hooks/useOrgAccess';
 import { useAuthStore } from '../../../../stores/auth-store';
 import { projectOperationMessage } from '../../../../hooks/projectFollow';
 import { DELETION_PROTECTED_REASON } from '../../../../utils/deletionProtection';
 import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../../../utils/restoreState';
 import { serverErrorMessage } from '../../../../utils/serverError';
-import { formatInstant } from '../../../../utils/instant';
+import { scheduledForDeletion } from '../../../../utils/deletionNotice';
 import { isMySQLProject, MYSQL_USERS_NOT_KEPT } from '../../../../utils/engine';
 import type { DatabaseInstance } from '../../../../types';
 import { PageSection } from '../ProjectPage';
@@ -110,13 +110,16 @@ function DeleteNowInstead({ project }: { readonly project: DatabaseInstance }) {
 
 function DeletionScheduled({ project, mayDelete }: { readonly project: DatabaseInstance; readonly mayDelete: boolean }) {
   const cancel = useCancelDeletion();
+  const alone = useLeavesAlone(project.projectId);
   return (
     <div data-testid="deletion-scheduled" className="space-y-3">
       <p className={NOTE}>
-        This project is scheduled for deletion on {project.deletionDueAt ? formatInstant(project.deletionDueAt) : 'its due date'}.{' '}
+        {scheduledForDeletion(project.deletionDueAt, alone)}{' '}
         {project.noDatabase === true
           ? 'Its containers are stopped and its files kept until then. An org owner can cancel. Then start the apps that were running with one button.'
-          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
+          : alone
+            ? 'It is stopped and its data kept until then. The project and its other databases stay. An org owner can cancel; then resume the database.'
+            : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
       </p>
       {project.deletionHeldBy ? (
         <output data-testid="deletion-held-by" className="block break-words text-xs text-warn-text">
