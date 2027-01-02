@@ -32,6 +32,7 @@ func twoDatabasesAnswered(f *fakeRoutes) {
 			`{"projectId":"proj-other","databaseName":"`+ledgerName+`","databaseType":"POSTGRESQL"}]`)
 	f.on(http.MethodGet, firstAppsRoute, 200, `[{"id":"web","name":"web","status":"RUNNING","version":3}]`)
 	f.on(http.MethodGet, firstAppsRoute+"web/", 200, boundApp)
+	f.on(http.MethodGet, "/api/projects/"+secondDatabase+"/apps/", 200, `[]`)
 }
 
 // The stored app holds a literal that looks like a password and a reference to the ledger database.
@@ -160,7 +161,7 @@ func multiDatabaseRouteCases() []routeCase {
 		{
 			name: "list_project_databases", tool: "list_project_databases", args: map[string]any{"project_id": testContainer}, features: on,
 			setup:  twoDatabasesAnswered,
-			expect: []string{"GET " + containerRoute + "/services", "GET /api/provision/", "GET " + firstAppsRoute, "GET " + firstAppsRoute + "web/"},
+			expect: []string{"GET " + containerRoute + "/services", "GET /api/provision/", "GET " + firstAppsRoute, "GET " + firstAppsRoute + "web/", "GET /api/projects/" + secondDatabase + "/apps/"},
 		},
 		{
 			name: "get_app_databases", tool: "get_app_databases", args: map[string]any{"project_id": firstDatabase, "app_id": "web"}, features: on,

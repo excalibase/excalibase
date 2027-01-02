@@ -17,6 +17,8 @@ func TestListProjectDatabasesTellsTwoDatabasesOfOneNameApart(t *testing.T) {
 	routes.on(http.MethodGet, firstAppsRoute+"web/", 200, `{"id":"web","name":"web","version":3,"env":[`+
 		`{"name":"LEDGER_URL","kind":"reference","reference":{"sourceKind":"database","sourceName":"`+secondDatabase+`","variable":"DATABASE_URL"}}]}`)
 
+	routes.on(http.MethodGet, "/api/projects/"+secondDatabase+"/apps/", 200, `[]`)
+
 	out := callMultiDatabaseTool(t, routes, "list_project_databases", map[string]any{"project_id": testContainer})
 
 	databases, _ := out["databases"].([]any)

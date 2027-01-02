@@ -1,7 +1,8 @@
 import { useCallback, useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { timedOut, tookTooLong } from '../utils/requestTimeout';
+import { serverErrorStatus } from '../utils/serverError';
 import type { TierType } from '../types';
 import { parseInstant } from '../utils/instant';
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
@@ -560,6 +561,23 @@ export const useApps = (projectId: string, enabled = true) => {
   });
   if (hosting.isLoading || hosting.enabled) return query;
   return { ...query, data: NO_APPS, error: null, isError: false, isLoading: false, isPending: false, isSuccess: true } as typeof query;
+};
+
+// The apps filed under several ids, as one list that is known only when every one of them is.
+export const useAppsOf = (projectIds: readonly string[], enabled = true) => {
+  const hosting = useAppHostingEnabled();
+  const lists = useQueries({
+    queries: projectIds.map((id) => ({ queryKey: appsKey(id), queryFn: () => listApps(id), enabled: enabled && hosting.enabled })),
+  });
+  const off = !hosting.isLoading && !hosting.enabled;
+  // A person may have no right to one of them: that is an answer, not a failure to try again.
+  const refused = lists.map((list) => list.isError && [403, 404].includes(serverErrorStatus(list.error) ?? 0));
+  return {
+    data: off ? NO_APPS : lists.every((list, at) => list.data ?? refused[at]) ? lists.flatMap((list) => list.data ?? []) : undefined,
+    isError: !off && lists.some((list, at) => list.isError && !refused[at]),
+    refused: off ? [] : projectIds.filter((_, at) => refused[at]),
+    refetch: () => { for (const list of lists) if (list.isError) void list.refetch(); },
+  };
 };
 
 export const useApp = (projectId: string, appId: string) =>

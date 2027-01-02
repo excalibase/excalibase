@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -18,6 +19,9 @@ const (
 	referenceKind        = "reference"
 )
 
+// appsNotListed is said of a database that is being restored, or whose apps the caller may not read.
+const appsNotListed = "the apps added from this database's page could not be listed: they may read any database of the project"
+
 type databaseView struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -27,6 +31,7 @@ type databaseView struct {
 	Status        string   `json:"status"`
 	DatabaseState string   `json:"databaseState,omitempty"`
 	Apps          []string `json:"apps"`
+	AppsNote      string   `json:"appsNote,omitempty"`
 }
 
 type appDatabaseBinding struct {
@@ -66,9 +71,22 @@ func listProjectDatabases(ctx context.Context, c *call, in projectArg) (any, err
 		return nil, err
 	}
 	views := databaseViews(services, rows)
-	if len(views) > 0 {
-		// Apps are keyed by the project's first database, the oldest.
-		if err := addAppUsage(ctx, c, views[0].ID, views); err != nil {
+	// An app is filed under the database it was added from; one that is being deleted lists none.
+	// One that is being restored answers nothing, and says so instead of costing the caller the whole list.
+	for i, view := range views {
+		if domain.IsNotServable(view.Status) {
+			if view.Status == string(domain.StatusRestoring) {
+				views[i].AppsNote = appsNotListed
+			}
+			continue
+		}
+		err := addAppUsage(ctx, c, view.ID, views)
+		var refused *RouteError
+		if errors.As(err, &refused) && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
+			views[i].AppsNote = appsNotListed
+			continue
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -106,6 +124,10 @@ func addAppUsage(ctx context.Context, c *call, appsProject string, views []datab
 	if err := c.get(ctx, projectsAPI+appsProject+"/apps/", nil, &apps); err != nil {
 		return err
 	}
+	named := make([]domain.NamedDatabase, len(views))
+	for i, view := range views {
+		named[i] = domain.NamedDatabase{ID: view.ID, DatabaseName: view.DatabaseName}
+	}
 	for _, app := range apps {
 		bindings, err := bindingsOf(ctx, c, appsProject, app.ID)
 		if err != nil {
@@ -113,7 +135,7 @@ func addAppUsage(ctx context.Context, c *call, appsProject string, views []datab
 		}
 		for _, binding := range bindings {
 			for i := range views {
-				if (views[i].BindName == binding.Database || views[i].ID == binding.Database) && !slices.Contains(views[i].Apps, app.Name) {
+				if (views[i].ID == binding.Database || domain.DatabaseReferenceName(named, views[i].ID, appsProject) == binding.Database) && !slices.Contains(views[i].Apps, app.Name) {
 					views[i].Apps = append(views[i].Apps, app.Name)
 				}
 			}

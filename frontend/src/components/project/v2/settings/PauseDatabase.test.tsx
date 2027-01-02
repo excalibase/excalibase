@@ -27,6 +27,7 @@ beforeEach(() => {
   plane.routes['/provision/p1'] = main;
   plane.routes['/provision/p2'] = second;
   plane.routes[APPS] = [];
+  plane.routes['/projects/p2/apps/'] = [];
 });
 
 const ask = async (of = main) => {

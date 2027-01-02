@@ -36,6 +36,7 @@ function install() {
     if (url === '/provision') return Promise.resolve({ data: world.instances ?? [] } as never);
     if (url === '/projects/db-1/apps/' && world.appsCall === 'pending') return new Promise(() => undefined) as never;
     if (url === '/projects/db-1/apps/' && world.appsCall === 'fails') return Promise.reject(new Error('refused'));
+    if (url === '/projects/db-2/apps/') return Promise.resolve({ data: [] } as never);
     if (url === '/projects/db-1/apps/') return Promise.resolve({ data: world.apps ?? [] } as never);
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Org', slug: 'o', ownerId: 'u9', tier: 'FREE', role: world.role }] } as never);
     if (url === '/postgres/catalog' || url.includes('catalog')) return Promise.resolve({ data: { majors: [{ major: '17', available: true, documentDb: false }] } } as never);

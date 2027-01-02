@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from './client';
-import { useApps, type App } from './apps';
+import { useAppsOf, type App } from './apps';
 import {
   containerOfDatabase,
   containersKey,
@@ -39,6 +39,7 @@ export function referenceName(
 }
 
 const DATABASE = 'database';
+const RESTORING = 'RESTORING';
 
 export function databasesOf(
   services: readonly ContainerService[],
@@ -62,35 +63,55 @@ export function databasesOf(
   }));
 }
 
-// The apps whose variables read the database referred to as ref, in the order the project lists them.
-export const appsReading = (apps: readonly App[], ref: string): string[] =>
-  ref === ''
-    ? []
-    : apps
-        .filter((app) =>
-          app.env.some(
-            (variable) =>
-              variable.kind === 'reference' && variable.reference?.sourceName === ref,
-          ),
-        )
-        .map((app) => app.name);
+// Whether an app reads this database, by the rule the server resolves a reference by (AppDatabases.Find): an id, a
+// name only one database has, or a shared name that means the oldest database to that database's own apps. A shared
+// name that says no certain one counts for each database it may mean: none of them is called unused.
+export function readsDatabase(databases: readonly Pick<ProjectDatabase, 'id' | 'databaseName'>[], app: App, id: string): boolean {
+  return app.env.some(({ kind, reference }) => {
+    if (kind !== 'reference' || reference?.sourceKind !== DATABASE || reference.sourceName === '') return false;
+    if (reference.sourceName === id) return true;
+    const named = databases.filter((database) => database.databaseName === reference.sourceName);
+    if (!named.some((database) => database.id === id)) return false;
+    const oldest = databases[0];
+    return named.length === 1 || named[0] !== oldest || oldest.id !== app.projectId || oldest.id === id;
+  });
+}
+
+// The apps whose variables read the database, in the order the project lists them.
+export const appsReading = (databases: readonly ProjectDatabase[], apps: readonly App[], id: string): string[] =>
+  apps.filter((app) => readsDatabase(databases, app, id)).map((app) => app.name);
+
+// Every app of a project. An app is filed under the database whose page it was added from, so each is asked; one that
+// is being deleted lists none. One list that cannot be read makes the whole unread: half a list reads as "no app".
+// A read replica holds no apps, and only the instances tell it from a database.
+export function useProjectApps(services: readonly ContainerService[], instances: { readonly data?: readonly DatabaseInstance[]; readonly isError: boolean }, enabled: boolean) {
+  const databases = services.filter((service) => service.kind === DATABASE && !isLeaving(service.status));
+  const known = databases.length < 2 || instances.data !== undefined;
+  const ids = databases.length < 2 ? databases : databasesOf(databases, instances.data ?? []);
+  // The server answers nothing for a database that is being restored, and a restore that stopped stays so: it is not
+  // asked. unread names the databases whose apps are not in the list, so nobody takes it for the whole.
+  const readable = ids.filter(({ status }) => status !== RESTORING);
+  const apps = useAppsOf(readable.map(({ id }) => id), enabled && known);
+  return {
+    data: known ? apps.data : undefined, isError: apps.isError || (!known && instances.isError),
+    unread: ids.filter(({ id, status }) => status === RESTORING || apps.refused.includes(id)).map(({ name }) => name), refetch: apps.refetch,
+  };
+}
 
 // A container's databases and the apps reading each; empty until the project is known.
 export function useContainerDatabases(container: ProjectContainer | undefined) {
   const instances = useInstances(true);
-  const apps = useApps(
-    container?.services.find((service) => service.kind === DATABASE)?.id ?? '',
-    true,
-  );
+  const apps = useProjectApps(container?.services ?? [], instances, true);
   if (!container)
     return { enabled: false, appsError: false, databases: [] as ProjectDatabase[], appsReading: () => undefined };
+  const databases = databasesOf(container.services, instances.data ?? []);
   return {
     enabled: true,
     // The apps list could not be read (refused, or the project is not serving): the page says so, not "Reading".
-    appsError: apps.isError,
-    databases: databasesOf(container.services, instances.data ?? []),
+    appsError: apps.isError || apps.unread.length > 0,
+    databases,
     // undefined until the project's apps have been read
-    appsReading: (ref: string) => (apps.data ? appsReading(apps.data, ref) : undefined),
+    appsReading: (id: string) => (apps.data ? appsReading(databases, apps.data, id) : undefined),
   };
 }
 
@@ -131,6 +152,8 @@ export interface DatabaseSiblings {
   // the databases that stay: not scheduled for deletion and not being deleted
   readonly others: readonly ProjectDatabase[];
   readonly readers: readonly string[];
+  // databases whose own apps could not be listed: being restored, or not this person's to read
+  readonly unread: readonly string[];
   // services of the project that are not databases: apps and sites
   readonly otherServices: number;
 }
@@ -144,6 +167,7 @@ export function siblingsOf(
   databases: readonly ProjectDatabase[],
   databaseId: string,
   readers: readonly string[],
+  unread: readonly string[] = [],
 ): DatabaseSiblings | undefined {
   const self = databases.find((database) => database.id === databaseId);
   if (!self) return undefined;
@@ -154,6 +178,7 @@ export function siblingsOf(
       (database) => database.id !== databaseId && !isLeaving(database.status),
     ),
     readers,
+    unread,
     otherServices: container.services.filter((service) => service.kind !== DATABASE).length,
   };
 }
@@ -180,27 +205,23 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   const container = list.data ? containerOfDatabase(list.data, databaseId) : undefined;
   // Apps are read only where the server hosts them; where it does not, no app reads the database.
   const hosting = useAppHostingEnabled();
-  // The server lists no apps of a project that is being deleted, so they are read from a database that is not.
-  const appsProject =
-    container?.services.find((service) => service.kind === DATABASE && !isLeaving(service.status))
-      ?.id ?? '';
-  const apps = useApps(appsProject, open && hosting.enabled);
+  const apps = useProjectApps(container?.services ?? [], instances, open && hosting.enabled);
   if (hosting.isLoading) return { state: 'loading' };
   const retry = () => {
     void list.refetch();
     if (instances.isError) void instances.refetch();
-    if (apps.isError) void apps.refetch();
+    if (apps.isError) apps.refetch();
   };
   if (list.isError || instances.isError || apps.isError) return { state: 'error', retry };
   if (!list.data || list.isFetching) return { state: 'loading' };
   if (!container) return { state: 'off' };
   // The delete says which apps read the database and what its name is: both lists must be in.
-  if (!instances.data || (hosting.enabled && appsProject !== '' && !apps.data))
+  if (!instances.data || (hosting.enabled && !apps.data))
     return { state: 'loading' };
   const databases = databasesOf(container.services, instances.data);
   const self = databases.find((database) => database.id === databaseId);
-  const readers = self && apps.data ? appsReading(apps.data, self.ref) : [];
-  const siblings = siblingsOf(container, databases, databaseId, readers);
+  const readers = self && apps.data ? appsReading(databases, apps.data, self.id) : [];
+  const siblings = siblingsOf(container, databases, databaseId, readers, apps.unread);
   return siblings ? { state: 'ready', siblings } : { state: 'off' };
 }
 
@@ -214,6 +235,6 @@ export function useKnownSiblings(databaseId: string): DatabaseSiblings | undefin
     container,
     usage.databases,
     databaseId,
-    self ? (usage.appsReading(self.ref) ?? []) : [],
+    self ? (usage.appsReading(self.id) ?? []) : [],
   );
 }
