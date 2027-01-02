@@ -23,13 +23,18 @@ interface DeleteDatabaseModalProps {
 const names = (databases: readonly { name: string }[]): string =>
   databases.map((database) => database.name).join(', ');
 
+// A database that waits for its own deletion stays for now, and can still be taken back (EXC-1644).
+const waitingToo = (waiting: readonly { name: string }[]): string =>
+  `${names(waiting)}, which ${waiting.length === 1 ? 'waits for its' : 'wait for their'} own deletion and can still be taken back`;
+
 type Timing = 'wait' | 'stopped restore' | 'now';
 
 // One database of several goes: which one, what goes with it, and what stays (EXC-946). Traced against the
 // deletion steps: the database's files, functions, access rules and end users go with it; its backups are kept
 // for 13 days, or all go with it when the wait is ended; the project, its other databases, its apps and its members stay.
 function severalMessage(siblings: DatabaseSiblings, projectId: string, timing: Timing): string {
-  const { self, others, container, readers } = siblings;
+  const { self, others, waiting, container, readers } = siblings;
+  const databases = waiting.length > 0 ? `${names(others)}; ${waitingToo(waiting)}` : names(others);
   const reading =
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
   const unread = siblings.unread.length > 0 ? ` Apps added from the page of ${siblings.unread.join(', ')} could not be listed: they may read it too.` : '';
@@ -42,8 +47,20 @@ function severalMessage(siblings: DatabaseSiblings, projectId: string, timing: T
   return (
     `${lead[timing]} ` +
     `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. ${timing === 'now' ? 'All its backups are deleted too.' : 'Its backups are kept for 13 days.'} ` +
-    `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading}${unread} ` +
+    `What stays: the project ${container.name}, its other databases (${databases}), its apps and its members.${reading}${unread} ` +
     (timing === 'now' ? "This can't be undone." : 'A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.')
+  );
+}
+
+// No other database stays, but one waits for its own deletion and can still be taken back: until it goes too, only this
+// database goes (EXC-1644). The server always deletes the database that holds the project's place for apps last,
+// whether there are apps or not, and refuses it before that.
+function waitingMessage({ self, waiting, container }: DatabaseSiblings, projectId: string): string {
+  return (
+    `This permanently deletes the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now. ` +
+    'What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. All its backups are deleted too. ' +
+    `What stays: ${waitingToo(waiting)}. The project ${container.name}, its apps and its members go only with its last database. ` +
+    `One database of a project is always deleted last: the one its apps and sites run beside, also when there are none. If that is ${self.name}, this is refused, and nothing is deleted, until the deletion of ${names(waiting)} has begun. This can't be undone.`
   );
 }
 
@@ -140,6 +157,44 @@ const lastMessage = (legacy: string, noDatabase: boolean): string =>
     ? `${legacy} The project's apps, files and members go with it.`
     : `${legacy} This is the project's last database: the project's apps, files and members go with it.`;
 
+// The same for a deletion that waits its 7 days.
+const stillWaiting = ({ self, waiting, container }: DatabaseSiblings): string =>
+  `This is the database ${self.name} of the project ${container.name}. ${names(waiting)} ${waiting.length === 1 ? 'waits' : 'wait'} for deletion too and can still be taken back. The project, its apps and its members go only with its last database.`;
+
+interface Wording {
+  readonly title: string;
+  readonly message: string;
+  readonly button: string;
+}
+
+// What the window says when no other database of the project stays: the project goes, or, with one that still waits
+// for its own deletion, only this database.
+function lastWording({ projectId, noDatabase }: DatabaseInstance, siblings: DatabaseSiblings | undefined, now: boolean, waited: string): Wording {
+  if (siblings && siblings.waiting.length > 0) {
+    const title = `Delete database ${siblings.self.name}`;
+    if (now) return { title, message: waitingMessage(siblings, projectId), button: 'Delete now' };
+    return { title, message: `${waited} ${stillWaiting(siblings)}`, button: 'Delete database' };
+  }
+  const title = 'Delete Project';
+  if (now) return { title, message: nowMessage(projectId), button: 'Delete now' };
+  const holdsMore = siblings !== undefined && siblings.otherServices > 0;
+  return { title, message: holdsMore ? lastMessage(waited, noDatabase === true) : waited, button: title };
+}
+
+// The same for a database whose 7 days are already running.
+function scheduledWording(projectId: string, siblings: DatabaseSiblings | undefined): Wording {
+  const button = 'Delete now';
+  if (siblings && siblings.others.length + siblings.waiting.length > 0) {
+    const message = siblings.others.length > 0 ? severalMessage(siblings, projectId, 'now') : waitingMessage(siblings, projectId);
+    return { title: `Delete database ${siblings.self.name} now`, message, button };
+  }
+  return {
+    title: button,
+    message: `This permanently deletes "${projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`,
+    button,
+  };
+}
+
 // Delete confirmation for a database. With the flag off, or no project known for it, it is the confirmation it
 // always was. With the flag on it waits for the project's databases, read afresh; with two or more it names the
 // database that goes and what stays, and asks for that database's name, not the project's.
@@ -201,9 +256,10 @@ export function DeleteDatabaseModal({
     );
   }
   const last = found.state === 'ready';
-  const holdsMore = last && found.siblings.otherServices > 0;
+  const siblings = last ? found.siblings : undefined;
+  const onlyThisOne = siblings !== undefined && siblings.waiting.length > 0;
   const waited = atOnce ? `This permanently deletes "${project.projectId}" now. ${STOPPED_RESTORE_DELETE}` : legacyMessage;
-  const message = holdsMore ? lastMessage(waited, project.noDatabase === true) : waited;
+  const words = lastWording(project, siblings, deleteNow, waited);
   const told = (backups: boolean) => (last ? { lastDatabase: true, confirmDeleteBackups: backups } : { confirmDeleteBackups: backups });
   return (
     // A fresh window per timing: what was typed for one choice does not confirm the other.
@@ -212,16 +268,16 @@ export function DeleteDatabaseModal({
       open={open}
       onClose={onClose}
       onConfirm={() => onConfirm(deleteNow ? { ...told(true), deleteNow: true } : { ...told(deleteBackups), ...chosen })}
-      title="Delete Project"
-      message={deleteNow ? nowMessage(project.projectId) : message}
+      title={words.title}
+      message={words.message}
       confirmText={project.projectId}
-      confirmLabel={deleteNow ? 'Delete now' : 'Delete Project'}
+      confirmLabel={words.button}
       destructive
       loading={loading}
     >
       <div className="space-y-3">
         {!atOnce && <TimingChoice now={deleteNow} onChange={setDeleteNow} />}
-        <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} mysql={isMySQLProject(project)} locked={deleteNow} />
+        <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={deleteNow && onlyThisOne} mysql={isMySQLProject(project)} locked={deleteNow} />
         {lastBackup}
       </div>
     </ConfirmModal>
@@ -244,18 +300,17 @@ export function DeleteScheduledNowModal({ open, project, onClose, onConfirm, loa
   if (found.state === 'loading' || found.state === 'error') {
     return <Unknown open={open} onClose={onClose} failed={found.state === 'error'} retry={found.state === 'error' ? found.retry : undefined} />;
   }
-  const several = found.state === 'ready' && found.siblings.others.length > 0 ? found.siblings : undefined;
+  const siblings = found.state === 'ready' ? found.siblings : undefined;
+  const words = scheduledWording(project.projectId, siblings);
   return (
     <ConfirmModal
       open={open}
       onClose={onClose}
-      onConfirm={() => onConfirm(found.state === 'ready' ? { lastDatabase: !several } : {})}
-      title={several ? `Delete database ${several.self.name} now` : "Delete now"}
-      message={several
-        ? severalMessage(several, project.projectId, 'now')
-        : `This permanently deletes "${project.projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and all its backups are deleted too. This can't be undone.`}
+      onConfirm={() => onConfirm(siblings ? { lastDatabase: siblings.others.length === 0 } : {})}
+      title={words.title}
+      message={words.message}
       confirmText={project.projectId}
-      confirmLabel="Delete now"
+      confirmLabel={words.button}
       destructive
       loading={loading}
     />

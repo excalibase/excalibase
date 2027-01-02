@@ -12,6 +12,7 @@ import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
 import type { DatabaseInstance } from '../types';
 import { databaseLabel } from '../components/containers/databaseLabel';
+import type { LeavesAlone } from '../utils/deletionNotice';
 import { isMySQLProject } from '../utils/engine';
 
 // A database of a project, with the name apps bind to it by (EXC-946).
@@ -176,6 +177,8 @@ export interface DatabaseSiblings {
   readonly self: ProjectDatabase;
   // the databases that stay: not scheduled for deletion and not being deleted
   readonly others: readonly ProjectDatabase[];
+  // scheduled for deletion too, and not started: each can still be taken back
+  readonly waiting: readonly ProjectDatabase[];
   readonly readers: readonly string[];
   // databases whose own apps could not be listed: being restored, or not this person's to read
   readonly unread: readonly string[];
@@ -202,6 +205,7 @@ export function siblingsOf(
     others: databases.filter(
       (database) => database.id !== databaseId && !isLeaving(database.status),
     ),
+    waiting: databases.filter((database) => database.id !== databaseId && database.status === 'PENDING_DELETION'),
     readers,
     unread,
     otherServices: container.services.filter((service) => service.kind !== DATABASE).length,
@@ -250,10 +254,12 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   return siblings ? { state: 'ready', siblings } : { state: 'off' };
 }
 
-// The name of a database whose project stays when it goes; undefined where the whole project goes, or nothing is known.
-export function useLeavesAlone(databaseId: string): string | undefined {
+// A database whose project does not go with it, for the words in utils/deletionNotice.ts; undefined where the whole
+// project goes, or nothing is known.
+export function useLeavesAlone(databaseId: string): LeavesAlone | undefined {
   const siblings = useKnownSiblings(databaseId);
-  return siblings && siblings.others.length > 0 ? siblings.self.name : undefined;
+  if (!siblings || siblings.others.length + siblings.waiting.length === 0) return undefined;
+  return { name: siblings.self.name, othersStay: siblings.others.length > 0 };
 }
 
 // The same, read from the list as it stands, for a label that is only shown: none while the list is loading.
