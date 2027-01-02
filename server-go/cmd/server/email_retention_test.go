@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,10 @@ func (f *fakeRetentionWork) PurgeStaleEmailVerifications(context.Context, time.T
 	return f.links, nil
 }
 
+func (f *fakeRetentionWork) FirstDeletedAccountDue(context.Context, time.Time) (time.Time, bool, error) {
+	return time.Time{}, false, f.err
+}
+
 type countNotifier struct{ raised, resolved int }
 
 func (n *countNotifier) Notify(_ context.Context, change service.AlertChange) {
@@ -63,7 +68,7 @@ var retentionClock = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 func newPass(work *fakeRetentionWork, keyed bool) (emailRetentionPass, *countNotifier, *service.AlertingService) {
 	alerts := service.NewAlertingService("")
 	notifier := &countNotifier{}
-	return emailRetentionPass{work: work, keyed: keyed, alerts: emailRetentionAlerts{alerts: alerts, notifier: notifier}, now: func() time.Time { return retentionClock }}, notifier, alerts
+	return emailRetentionPass{work: work, keyed: keyed, alerts: emailRetentionAlerts{alerts: alerts, notifier: notifier}, now: func() time.Time { return retentionClock }, refuse: mayRemoveNow}, notifier, alerts
 }
 
 func TestWithoutAKeyTheSweepDoesNothingButSaysSoEveryTickAndAlertsOnce(t *testing.T) {
@@ -137,5 +142,82 @@ func TestAFailedSweepIsLoggedAndNeverSkipsTheRest(t *testing.T) {
 	pass.run(context.Background())
 	if !strings.Contains(buf.String(), "database error 23505") || !strings.Contains(buf.String(), "staleMailedLinks=1") {
 		t.Fatalf("log: %s", buf.String())
+	}
+}
+
+// accountsAsked are deleted accounts by the day their deletion was asked, the oldest first.
+type accountsAsked struct {
+	fakeRetentionWork
+	mu    sync.Mutex // a pass in the background and the test use it at once
+	asked []time.Time
+	links int
+}
+
+// seen answers how many addresses are left and how often the old links were looked at.
+func (a *accountsAsked) seen() (left, links int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.asked), a.links
+}
+
+func (a *accountsAsked) FirstDeletedAccountDue(_ context.Context, cutoff time.Time) (time.Time, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.asked) == 0 || a.asked[0].After(cutoff) {
+		return time.Time{}, false, nil
+	}
+	return a.asked[0], true, nil
+}
+
+func (a *accountsAsked) SweepDeletedAccountEmails(_ context.Context, cutoff time.Time, limit int) (report pgstore.EmailRetentionReport, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for len(a.asked) > 0 && !a.asked[0].After(cutoff) && report.Accounts < limit {
+		a.asked = a.asked[1:]
+		report.Accounts++
+	}
+	return report, nil
+}
+
+func (a *accountsAsked) PurgeStaleEmailVerifications(context.Context, time.Time, int) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.links++
+	return 0, nil
+}
+
+// While nothing may be removed, no address is changed. Staff are told once, as soon as an address is due, and by when it has to
+// be done. The first pass that may go on does every address that waited, and no day is counted anew.
+func TestAddressesWaitForTheStaffsYesAndAreThenAllDone(t *testing.T) {
+	captureRetentionLog(t)
+	due := retentionClock.Add(3 * time.Hour)
+	work := &accountsAsked{}
+	for i := range emailRetentionBatch + 20 { // the last five are not due yet when the staff say yes
+		at := due
+		if i >= emailRetentionBatch+15 {
+			at = due.AddDate(0, 0, 1)
+		}
+		work.asked = append(work.asked, at.Add(-accountdelete.HashAddressAfter))
+	}
+	pass, notifier, alerts := newPass(&fakeRetentionWork{}, true)
+	refused, hour := errors.New("staff have to look first"), 0
+	pass.work, pass.now = work, func() time.Time { return retentionClock.Add(time.Duration(hour) * time.Hour) }
+	pass.refuse = func(context.Context) error { return refused }
+	for ; hour < 20; hour++ {
+		pass.run(t.Context())
+		if told := min(1, hour/3); notifier.raised != told || len(alerts.GetActiveAlerts()) != told {
+			t.Fatalf("hour %d: told %d times, %d open, want %d", hour, notifier.raised, len(alerts.GetActiveAlerts()), told)
+		}
+	}
+	if open := alerts.GetActiveAlerts(); !strings.Contains(open[0].Message, "by "+due.Format(time.RFC3339)) {
+		t.Errorf("staff read no time by which it has to be done: %s", open[0].Message)
+	}
+	if left, links := work.seen(); left != emailRetentionBatch+20 || links != hour {
+		t.Errorf("%d addresses left, the old links were looked at %d times in %d hours", left, links, hour)
+	}
+	refused = nil
+	pass.run(t.Context())
+	if left, _ := work.seen(); left != 5 || notifier.resolved != 1 || len(alerts.GetActiveAlerts()) != 0 {
+		t.Errorf("after the yes %d addresses are left, want the 5 that are not due; over was told %d times", left, notifier.resolved)
 	}
 }

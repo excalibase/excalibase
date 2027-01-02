@@ -48,7 +48,7 @@ var ledPasses = map[string]struct {
 	"diskGuardLockID":              {why: "sets a full database read-only"},
 	"documentDBGatewayWatchLockID": {why: "starts a gateway again"},
 	"documentRecordSyncLockID":     {why: "writes our record of an engine from what runs"},
-	"emailRetentionLockID":         {why: "follows a fixed period"},
+	"emailRetentionLockID":         {asks: "email_retention.go sweepAccounts"},
 	"freeLimitsSweepLockID":        {why: "writes limits of running apps"},
 	"functionCronLockID":           {why: "calls functions"},
 	"hostLogsLockID":               {why: "ships logs"},
@@ -129,7 +129,7 @@ func asksTheGate(t *testing.T, file, function string) (asks bool) {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == function {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
-				asks = asks || ok && slices.Contains([]string{"mayRemove", "unlessOlder"}, calledName(call))
+				asks = asks || ok && slices.Contains([]string{"mayRemove", "unlessOlder", "refuse"}, calledName(call))
 				return true
 			})
 		}

@@ -778,7 +778,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchFillingCopies(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchNoRoom(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
-	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
+	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender, provSvc.RefuseRemoving)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 

@@ -295,3 +295,31 @@ func TestASweepThatGivesUpOnALockedAccountChangesNothing(t *testing.T) {
 		t.Fatalf("the next pass: %+v, %v", report, err)
 	}
 }
+
+// The one that has been due longest is named, gone or still pending; one that is done or not due yet is not.
+func TestTheAddressDueFirstIsNamed(t *testing.T) {
+	store, _ := retentionStore(t)
+	first := func() (time.Time, bool) {
+		t.Helper()
+		at, found, err := store.FirstDeletedAccountDue(t.Context(), retentionNow.AddDate(0, 0, -hashAfterDays))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at, found
+	}
+	stuckAccount(t, store, "young", 8)
+	if at, found := first(); found {
+		t.Errorf("nothing is due, and it names %v", at)
+	}
+	goneAccount(t, store, "gone", "gone@gone.example.com", 10)
+	stuckAccount(t, store, "stuck", 12)
+	if at, found := first(); !found || !at.Equal(retentionNow.AddDate(0, 0, -12)) {
+		t.Errorf("named %v, %v", at, found)
+	}
+	if _, err := stuckSweep(t.Context(), store); err != nil {
+		t.Fatal(err)
+	}
+	if at, found := first(); found {
+		t.Errorf("all are done, and it names %v", at)
+	}
+}
