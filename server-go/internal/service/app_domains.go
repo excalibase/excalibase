@@ -108,7 +108,11 @@ func (s *AppDomainService) Add(ctx context.Context, projectID, appID, hostname s
 	if err := s.domains.Add(domain, s.domainLimit(ctx, projectID)); err != nil {
 		return nil, err
 	}
-	return s.view(app, domain)
+	target, err := s.targetShown(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	return domainView(domain, target), nil
 }
 
 // domainLimit is how many domains a new one may join: the plan's number, never more than the fixed per-app cap.
@@ -119,7 +123,7 @@ func (s *AppDomainService) domainLimit(ctx context.Context, projectID string) in
 	return apphost.MaxDomainsPerApp
 }
 
-func (s *AppDomainService) List(projectID, appID string) ([]*DomainView, error) {
+func (s *AppDomainService) List(ctx context.Context, projectID, appID string) ([]*DomainView, error) {
 	app, err := s.leases.lookupApp(projectID, appID)
 	if err != nil {
 		return nil, err
@@ -128,25 +132,30 @@ func (s *AppDomainService) List(projectID, appID string) ([]*DomainView, error) 
 	if err != nil {
 		return nil, err
 	}
+	target, err := s.targetShown(ctx, app)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]*DomainView, 0, len(domains))
 	for _, domain := range domains {
-		view, err := s.view(app, domain)
-		if err != nil {
-			return nil, err
-		}
-		views = append(views, view)
+		views = append(views, domainView(domain, target))
 	}
 	return views, nil
 }
 
+// view shows a domain of an app that lookup read under the name it is served by.
 func (s *AppDomainService) view(app *apphost.App, domain *apphost.Domain) (*DomainView, error) {
 	target, err := s.route.Hostname(app.Name, app.ProjectID)
 	if err != nil {
 		return nil, err
 	}
+	return domainView(domain, target), nil
+}
+
+func domainView(domain *apphost.Domain, target string) *DomainView {
 	view := &DomainView{Domain: *domain, CNAMETarget: target}
 	view.FailureReason = shownReason(view.FailureReason, view.Status, target)
-	return view, nil
+	return view
 }
 
 // Verify routes the domain once its CNAME names the app's own hostname. A
@@ -157,7 +166,7 @@ func (s *AppDomainService) Verify(ctx context.Context, projectID, appID, id stri
 		return nil, err
 	}
 	defer release()
-	app, domain, err := s.lookup(projectID, appID, id)
+	app, domain, err := s.lookup(ctx, projectID, appID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -210,11 +219,19 @@ func (s *AppDomainService) proveOwnership(ctx context.Context, app *apphost.App,
 	if err != nil {
 		return fmt.Errorf("look up the CNAME of %s: %w", domain.Hostname, err)
 	}
-	if got == target {
-		return nil
+	named, err := s.cnameNames(ctx, app, got, target)
+	if err != nil {
+		return err
 	}
-	reason := fmt.Sprintf("%s has no CNAME; add one pointing at %s", domain.Hostname, target)
-	if got != "" {
+	var reason string
+	switch {
+	case named == namesThisApp:
+		return nil
+	case named == namesOtherApp:
+		reason = addressInUseReason(target)
+	case got == "":
+		reason = fmt.Sprintf("%s has no CNAME; add one pointing at %s", domain.Hostname, target)
+	default:
 		reason = fmt.Sprintf("%s has a CNAME to %s, not %s", domain.Hostname, got, target)
 	}
 	if err := s.domains.SetStatus(domain.ID, apphost.DomainPending, reason, 0, s.now()); err != nil {
@@ -229,7 +246,7 @@ func (s *AppDomainService) Remove(ctx context.Context, projectID, appID, id stri
 		return err
 	}
 	defer release()
-	app, _, err := s.lookup(projectID, appID, id)
+	app, _, err := s.lookup(ctx, projectID, appID, id)
 	if err != nil {
 		return err
 	}
@@ -242,7 +259,8 @@ func (s *AppDomainService) Remove(ctx context.Context, projectID, appID, id stri
 	return s.SyncApp(ctx, "", app)
 }
 
-func (s *AppDomainService) lookup(projectID, appID, id string) (*apphost.App, *apphost.Domain, error) {
+// lookup is the domain, and its app under the name it is served by.
+func (s *AppDomainService) lookup(ctx context.Context, projectID, appID, id string) (*apphost.App, *apphost.Domain, error) {
 	app, err := s.leases.lookupApp(projectID, appID)
 	if err != nil {
 		return nil, nil, err
@@ -253,6 +271,9 @@ func (s *AppDomainService) lookup(projectID, appID, id string) (*apphost.App, *a
 	}
 	if domain == nil {
 		return nil, nil, apphost.ErrDomainNotFound
+	}
+	if app, err = s.asServed(ctx, app); err != nil {
+		return nil, nil, err
 	}
 	return app, domain, nil
 }
@@ -373,6 +394,9 @@ func (s *AppDomainService) sweepOne(ctx context.Context, domain *apphost.Domain)
 	if err != nil {
 		return err
 	}
+	if app, err = s.asServed(ctx, app); err != nil {
+		return err
+	}
 	inst, err := s.instances.FindByProjectID(domain.ProjectID)
 	if err != nil || inst == nil {
 		return fmt.Errorf(lookUpNamespaceFormat, errors.Join(err, errNoAppNamespace))
@@ -392,11 +416,20 @@ func (s *AppDomainService) recheck(ctx context.Context, namespace string, app *a
 		return false, err
 	}
 	got, lookupErr := s.dns.CNAME(ctx, domain.Hostname)
-	if lookupErr == nil && got == target {
+	named := namesNoApp
+	if lookupErr == nil {
+		if named, err = s.cnameNames(ctx, app, got, target); err != nil {
+			return false, err // nothing is known against the domain: no failure is counted
+		}
+	}
+	if named == namesThisApp {
 		domain.ConsecutiveFailures = 0
 		return false, s.domains.SetStatus(domain.ID, domain.Status, domain.FailureReason, 0, s.now())
 	}
 	reason := fmt.Sprintf("the CNAME of %s points at %q, not %s", domain.Hostname, got, target)
+	if named == namesOtherApp {
+		reason = addressInUseReason(target)
+	}
 	if lookupErr != nil {
 		log.Printf("custom domain %q: look up the CNAME: %q", domain.Hostname, lookupErr.Error())
 		reason = lookupFailedReason(domain.Hostname)
