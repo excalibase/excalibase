@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -247,7 +248,7 @@ func TestPauseService_Resume_RefusedWhenNoPodSlotsAreFree(t *testing.T) {
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 109)}) // the Free plan needs 2
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 109)}, nil) // the Free plan needs 2
 
 	if err := svc.Resume(context.Background(), "p1"); !errors.Is(err, ErrNoPodSlots) {
 		t.Fatalf("err = %v, want ErrNoPodSlots", err)
@@ -259,7 +260,7 @@ func TestPauseService_Resume_RefusedWhenNoPodSlotsAreFree(t *testing.T) {
 		t.Errorf("status = %s, want PAUSED kept", got.Status)
 	}
 
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 108)})
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 108)}, nil)
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("Resume with room: %v", err)
 	}
@@ -272,7 +273,7 @@ func TestPauseService_Resume_RetryOfAStuckResumeIsNotCheckedForSlots(t *testing.
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusResuming),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 110)})
+	svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, 110)}, nil)
 
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("retry of a stuck resume refused: %v", err)
@@ -289,13 +290,35 @@ func TestPauseService_Resume_ProceedsWhenPodSlotsCannotBeRead(t *testing.T) {
 		ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 		DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
 	})
-	svc.SetPodSlots(&fakePodSource{err: errors.New("api down")})
+	svc.SetPodSlots(&fakePodSource{err: errors.New("api down")}, nil)
 
 	if err := svc.Resume(context.Background(), "p1"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	if pauser.resumeCalls != 1 {
 		t.Errorf("resumeCalls = %d, want 1", pauser.resumeCalls)
+	}
+}
+
+type unlistedStore struct{ storage.InstanceStore }
+
+func (unlistedStore) FindAll() ([]*domain.DatabaseInstance, error) { return nil, errors.New("down") }
+
+// The other resumes cannot be listed: the resume still counts its own pods, and goes on when they fit.
+func TestAResumeGoesOnWhenTheOtherResumesCannotBeListed(t *testing.T) {
+	for free, want := range map[int64]error{10: nil, 1: ErrNoPodSlots} {
+		_, store, pauser, _ := setupPauseTest(t)
+		store.Create(&domain.DatabaseInstance{
+			ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
+			DeploymentMode: domain.ModeK8s, Tier: domain.Free, Namespace: "o-p1",
+		})
+		svc := NewPauseService(PauseServiceConfig{Instances: unlistedStore{store},
+			Pausers: map[domain.DeploymentMode]provisioner.Pauser{domain.ModeK8s: pauser}})
+		svc.SetPodSlots(&fakePodSource{capacity: k8s.ClusterCapacity{AllocatablePods: free}}, nil)
+
+		if err := svc.Resume(context.Background(), "p1"); !errors.Is(err, want) {
+			t.Errorf("%d free: Resume = %v, want %v", free, err, want)
+		}
 	}
 }
 
@@ -311,7 +334,7 @@ func TestPauseService_Resume_NeedsSlotsForTheCopiesTheDatabaseRuns(t *testing.T)
 			ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
 			DeploymentMode: domain.ModeK8s, Tier: domain.Standard, Namespace: "o-p1", Copies: &c.copies,
 		})
-		svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, int64(110-c.free))})
+		svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, int64(110-c.free))}, nil)
 		err := svc.Resume(context.Background(), "p1")
 		if c.refuse != errors.Is(err, ErrNoPodSlots) {
 			t.Errorf("%d copies with %d slots free: err = %v, refuse = %v", c.copies, c.free, err, c.refuse)

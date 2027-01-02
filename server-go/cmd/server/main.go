@@ -321,7 +321,7 @@ func runServer(cfg config.AppConfig) {
 		})
 		// A paused project's database is down while it stays paused; its pool must not keep connections open against it.
 		if k8sClient != nil {
-			pauseSvc.SetPodSlots(k8sClient)
+			pauseSvc.SetPodSlots(k8sClient, roomLockOf(sqlStore))
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)
@@ -338,7 +338,7 @@ func runServer(cfg config.AppConfig) {
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
-	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
+	defer releaseAll(startInterruptedWork(store, provSvc, pauseSvc, deps.adminHandler.FinishOrgDeletes), startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator))()
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
 	defer stopStorageReap()
 
@@ -926,7 +926,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminConsole.SetNotices(notices)
 	replicaHandler, containerProjects := wireProjectMarks(provHandler, adminHandler, adminConsole, handler.NewReplicaHandler(a.provSvc, sqlStore), buildContainerProjects(sqlStore, a.provSvc), pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs, alertSvc)
 	// Revoking an org suspends its owner through the same operation the console uses.
-	adminHandler.SetOwnerSuspender(suspensions)
+	wireOrgRevoke(adminHandler, suspensions, sqlStore)
 	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
 		adminHandler.SetContainerTeardown(teardown, stuckServiceRemover{apps: appDeploySvc, sites: sitesSvc})
 	}

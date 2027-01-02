@@ -17,10 +17,10 @@ import (
 // fileRuntimeLogin files the login a project's apps run with, as every project has since EXC-765, and the
 // watcher's, which registration files too and the harness leaves out.
 func (h *rotationHarness) fileRuntimeLogin() {
-	h.vault.data[vaultCredentialPath(rotProject, roleWatcher)] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleWatcher, "password": testutil.FixturePassword(roleWatcher)}
-	h.vault.data[vaultCredentialPath(rotProject, roleRuntime)] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleRuntime, "password": testutil.FixturePassword(roleRuntime)}
+	h.vault.file(vaultCredentialPath(rotProject, roleWatcher), map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleWatcher, "password": testutil.FixturePassword(roleWatcher)})
+	h.vault.file(vaultCredentialPath(rotProject, roleRuntime), map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleRuntime, "password": testutil.FixturePassword(roleRuntime)})
 }
 
 const rotSchedulerCurrent = "projects/rot-db/credentials/excalibase_scheduler"
@@ -91,7 +91,7 @@ func TestReconcileProjectRoles_BringsAnOlderProjectUpToDate(t *testing.T) {
 			t.Errorf("reconcile SQL lacks %q", part)
 		}
 	}
-	record := h.vault.data[rotSchedulerCurrent]
+	record := h.vault.at(rotSchedulerCurrent)
 	if record["username"] != roleScheduler || record["password"] == "" || record["database"] != "app" {
 		t.Fatalf("scheduler record = %v", record)
 	}
@@ -109,7 +109,7 @@ func TestReconcileProjectRoles_LeavesAReconciledProjectAlone(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
 	h.svc.ReconcileProjectRoles(context.Background())
-	filed := h.vault.data[rotSchedulerCurrent]["password"]
+	filed := h.vault.at(rotSchedulerCurrent)["password"]
 	hba := h.clusterHBA(t)
 	execsAfterFirst := len(h.kube.ExecCommands)
 
@@ -120,7 +120,7 @@ func TestReconcileProjectRoles_LeavesAReconciledProjectAlone(t *testing.T) {
 	if len(h.kube.ExecCommands) != execsAfterFirst+1 || !strings.Contains(h.kube.ExecCommands[execsAfterFirst], probeAuthTag) {
 		t.Fatalf("a second pass ran more than one probe: %d commands", len(h.kube.ExecCommands)-execsAfterFirst)
 	}
-	if got := h.vault.data[rotSchedulerCurrent]["password"]; got != filed {
+	if got := h.vault.at(rotSchedulerCurrent)["password"]; got != filed {
 		t.Fatal("a second pass minted a new scheduler password")
 	}
 	if !slices.Equal(h.clusterHBA(t), hba) {
@@ -134,9 +134,9 @@ func TestReconcileProjectRoles_LeavesAReconciledProjectAlone(t *testing.T) {
 func TestReconcileProjectRoles_RevokesAuthFromAProjectWhoseAppRoleStillReadsIt(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{
+	h.vault.file(rotSchedulerCurrent, map[string]string{
 		"host": "h.local", "port": "5432", "database": "app", "username": roleScheduler, "password": "Filed-1",
-	}
+	})
 	h.fileRuntimeLogin()
 	h.kube.ExecAnswer = authProbeAnswers("t", "t", "f")
 
@@ -151,7 +151,7 @@ func TestReconcileProjectRoles_RevokesAuthFromAProjectWhoseAppRoleStillReadsIt(t
 	if len(h.kube.ExecStdin) != 1 || !strings.Contains(h.kube.ExecStdin[0], `REVOKE ALL ON SCHEMA auth FROM "excalibase_app", PUBLIC`) {
 		t.Fatal("the registration SQL that ran does not revoke auth")
 	}
-	if got := h.vault.data[rotSchedulerCurrent]["password"]; got != "Filed-1" {
+	if got := h.vault.at(rotSchedulerCurrent)["password"]; got != "Filed-1" {
 		t.Fatalf("the filed scheduler password changed to %q", got)
 	}
 }
@@ -161,7 +161,7 @@ func TestReconcileProjectRoles_RevokesAuthFromAProjectWhoseAppRoleStillReadsIt(t
 func TestReconcileProjectRoles_ReportsAuthAccessTheSQLDidNotRemove(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	h.kube.ExecAnswer = authProbeAnswers("t", "t", "t")
 
@@ -196,7 +196,7 @@ func authProbeAnswers(answers ...string) func(cmd []string) (string, error) {
 // A probe whose answer cannot be read is a failure, never a guess either way.
 func TestReconcileProjectRoles_ReportsAnUnreadableAuthProbe(t *testing.T) {
 	h := newRotationHarness(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	h.kube.ExecOutput[rotPod] = "psql: something else"
 
@@ -217,7 +217,7 @@ func TestReconcileProjectRoles_RetriesAfterAFailedPass(t *testing.T) {
 	if report := h.svc.ReconcileProjectRoles(context.Background()); len(report.Failed) != 1 {
 		t.Fatalf("report = %+v", report)
 	}
-	if _, filed := h.vault.data[rotSchedulerCurrent]; filed {
+	if _, filed := h.vault.filed(rotSchedulerCurrent); filed {
 		t.Fatal("the scheduler login was filed although pg_hba never admitted it")
 	}
 	h.kube.UpdateCRDError = nil
@@ -272,7 +272,7 @@ func TestReconcileProjectRoles_ReportsAFailedExec(t *testing.T) {
 	if report.Reconciled != 0 || len(report.Failed) != 1 {
 		t.Fatalf("report = %+v", report)
 	}
-	if _, filed := h.vault.data[rotSchedulerCurrent]; filed {
+	if _, filed := h.vault.filed(rotSchedulerCurrent); filed {
 		t.Fatal("a scheduler credential was filed for a role the database never got")
 	}
 }
@@ -334,7 +334,7 @@ func TestReconcileProjectRoles_SingleHostFilesAPasswordLogin(t *testing.T) {
 	if !strings.Contains(strings.Join(docker.execs[1], " "), "server_version_num") {
 		t.Fatalf("second container exec is not the version probe: %v", docker.execs[1])
 	}
-	record := h.vault.data[rotSchedulerCurrent]
+	record := h.vault.at(rotSchedulerCurrent)
 	if record["username"] != roleScheduler || record["password"] == "" {
 		t.Fatalf("scheduler record = %v", record)
 	}
@@ -348,7 +348,7 @@ func TestReconcileProjectRoles_SingleHostFilesAPasswordLogin(t *testing.T) {
 func TestReconcileProjectRoles_ReportsAFailedFiling(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.putErr = errors.New("vault refused")
+	h.vault.failPuts(errors.New("vault refused"))
 	report := h.svc.ReconcileProjectRoles(context.Background())
 	if report.Reconciled != 0 || len(report.Failed) != 1 || !strings.Contains(report.Failed[0].Error(), "credential: vault refused") {
 		t.Fatalf("report = %+v", report)
@@ -364,7 +364,7 @@ func TestReconcileProjectRoles_ReportsACertLoginUpdateFailure(t *testing.T) {
 	if report.Reconciled != 0 || len(report.Failed) != 1 {
 		t.Fatalf("report = %+v", report)
 	}
-	if _, filed := h.vault.data[rotSchedulerCurrent]; filed {
+	if _, filed := h.vault.filed(rotSchedulerCurrent); filed {
 		t.Fatal("the scheduler login was filed although its pg_hba line never landed")
 	}
 }
@@ -373,7 +373,7 @@ func TestReconcileProjectRoles_ReportsACertLoginUpdateFailure(t *testing.T) {
 func TestReconcileProjectRoles_RegeneratesAnEmptyFiledPassword(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotAppCurrent]["password"] = ""
+	h.vault.setField(rotAppCurrent, "password", "")
 	if report := h.svc.ReconcileProjectRoles(context.Background()); report.Reconciled != 1 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -387,7 +387,7 @@ func TestReconcileProjectRoles_RegeneratesAnEmptyFiledPassword(t *testing.T) {
 func TestReconcileProjectRoles_RaisesAnAlertForASchemaLeftForAnOperatorAndResolvesIt(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	alerts := NewAlertingService(t.TempDir())
 	h.svc.SetSchemaAlerts(alerts)
@@ -468,7 +468,7 @@ func TestRegistrationScripts_CommitWhatCannotRefuseBeforeWhatCan(t *testing.T) {
 func TestReconcileProjectRoles_ASchemaStillUncleanAfterTheScriptsIsAlerted(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	alerts := NewAlertingService(t.TempDir())
 	h.svc.SetSchemaAlerts(alerts)
@@ -496,7 +496,7 @@ func TestReconcileProjectRoles_ARepairCutOffByATimeoutIsAlerted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRotationHarness(t)
 			h.seedPreSchedulerCluster(t)
-			h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+			h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 			h.fileRuntimeLogin()
 			alerts := NewAlertingService(t.TempDir())
 			h.svc.SetSchemaAlerts(alerts)
@@ -536,7 +536,7 @@ func TestReconcileProjectRoles_AnyRepairScriptFailureIsAlerted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRotationHarness(t)
 			h.seedPreSchedulerCluster(t)
-			h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+			h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 			h.fileRuntimeLogin()
 			alerts := NewAlertingService(t.TempDir())
 			h.svc.SetSchemaAlerts(alerts)
@@ -600,7 +600,7 @@ func TestReconcileProjectRoles_AFailedRunAlertsWhileDriftRemains(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRotationHarness(t)
 			h.seedPreSchedulerCluster(t)
-			h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+			h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 			h.fileRuntimeLogin()
 			alerts := NewAlertingService(t.TempDir())
 			h.svc.SetSchemaAlerts(alerts)
@@ -621,7 +621,7 @@ func TestReconcileProjectRoles_AFailedRunAlertsWhileDriftRemains(t *testing.T) {
 func TestReconcileProjectRoles_ASquattedPlatformRoleIsAlertedByName(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	alerts := NewAlertingService(t.TempDir())
 	h.svc.SetSchemaAlerts(alerts)
@@ -644,7 +644,7 @@ func TestReconcileProjectRoles_ASquattedPlatformRoleIsAlertedByName(t *testing.T
 func TestReconcileProjectRoles_AFailedRunWhoseProbeFailsIsAlerted(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"username": roleScheduler, "password": "Filed-1"}
+	h.vault.file(rotSchedulerCurrent, map[string]string{"username": roleScheduler, "password": "Filed-1"})
 	h.fileRuntimeLogin()
 	alerts := NewAlertingService(t.TempDir())
 	h.svc.SetSchemaAlerts(alerts)

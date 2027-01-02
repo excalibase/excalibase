@@ -26,11 +26,7 @@ func primaryReports(mock *k8s.MockClient, enabled string, waitFor, clients int) 
 }
 
 func vaultSnapshot(v *fakeVault) map[string]map[string]string {
-	snapshot := make(map[string]map[string]string, len(v.data))
-	for path, record := range v.data {
-		snapshot[path] = maps.Clone(record)
-	}
-	return snapshot
+	return v.all()
 }
 
 func sameVault(a, b map[string]map[string]string) bool {
@@ -186,7 +182,7 @@ func TestAResetThatMeetsAStalledStatementIsFinishedByTheNextOne(t *testing.T) {
 		t.Fatalf("the recorded password changed before anything was proved")
 	}
 	for _, role := range []string{roleApp, roleScheduler, roleReader, roleRuntime} {
-		if _, filed := vault.data[vaultPendingCredentialPath(inst.ProjectID, role)]; filed {
+		if _, filed := vault.filed(vaultPendingCredentialPath(inst.ProjectID, role)); filed {
 			t.Errorf("%s was touched after the first role stalled", role)
 		}
 	}
@@ -200,7 +196,7 @@ func TestAResetThatMeetsAStalledStatementIsFinishedByTheNextOne(t *testing.T) {
 	if finished["password"] != pending["password"] {
 		t.Errorf("the retry minted a new password instead of finishing the pending one")
 	}
-	if _, left := vault.data[vaultPendingCredentialPath(inst.ProjectID, roleAuthAdmin)]; left {
+	if _, left := vault.filed(vaultPendingCredentialPath(inst.ProjectID, roleAuthAdmin)); left {
 		t.Errorf("the pending record was left behind")
 	}
 }
@@ -258,7 +254,7 @@ func TestAStalledStatementNeverRollsBackThePendingRecord(t *testing.T) {
 	if !strings.Contains(err.Error(), "may or may not have taken effect") {
 		t.Errorf("the answer does not say the change may have taken effect: %v", err)
 	}
-	if _, kept := vault.data[vaultPendingCredentialPath(inst.ProjectID, roleAuthAdmin)]; !kept {
+	if _, kept := vault.filed(vaultPendingCredentialPath(inst.ProjectID, roleAuthAdmin)); !kept {
 		t.Fatal("the pending record was rolled back although the statement may still land")
 	}
 }

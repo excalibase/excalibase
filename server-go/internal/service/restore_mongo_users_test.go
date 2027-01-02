@@ -18,7 +18,7 @@ func mongoRestoreHarness(t *testing.T) (*rotationHarness, *domain.DatabaseInstan
 	inst.DocumentDB = true
 	inst.DeploymentMode = domain.ModeDocker
 	inst.Namespace = "excalibase-" + rotProject + "-postgres"
-	h.vault.data[mongoUserVaultPath(rotProject, "reporting")] = map[string]string{"username": "reporting", "role": "read", "password": "pw-on-record"}
+	h.vault.file(mongoUserVaultPath(rotProject, "reporting"), map[string]string{"username": "reporting", "role": "read", "password": "pw-on-record"})
 	return h, inst
 }
 
@@ -48,7 +48,7 @@ func TestReapplyAccessFailsWhenTheMongoUsersCannotBeRead(t *testing.T) {
 		"vault does not list": func(h *rotationHarness) { h.svc.SetVault(listFailing{h.vault}) },
 		"no vault":            func(h *rotationHarness) { h.svc.SetVault(nil) },
 		"record incomplete": func(h *rotationHarness) {
-			delete(h.vault.data[mongoUserVaultPath(rotProject, "reporting")], "password")
+			h.vault.dropField(mongoUserVaultPath(rotProject, "reporting"), "password")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -106,8 +106,8 @@ func TestHoldForInPlaceRestoreRefusesWhenTheMongoUsersCannotBeRead(t *testing.T)
 // The platform's own logins live in the same group: they are never dropped, and each is put right from its record.
 func TestReapplyAccessPutsThePlatformLoginsRight(t *testing.T) {
 	h, inst := mongoRestoreHarness(t)
-	h.vault.data[docBrowserVaultPath(rotProject)] = map[string]string{"username": DocBrowserLogin, "password": "browser-pw"}
-	h.vault.data[documentRecordVaultPath(rotProject)] = documentRecord(documentTarget{}, domain.DocumentEngineLogin, "engine-pw", "[]")
+	h.vault.file(docBrowserVaultPath(rotProject), map[string]string{"username": DocBrowserLogin, "password": "browser-pw"})
+	h.vault.file(documentRecordVaultPath(rotProject), documentRecord(documentTarget{}, domain.DocumentEngineLogin, "engine-pw", "[]"))
 	engine := newHostEngine()
 	h.svc.SetDockerClient(engine)
 	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {

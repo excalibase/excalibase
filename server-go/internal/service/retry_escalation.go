@@ -160,3 +160,12 @@ func (e *RetryEscalator) DatabaseVerified(ctx context.Context, projectID string)
 	}
 	e.notify(ctx, e.alerts.Track("", unverifiedRestorePrefix+projectID, false, nil))
 }
+
+// openDeletionPrefix keys the alert of a deletion that began and does not end.
+const openDeletionPrefix = "deletion-open:"
+
+// DeletionOpen raises that alert, once; Reconcile closes it.
+func (e *RetryEscalator) DeletionOpen(ctx context.Context, projectID string) {
+	e.raise(ctx, openDeletionPrefix, projectID, "The deletion of project %s began over an hour ago and is not finished. "+
+		"It keeps retrying; it needs a person. The cause is in the server log")
+}

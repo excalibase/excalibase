@@ -283,7 +283,7 @@ func (s countedSlots) GetClusterCapacity(context.Context) (k8s.ClusterCapacity, 
 			used += 2
 		}
 	}
-	return k8s.ClusterCapacity{AllocatablePods: 10, Pods: used, PodsIn: in}, nil
+	return k8s.ClusterCapacity{AllocatablePods: 10, Pods: used, PodsIn: in, DatabasePodsIn: in}, nil
 }
 
 // Room for one resume, two at once: one starts, the other is told.
@@ -292,7 +292,7 @@ func TestTheSecondResumeCountsTheFirstOnesPods(t *testing.T) {
 		t.Run(form, func(t *testing.T) {
 			p := &slowPauser{before: func(string) { time.Sleep(300 * time.Millisecond) }}
 			svc, store := pauseBesideService(t, nil, p, nil)
-			svc.SetPodSlots(countedSlots{p})
+			svc.SetPodSlots(countedSlots{p}, nil)
 			errs := make(chan error, 2)
 			for i := range 2 {
 				id := fmt.Sprintf("s%d", i)

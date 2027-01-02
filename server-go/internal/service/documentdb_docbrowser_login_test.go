@@ -130,7 +130,7 @@ func TestTheLoginIsUndoneWhenItCannotBeMapped(t *testing.T) {
 
 func TestTheLoginIsDroppedWhenItCannotBeFiled(t *testing.T) {
 	h := newDocBrowserHarness(t)
-	h.vault.putErr = errors.New("vault sealed")
+	h.vault.failPuts(errors.New("vault sealed"))
 	if err := h.enable(t); err == nil {
 		t.Fatal("an unfiled login was reported as created")
 	}

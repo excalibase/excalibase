@@ -28,8 +28,8 @@ func builtReplicaSetup(t *testing.T, changes ...func(*domain.DatabaseInstance)) 
 	kube := svc.k8sClient.(*k8s.MockClient)
 	kube.AutoReconcileClusters = true
 	vault := svc.vault.(*fakeVault)
-	vault.data[vaultCredentialPath(replicaSrcID, roleReader)] = map[string]string{
-		"host": "src-rw.org1-proj-src0001.svc.cluster.local", "port": "5432", "database": "shop", "username": roleReader, "password": "reader-pw"}
+	vault.file(vaultCredentialPath(replicaSrcID, roleReader), map[string]string{
+		"host": "src-rw.org1-proj-src0001.svc.cluster.local", "port": "5432", "database": "shop", "username": roleReader, "password": "reader-pw"})
 	svc.UseKubernetesReplicaBuilder()
 	return svc, kube, vault
 }
@@ -89,14 +89,14 @@ func TestKubernetesReplicaBuild_CopiesOnlyTheCertificateOfTheSourcesCA(t *testin
 func TestKubernetesReplicaBuild_FilesOnlyTheReadOnlyLoginForTheReplica(t *testing.T) {
 	svc, _, vault := builtReplicaSetup(t)
 	replica := createReplica(t, svc)
-	reader := vault.data[vaultCredentialPath(replica.ProjectID, roleReader)]
+	reader := vault.at(vaultCredentialPath(replica.ProjectID, roleReader))
 	if reader["username"] != roleReader || reader["password"] != "reader-pw" || reader["database"] != "shop" {
 		t.Fatalf("reader record %v", reader)
 	}
 	if !strings.Contains(reader["host"], replica.Infra.PostgresCluster()) || strings.Contains(reader["host"], "src-rw") {
 		t.Errorf("the record points at %q, not at the replica", reader["host"])
 	}
-	for path := range vault.data {
+	for path := range vault.all() {
 		if strings.HasPrefix(path, vaultCredentialPrefix(replica.ProjectID)) && path != vaultCredentialPath(replica.ProjectID, roleReader) {
 			t.Errorf("a replica holds a credential that can write: %s", path)
 		}
@@ -108,7 +108,7 @@ func TestKubernetesReplicaBuild_FilesOnlyTheReadOnlyLoginForTheReplica(t *testin
 
 func TestKubernetesReplicaBuild_ASourceWithoutAReadOnlyLoginIsRefusedBeforeAnyRow(t *testing.T) {
 	svc, _, vault := builtReplicaSetup(t)
-	delete(vault.data, vaultCredentialPath(replicaSrcID, roleReader))
+	vault.drop(vaultCredentialPath(replicaSrcID, roleReader))
 	_, err := svc.CreateReadReplica(context.Background(), replicaSrcID, ReplicaRequest{Name: "r"})
 	if err == nil || !strings.Contains(err.Error(), "read-only login") {
 		t.Fatalf("err %v", err)

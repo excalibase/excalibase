@@ -55,7 +55,7 @@ func TestAProjectCanBeCreatedWithoutADatabase(t *testing.T) {
 	if len(mock.CRDs) != 0 {
 		t.Fatalf("a project without a database got cluster objects: %v", mock.CRDs)
 	}
-	for path := range vault.data {
+	for path := range vault.all() {
 		if strings.Contains(path, resp.ProjectID) {
 			t.Fatalf("a project without a database got a credential at %s", path)
 		}
@@ -137,7 +137,7 @@ func TestAddingADatabaseGivesTheProjectItsDatabase(t *testing.T) {
 	if namespaceCreations(mock) != 1 {
 		t.Fatalf("namespace created %d times, want once", namespaceCreations(mock))
 	}
-	if _, ok := vault.data["projects/"+created.ProjectID+"/credentials/excalibase_app"]; !ok {
+	if _, ok := vault.filed("projects/" + created.ProjectID + "/credentials/excalibase_app"); !ok {
 		t.Fatal("the added database's credentials were not filed")
 	}
 	if _, err := svc.GetCredentials(context.Background(), created.ProjectID); err != nil {
@@ -306,8 +306,8 @@ func TestAnInterruptedDatabaseAddIsRecovered(t *testing.T) {
 	row.Status = string(domain.StatusProvisioning)
 	row.CurrentStage = domain.StageWaitingForReady
 	_ = store.Update(row)
-	vault.data["projects/"+created.ProjectID+"/credentials/excalibase_app"] = map[string]string{"password": "x"}
-	vault.data["projects/"+created.ProjectID+"/credentials/jwt_keys/anon_token"] = map[string]string{"k": "v"}
+	vault.file("projects/"+created.ProjectID+"/credentials/excalibase_app", map[string]string{"password": "x"})
+	vault.file("projects/"+created.ProjectID+"/credentials/jwt_keys/anon_token", map[string]string{"k": "v"})
 
 	recovered := svc.RecoverInterruptedDatabaseAdds(context.Background())
 	if !slices.Contains(recovered, created.ProjectID) {
@@ -317,10 +317,10 @@ func TestAnInterruptedDatabaseAddIsRecovered(t *testing.T) {
 	if row.Status != "ACTIVE" || !row.NoDatabase || !strings.Contains(row.FailureReason, "interrupted") {
 		t.Fatalf("row %+v", row)
 	}
-	if _, ok := vault.data["projects/"+created.ProjectID+"/credentials/excalibase_app"]; ok {
+	if _, ok := vault.filed("projects/" + created.ProjectID + "/credentials/excalibase_app"); ok {
 		t.Fatal("the interrupted add's database login survived")
 	}
-	if _, ok := vault.data["projects/"+created.ProjectID+"/credentials/jwt_keys/anon_token"]; !ok {
+	if _, ok := vault.filed("projects/" + created.ProjectID + "/credentials/jwt_keys/anon_token"); !ok {
 		t.Fatal("recovery removed a secret that is not a database login")
 	}
 	if !slices.ContainsFunc(mock.Calls, func(c string) bool {

@@ -165,7 +165,7 @@ func TestFailedAddLeavesTheContainerEmptyAndRetryable(t *testing.T) {
 	if f.mock.Namespaces["org1-"+resp.ProjectID] {
 		t.Fatal("the failed database's namespace was left behind")
 	}
-	for path := range vault.data {
+	for path := range vault.all() {
 		if strings.Contains(path, resp.ProjectID) {
 			t.Fatalf("the failed add left a secret at %s", path)
 		}
@@ -302,7 +302,7 @@ func TestInterruptedContainerAddIsRecovered(t *testing.T) {
 	host := f.useHost(nil, nil)
 	vault := f.svc.vault.(*fakeVault)
 	f.interruptedAdd(t, "proj-cut")
-	vault.data["projects/proj-cut/credentials/excalibase_app"] = map[string]string{"password": "x"}
+	vault.file("projects/proj-cut/credentials/excalibase_app", map[string]string{"password": "x"})
 	if err := f.store.Create(&domain.DatabaseInstance{ProjectID: "proj-bare", OrgID: "org1", Status: domain.StatusProvisioning}); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestInterruptedContainerAddIsRecovered(t *testing.T) {
 	if !slices.Contains(host.removed, "proj-cut") {
 		t.Fatal("what the interrupted add built was not removed")
 	}
-	if _, ok := vault.data["projects/proj-cut/credentials/excalibase_app"]; ok {
+	if _, ok := vault.filed("projects/proj-cut/credentials/excalibase_app"); ok {
 		t.Fatal("the interrupted add's database login survived")
 	}
 	if container := f.reread(t); container.AddFailureReason != AddInterruptedReason {

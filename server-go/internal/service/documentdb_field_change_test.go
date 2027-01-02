@@ -152,11 +152,11 @@ func TestAFieldARuleNamesCannotBeTakenAway(t *testing.T) {
 func TestAFieldChangeThatCannotBeFiledKeepsTheFields(t *testing.T) {
 	h, _, _ := changeHarness(t)
 	before := h.declaredNow(t)
-	h.vault.putErr = errors.New("no space left on device")
+	h.vault.failPuts(errors.New("no space left on device"))
 	if err := h.changeFields("orders", `{"add":{"a":"int"}}`); err == nil {
 		t.Fatal("a change that could not be filed was reported done")
 	}
-	h.vault.putErr = nil
+	h.vault.failPuts(nil)
 	if h.declaredNow(t) != before {
 		t.Fatalf("declared %s", h.declaredNow(t))
 	}

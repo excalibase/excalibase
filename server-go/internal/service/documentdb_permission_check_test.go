@@ -107,7 +107,7 @@ func TestADocumentCheckDoesNotApplyToAProjectWithoutDocumentDB(t *testing.T) {
 	if err := h.store.Create(plain); err != nil {
 		t.Fatal(err)
 	}
-	h.vault.data[documentCollectionsVaultPath("proj-plain")] = map[string]string{collectionsKey: `[{"name":"orders"}]`}
+	h.vault.file(documentCollectionsVaultPath("proj-plain"), map[string]string{collectionsKey: `[{"name":"orders"}]`})
 	h.expectNotApplied(t, "proj-plain", "appdb.ghost")
 	h.expectNotApplied(t, "proj-unknown", "appdb.ghost")
 }

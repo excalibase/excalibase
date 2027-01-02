@@ -72,7 +72,9 @@ func TestCronRunner_IsIdempotentWithinPeriod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	cr := NewCronRunner(CronRunnerConfig{DB: db, ProjectID: cronProject(t, db), Functions: allModules{}})
+	// A clock of the test's own: a sweep within a moment of minute 15 queues the next hour's run as well.
+	clock := &steppingClock{current: time.Date(2026, 9, 26, 15, 0, 0, 0, time.UTC)}
+	cr := NewCronRunner(CronRunnerConfig{DB: db, ProjectID: cronProject(t, db), Functions: allModules{}, Now: clock.now})
 	for i := 0; i < 3; i++ {
 		if err := cr.Tick(ctx); err != nil {
 			t.Fatalf("tick %d: %v", i, err)

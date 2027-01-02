@@ -33,16 +33,16 @@ func (p *promotable) seedOwnCA(t *testing.T) testca.CA {
 func (p *promotable) sourceSignsInByCertificate(t *testing.T) {
 	t.Helper()
 	for _, role := range tenantcert.PlatformRoles {
-		p.vault.data[vaultCredentialPath(replicaSrcID, role)] = map[string]string{
+		p.vault.file(vaultCredentialPath(replicaSrcID, role), map[string]string{
 			"host": "src-rw", "port": "5432", "database": "shop", "username": role, "password": "source-" + role,
-			tenantcert.FieldCert: "source-cert", tenantcert.FieldKey: "source-key", tenantcert.FieldRootCert: "source-ca"}
+			tenantcert.FieldCert: "source-cert", tenantcert.FieldKey: "source-key", tenantcert.FieldRootCert: "source-ca"})
 	}
 }
 
 // requireOwnCertificateLogin fails unless the promoted project files a login for role that opens its own database.
 func (p *promotable) requireOwnCertificateLogin(t *testing.T, role string, ca testca.CA) {
 	t.Helper()
-	record := p.vault.data[vaultCredentialPath(p.replica.ProjectID, role)]
+	record := p.vault.at(vaultCredentialPath(p.replica.ProjectID, role))
 	material, err := tenantcert.FromRecord(record)
 	if err != nil {
 		t.Errorf("%s: no certificate login is filed: %v", role, record)
@@ -75,7 +75,7 @@ func TestPromoteReplica_FilesACertificateLoginForEveryPlatformRole(t *testing.T)
 		// The promoted cluster's pg_hba is rendered anew and admits these roles by certificate only.
 		"a source that files passwords": func(_ *testing.T, p *promotable) {
 			for _, role := range tenantcert.PlatformRoles {
-				p.vault.data[vaultCredentialPath(replicaSrcID, role)] = map[string]string{"username": role, "password": "source-" + role}
+				p.vault.file(vaultCredentialPath(replicaSrcID, role), map[string]string{"username": role, "password": "source-" + role})
 			}
 		},
 	}
@@ -97,11 +97,11 @@ func TestPromoteReplica_FilesACertificateLoginForEveryPlatformRole(t *testing.T)
 // A role the source never filed may not exist in the database: nothing is filed or altered for it.
 func TestPromoteReplica_FilesNoLoginForARoleTheSourceDoesNotFile(t *testing.T) {
 	p := newPromotable(t)
-	delete(p.vault.data, vaultCredentialPath(replicaSrcID, roleWatcher))
+	p.vault.drop(vaultCredentialPath(replicaSrcID, roleWatcher))
 	if _, err := p.promote(t); err != nil {
 		t.Fatal(err)
 	}
-	if record, filed := p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleWatcher)]; filed {
+	if record, filed := p.vault.filed(vaultCredentialPath(p.replica.ProjectID, roleWatcher)); filed {
 		t.Errorf("a watcher login was filed for a source that has none: %v", record["username"])
 	}
 }
@@ -119,12 +119,12 @@ func TestPromoteReplica_RunTwiceFilesEachCertificateLoginOnce(t *testing.T) {
 	if err := p.svc.issuePromotedCredentials(context.Background(), promoted, p.source); err != nil {
 		t.Fatal(err)
 	}
-	first := p.vault.data[vaultCredentialPath(promoted.ProjectID, roleApp)][tenantcert.FieldCert]
+	first := p.vault.at(vaultCredentialPath(promoted.ProjectID, roleApp))[tenantcert.FieldCert]
 	p.kube.ExecStdin = nil
 	if err := p.svc.issuePromotedCredentials(context.Background(), promoted, p.source); err != nil {
 		t.Fatal(err)
 	}
-	if again := p.vault.data[vaultCredentialPath(promoted.ProjectID, roleApp)][tenantcert.FieldCert]; first == "" || again != first {
+	if again := p.vault.at(vaultCredentialPath(promoted.ProjectID, roleApp))[tenantcert.FieldCert]; first == "" || again != first {
 		t.Error("the second run filed another certificate")
 	}
 	// A new CA, as a rebuilt cluster has, makes the filed one useless: it is filed again.
@@ -154,9 +154,9 @@ func TestReconcileProjectRoles_FilesAMissingCertificateLogin(t *testing.T) {
 	h.fileRuntimeLogin()
 	h.svc.ReconcileProjectRoles(context.Background())
 	for _, role := range []string{roleApp, roleAuthAdmin, roleWatcher} {
-		delete(h.vault.data, vaultCredentialPath(rotProject, role))
+		h.vault.drop(vaultCredentialPath(rotProject, role))
 	}
-	scheduler := h.vault.data[rotSchedulerCurrent][tenantcert.FieldCert]
+	scheduler := h.vault.at(rotSchedulerCurrent)[tenantcert.FieldCert]
 	h.kube.ExecStdin = nil
 
 	report := h.svc.ReconcileProjectRoles(context.Background())
@@ -164,12 +164,12 @@ func TestReconcileProjectRoles_FilesAMissingCertificateLogin(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 	for _, role := range []string{roleApp, roleAuthAdmin, roleWatcher} {
-		record := h.vault.data[vaultCredentialPath(rotProject, role)]
+		record := h.vault.at(vaultCredentialPath(rotProject, role))
 		if _, err := tenantcert.FromRecord(record); err != nil || record["username"] != role || record["password"] == "" {
 			t.Errorf("%s: no certificate login was filed: %v", role, err)
 		}
 	}
-	if h.vault.data[rotSchedulerCurrent][tenantcert.FieldCert] != scheduler {
+	if h.vault.at(rotSchedulerCurrent)[tenantcert.FieldCert] != scheduler {
 		t.Error("a login that was there was filed again")
 	}
 	if len(h.kube.ExecStdin) != 1 {

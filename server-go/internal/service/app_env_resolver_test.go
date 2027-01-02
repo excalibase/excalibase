@@ -22,18 +22,18 @@ const (
 
 func resolverFixture() (*AppEnvResolver, *fakeVault, *fakestore.Instances) {
 	vault := newFakeVault()
-	vault.data[vaultCredentialPath(resolverProject, roleAdmin)] = map[string]string{
+	vault.file(vaultCredentialPath(resolverProject, roleAdmin), map[string]string{
 		"host": resolverHost, "port": "5432", "database": resolverDatabase,
 		"username": "owner_user", "password": ownerPassword,
-	}
-	vault.data[vaultCredentialPath(resolverProject, roleRuntime)] = map[string]string{
+	})
+	vault.file(vaultCredentialPath(resolverProject, roleRuntime), map[string]string{
 		"host": resolverHost, "port": "5432", "database": resolverDatabase,
 		"username": roleRuntime, "password": runtimePassword,
-	}
-	vault.data[vaultCredentialPath(resolverProject, roleApp)] = map[string]string{
+	})
+	vault.file(vaultCredentialPath(resolverProject, roleApp), map[string]string{
 		"host": resolverHost, "port": "5432", "database": resolverDatabase,
 		"username": "excalibase_app", "password": "platform-only",
-	}
+	})
 	instances := fakestore.NewInstances()
 	instances.Items[resolverProject] = &domain.DatabaseInstance{
 		ProjectID: resolverProject, Status: string(domain.StatusActive), DatabaseName: resolverDatabase,
@@ -127,10 +127,10 @@ func TestAppEnvResolver_ReferenceRefusals(t *testing.T) {
 			i.Items[resolverProject].SSLMode = ""
 		}, "TLS"},
 		"login missing from the vault": {func(v *fakeVault, _ *fakestore.Instances, _ *apphost.ResolvedReference) {
-			delete(v.data, vaultCredentialPath(resolverProject, roleRuntime))
+			v.drop(vaultCredentialPath(resolverProject, roleRuntime))
 		}, "database login"},
 		"login without a password": {func(v *fakeVault, _ *fakestore.Instances, _ *apphost.ResolvedReference) {
-			v.data[vaultCredentialPath(resolverProject, roleRuntime)]["password"] = ""
+			v.setField(vaultCredentialPath(resolverProject, roleRuntime), "password", "")
 		}, "password"},
 	}
 	for name, tc := range cases {
@@ -170,7 +170,7 @@ func TestAppEnvResolver_InstanceLookupFailureIsReportedPlainly(t *testing.T) {
 func TestAppEnvResolver_SecretReadsTheStoredValue(t *testing.T) {
 	resolver, vault, _ := resolverFixture()
 	ref := apphost.AppSecretRef(resolverProject, "app-1", "API_KEY")
-	vault.data[ref.Path] = map[string]string{ref.Key: "sk_live_x"}
+	vault.file(ref.Path, map[string]string{ref.Key: "sk_live_x"})
 	got, err := resolver.ResolveSecret(resolverProject, ref)
 	if err != nil || got != "sk_live_x" {
 		t.Fatalf("got %q, %v", got, err)
@@ -180,7 +180,7 @@ func TestAppEnvResolver_SecretReadsTheStoredValue(t *testing.T) {
 func TestAppEnvResolver_SecretRefusals(t *testing.T) {
 	resolver, vault, _ := resolverFixture()
 	stored := apphost.AppSecretRef(resolverProject, "app-1", "API_KEY")
-	vault.data[stored.Path] = map[string]string{"other": "x"}
+	vault.file(stored.Path, map[string]string{"other": "x"})
 	cases := map[string]apphost.SecretRef{
 		"nothing stored":        apphost.AppSecretRef(resolverProject, "app-1", "MISSING"),
 		"entry without the key": stored,
@@ -211,10 +211,10 @@ func TestAppEnvResolver_NoVaultRefusesInsteadOfPanicking(t *testing.T) {
 // its client verifies the server with (EXC-589).
 func TestAppEnvResolver_MySQLVariables(t *testing.T) {
 	resolver, vault, instances := resolverFixture()
-	vault.data[vaultCredentialPath(resolverProject, roleRuntime)] = map[string]string{
+	vault.file(vaultCredentialPath(resolverProject, roleRuntime), map[string]string{
 		"engine": "mysql", "tls": "required", "host": "moco-p-mysql-primary", "port": "3306",
 		"database": resolverDatabase, "username": roleRuntime, "password": runtimePassword, "sslrootcert": "CA-PEM",
-	}
+	})
 	instances.Items[resolverProject].DBType = domain.MySQL
 	instances.Items[resolverProject].SSLMode = domain.MySQLSSLMode
 	want := map[string]string{
@@ -243,10 +243,10 @@ func TestAppEnvResolver_MySQLVariables(t *testing.T) {
 // A MySQL login filed without its CA hands a container no CA rather than an empty one.
 func TestAppEnvResolver_MySQLWithoutCARefusesTheCA(t *testing.T) {
 	resolver, vault, instances := resolverFixture()
-	vault.data[vaultCredentialPath(resolverProject, roleRuntime)] = map[string]string{
+	vault.file(vaultCredentialPath(resolverProject, roleRuntime), map[string]string{
 		"engine": "mysql", "host": "moco-p-mysql-primary", "port": "3306",
 		"database": resolverDatabase, "username": roleRuntime, "password": runtimePassword,
-	}
+	})
 	instances.Items[resolverProject].DBType = domain.MySQL
 	instances.Items[resolverProject].SSLMode = domain.MySQLSSLMode
 	if _, err := resolver.ResolveReference(resolverProject, databaseRef("MYSQL_SSL_CA")); err == nil {
@@ -265,7 +265,7 @@ func TestAppEnvResolver_PostgresRefusesMySQLVariables(t *testing.T) {
 // the owner's login is never the fallback.
 func TestAppEnvResolver_NoRuntimeLoginIsNeverAnOwnerFallback(t *testing.T) {
 	resolver, vault, _ := resolverFixture()
-	delete(vault.data, vaultCredentialPath(resolverProject, roleRuntime))
+	vault.drop(vaultCredentialPath(resolverProject, roleRuntime))
 	for _, variable := range []string{"DATABASE_URL", "PGUSER", "PGPASSWORD"} {
 		got, err := resolver.ResolveReference(resolverProject, databaseRef(variable))
 		if err == nil || strings.Contains(got, "owner_user") || strings.Contains(got, ownerPassword) {

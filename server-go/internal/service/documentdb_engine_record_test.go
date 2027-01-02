@@ -138,7 +138,7 @@ func TestTheEngineLoginIsDroppedWhenItsRecordCannotBeFiled(t *testing.T) {
 	h := newDocBrowserHarness(t).withEngine()
 	inst := documentDBProject()
 	// The browser login files first; only the engine's record fails.
-	h.vault.failPath = documentRecordVaultPath(inst.ProjectID)
+	h.vault.failPutsTo(documentRecordVaultPath(inst.ProjectID))
 	if err := h.enable(t); err != nil {
 		t.Fatalf("a record that cannot be filed failed the project: %v", err)
 	}

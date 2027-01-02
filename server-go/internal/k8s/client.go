@@ -54,8 +54,8 @@ type Client struct {
 	streamExec func(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
 	// newStreamExecutor opens the exec StreamExecInPod streams over; nil is executor (tests replace it).
 	newStreamExecutor func(namespace, pod, container string, cmd []string, stdin bool) (remotecommand.Executor, error)
-	// streamHold and streamStall replace streamHoldLimit and streamStallLimit; 0 keeps them.
-	streamHold, streamStall time.Duration
+	// streamHold, streamStall and helmRemoval replace streamHoldLimit, streamStallLimit and helmUninstallWait; 0 keeps them.
+	streamHold, streamStall, helmRemoval time.Duration
 }
 
 // ClientOptions configures how NewClientWith builds a K8s client. All fields
@@ -780,7 +780,7 @@ func addPodRequest(capacity *ClusterCapacity, byNode map[string]int, p *corev1.P
 	capacity.RequestedCPUMilli += cpu
 	capacity.RequestedMemBytes += mem
 	if i, ok := byNode[p.Spec.NodeName]; ok {
-		capacity.countPod(p.Namespace)
+		capacity.countPod(p.Namespace, p.Labels)
 		capacity.Nodes[i].Pods++
 		capacity.Nodes[i].RequestedCPUMilli += cpu
 		capacity.Nodes[i].RequestedMemBytes += mem

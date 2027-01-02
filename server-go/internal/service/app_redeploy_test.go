@@ -33,7 +33,7 @@ func TestRedeployRestoresPlainVariablesAndNotSecrets(t *testing.T) {
 		t.Fatalf("change the plain variable: %v", err)
 	}
 	ref := apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY")
-	vault.data[ref.Path] = map[string]string{ref.Key: "rotated-value"}
+	vault.file(ref.Path, map[string]string{ref.Key: "rotated-value"})
 
 	again, err := svc.RedeployApp(ctx, app.ProjectID, app.ID, first.ID, "dev-1")
 	if err != nil {

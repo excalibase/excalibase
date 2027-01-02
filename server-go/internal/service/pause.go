@@ -86,11 +86,11 @@ type PauseService struct {
 	deletionDropped func(context.Context, string)
 	standing        StandingAnnouncer // closes the realtime sockets of a paused project (EXC-293)
 
-	// turns orders one project's operations in this process, places bounds how many run at once, room counts the
-	// pods of the resumes under way.
+	// turns orders one project's operations in this process, places bounds how many run at once.
 	turns  sync.Map
 	places *lifecyclePlaces
-	room   podRoom
+	// roomLock lets one resume at a time, of all servers, count the free pod slots and take its own (EXC-1508).
+	roomLock func(ctx context.Context, key string) (func(), error)
 }
 
 // PrePauseBackup is the slice of BackupService a pause depends on: whether
@@ -161,6 +161,7 @@ func NewPauseService(c PauseServiceConfig) *PauseService {
 	return &PauseService{
 		places:        newLifecyclePlaces(defaultLifecycleConns),
 		claimer:       claimer,
+		roomLock:      processRoomLock(),
 		instances:     c.Instances,
 		pausers:       c.Pausers,
 		enginePausers: c.EnginePausers,
@@ -697,10 +698,11 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string, droppe
 	if err != nil || !resumable {
 		return nil, err
 	}
-	leaveRoom, err := s.requirePodSlotsToResume(ctx, inst)
+	placeWritten, err := s.requirePodSlotsToResume(ctx, inst)
 	if err != nil {
 		return nil, err
 	}
+	defer placeWritten()
 
 	asked := givenBackIfRefused(*inst, dropped)
 	kept := takeDeletionBack(inst)
@@ -711,11 +713,9 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string, droppe
 	inst.CurrentStep = resumeStepStartWorkload
 	inst.FailureReason = ""
 	if err := s.persist(ctx, inst); err != nil {
-		leaveRoom()
 		return nil, err
 	}
 	return func(now bool) error {
-		defer leaveRoom()
 		if !now {
 			return nil
 		}

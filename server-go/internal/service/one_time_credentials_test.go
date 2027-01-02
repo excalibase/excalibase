@@ -41,7 +41,7 @@ func credentialsJSON(t *testing.T, h *rotationHarness) map[string]any {
 func TestCredentialsHaveNoPasswordFieldWhileOneTimeIsOn(t *testing.T) {
 	h := oneTimeHarness(t)
 	h.svc.SetFeatures(features.NewStatic())
-	h.vault.data["projects/rot-db/credentials/excalibase_reader"] = map[string]string{"password": "reader-secret", "username": "excalibase_reader"}
+	h.vault.file("projects/rot-db/credentials/excalibase_reader", map[string]string{"password": "reader-secret", "username": "excalibase_reader"})
 	body := credentialsJSON(t, h)
 	for key := range body {
 		if strings.Contains(strings.ToLower(key), "password") {
@@ -112,7 +112,7 @@ func TestACreatedProjectIsFiledUnderThePasswordItWasCreatedWith(t *testing.T) {
 	if err != nil || resp.Status == "FAILED" {
 		t.Fatalf("Provision: %v %+v", err, resp)
 	}
-	if got := v.data["projects/"+resp.ProjectID+"/credentials/admin"]["password"]; got != chosenOwnerPassword {
+	if got := v.at("projects/" + resp.ProjectID + "/credentials/admin")["password"]; got != chosenOwnerPassword {
 		t.Errorf("the vault holds %q for the owner, want the chosen password", got)
 	}
 	scram := false
@@ -131,12 +131,12 @@ func TestACreatedProjectIsFiledUnderThePasswordItWasCreatedWith(t *testing.T) {
 
 func TestAChosenPasswordNeverReplacesAnUnfinishedReset(t *testing.T) {
 	h := oneTimeHarness(t)
-	h.vault.data[rotAdminPending] = map[string]string{"password": "left-by-an-interrupted-reset", "username": rotOwner}
+	h.vault.file(rotAdminPending, map[string]string{"password": "left-by-an-interrupted-reset", "username": rotOwner})
 	_, err := h.svc.RotateCredentialsTo(context.Background(), rotProject, chosenOwnerPassword)
 	if !errors.Is(err, ErrResetUnfinished) {
 		t.Fatalf("err = %v, want ErrResetUnfinished", err)
 	}
-	if h.vault.data[rotAdminPending]["password"] != "left-by-an-interrupted-reset" {
+	if h.vault.at(rotAdminPending)["password"] != "left-by-an-interrupted-reset" {
 		t.Error("the pending record was overwritten")
 	}
 }

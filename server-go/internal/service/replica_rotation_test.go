@@ -18,9 +18,9 @@ const (
 )
 
 func seedReader(h *rotationHarness) {
-	h.vault.data[rotReaderCurrent] = map[string]string{
+	h.vault.file(rotReaderCurrent, map[string]string{
 		"host": "h.local", "port": "5432", "database": "app", "username": roleReader, "password": testutil.FixturePassword(roleReader),
-	}
+	})
 }
 
 // replicaClusterWithPrimary is the replica's CNPG cluster as the operator reports it.
@@ -44,7 +44,7 @@ func addReplicaOf(t *testing.T, h *rotationHarness, id, status string) string {
 	h.svc.store = h.store
 	h.kube.CRDs["org1-"+id+"/"+id+postgresClusterSuffix] = replicaClusterWithPrimary(id, id+"-postgres-1")
 	path := "projects/" + id + "/credentials/" + roleReader
-	h.vault.data[path] = map[string]string{"host": id + ".svc", "port": "5432", "database": "app", "username": roleReader, "password": "stale-" + id}
+	h.vault.file(path, map[string]string{"host": id + ".svc", "port": "5432", "database": "app", "username": roleReader, "password": "stale-" + id})
 	return path
 }
 
@@ -59,18 +59,18 @@ func TestRotation_WithReplicasTheReadOnlyLoginRotatesItsSessionsEndAndEachReplic
 	h.svc.AddCredentialObserver(observer)
 	first := addReplicaOf(t, h, "rot-rep", "ACTIVE")
 	second := addReplicaOf(t, h, "rot-rep2", "ACTIVE")
-	readerBefore := h.vault.data[rotReaderCurrent]["password"]
+	readerBefore := h.vault.at(rotReaderCurrent)["password"]
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := h.vault.data[rotReaderCurrent]["password"]
+	now := h.vault.at(rotReaderCurrent)["password"]
 	if now == readerBefore {
 		t.Fatal("the read-only login was not rotated")
 	}
 	for _, path := range []string{first, second} {
-		if h.vault.data[path]["password"] != now || h.vault.data[path]["host"] == "" {
-			t.Errorf("%s holds %v", path, h.vault.data[path])
+		if h.vault.at(path)["password"] != now || h.vault.at(path)["host"] == "" {
+			t.Errorf("%s holds %v", path, h.vault.at(path))
 		}
 	}
 	if len(got.StaleReplicas) != 0 {
@@ -93,11 +93,11 @@ func TestRotation_WithReplicasTheReadOnlyLoginRotatesItsSessionsEndAndEachReplic
 func TestRotation_WithoutReplicasTheReadOnlyLoginRotatesToo(t *testing.T) {
 	h := newRotationHarness(t)
 	seedReader(h)
-	readerBefore := h.vault.data[rotReaderCurrent]["password"]
+	readerBefore := h.vault.at(rotReaderCurrent)["password"]
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatal(err)
 	}
-	if h.vault.data[rotReaderCurrent]["password"] == readerBefore {
+	if h.vault.at(rotReaderCurrent)["password"] == readerBefore {
 		t.Error("the read-only login was never rotated")
 	}
 }
@@ -107,7 +107,7 @@ func TestRotation_AFailedOrDeletingReplicaDoesNotBlockTheReader(t *testing.T) {
 	h := newRotationHarness(t)
 	seedReader(h)
 	addReplicaOf(t, h, "rot-rep", "FAILED")
-	delete(h.vault.data, rotReplicaReader)
+	h.vault.drop(rotReplicaReader)
 	addReplicaOf(t, h, "rot-rep2", string(domain.StatusPendingDeletion))
 	if got, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil || len(got.StaleReplicas) != 0 {
 		t.Fatalf("%v %+v", err, got)
@@ -141,7 +141,7 @@ func TestRotation_AReplicaCopyThatCannotBeRefiledIsNamedAndRetriedNextTime(t *te
 	}
 	h.svc.SetVault(h.vault)
 	got, err = h.svc.RotateCredentials(context.Background(), rotProject)
-	if err != nil || len(got.StaleReplicas) != 0 || h.vault.data[path]["password"] != h.vault.data[rotReaderCurrent]["password"] {
+	if err != nil || len(got.StaleReplicas) != 0 || h.vault.at(path)["password"] != h.vault.at(rotReaderCurrent)["password"] {
 		t.Fatalf("the next rotation did not re-file: %v %+v", err, got)
 	}
 }
@@ -150,7 +150,7 @@ func TestRotation_ALiveReplicaWithNoFiledCopyIsReportedStale(t *testing.T) {
 	h := newRotationHarness(t)
 	seedReader(h)
 	path := addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	delete(h.vault.data, path)
+	h.vault.drop(path)
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil || len(got.StaleReplicas) != 1 {
 		t.Fatalf("%v %+v", err, got)
@@ -162,13 +162,13 @@ func TestKubernetesReplicaBuild_FilesTheReadOnlyPasswordTheSourceHoldsWhenTheCop
 	svc, kube, vault := builtReplicaSetup(t)
 	_ = kube
 	replica := createReplica(t, svc)
-	vault.data[vaultCredentialPath(replicaSrcID, roleReader)]["password"] = "rotated-during-copy"
+	vault.setField(vaultCredentialPath(replicaSrcID, roleReader), "password", "rotated-during-copy")
 	source, _ := svc.store.FindByProjectID(replicaSrcID)
 	builder := svc.replicaBuilder.(*kubeReplicaBuilder)
 	if err := builder.activate(context.Background(), replica, source); err != nil {
 		t.Fatal(err)
 	}
-	if got := vault.data[vaultCredentialPath(replica.ProjectID, roleReader)]["password"]; got != "rotated-during-copy" {
+	if got := vault.at(vaultCredentialPath(replica.ProjectID, roleReader))["password"]; got != "rotated-during-copy" {
 		t.Errorf("the replica was filed %q", got)
 	}
 }
@@ -177,7 +177,7 @@ func TestKubernetesReplicaBuild_FilesTheReadOnlyPasswordTheSourceHoldsWhenTheCop
 func TestRotation_ThatLeavesTheReadOnlyLoginAloneRefilesNothing(t *testing.T) {
 	h := newRotationHarness(t)
 	path := addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	delete(h.vault.data, path)
+	h.vault.drop(path)
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil || len(got.StaleReplicas) != 0 {
 		t.Fatalf("%v %+v", err, got)
@@ -250,7 +250,7 @@ func TestRotation_AReplicaStillCopyingIsLeftAloneAndNotReportedStale(t *testing.
 	h.clusterWithReplicas()
 	h.readRoleOn()
 	path := addReplicaOf(t, h, "rot-rep", "PROVISIONING")
-	delete(h.vault.data, path)
+	h.vault.drop(path)
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil || len(got.StaleReplicas) != 0 {
 		t.Fatalf("%v %+v", err, got)

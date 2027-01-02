@@ -72,6 +72,8 @@ type Suspension struct {
 	Reason string
 	Code   ReasonCode
 	At     time.Time
+	// DeleteOrg is the organisation to delete with it, "" for none. A release drops the order with the row.
+	DeleteOrg string
 }
 
 // SuspendedApp is an app a suspension stopped and the replicas it ran, so an
@@ -240,7 +242,7 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 	// The suspension is written first: it is what refuses the org's other
 	// members, so an app created while the list is read is refused too. A
 	// failure after it leaves the account suspended; suspending again retries.
-	suspension := Suspension{UserID: userID, Email: user.Email, Reason: reason, Code: code, At: s.now().UTC()}
+	suspension := Suspension{UserID: userID, Email: user.Email, Reason: reason, Code: code, At: s.now().UTC(), DeleteOrg: why.DeleteOrg}
 	if err := s.store.Suspend(ctx, suspension, nil); err != nil {
 		return nil, fmt.Errorf("suspend account: %w", err)
 	}

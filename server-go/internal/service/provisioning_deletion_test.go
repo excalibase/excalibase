@@ -186,7 +186,7 @@ func TestDeprovisionRetryAfterPartialFailureCompletes(t *testing.T) {
 	if inst, _ := store.FindByProjectID(testDeletingProj); inst != nil {
 		t.Error("row must be removed once every step is observed complete")
 	}
-	if _, leaked := vault.data[prefix+"admin"]; leaked {
+	if _, leaked := vault.filed(prefix + "admin"); leaked {
 		t.Error("vault credentials must be gone")
 	}
 }
@@ -379,7 +379,7 @@ func TestDeprovisionPurgesTheOAuthClientSecrets(t *testing.T) {
 	if err := svc.Deprovision(context.Background(), testDeletingProj); err != nil {
 		t.Fatalf("deprovision: %v", err)
 	}
-	if _, leaked := vault.data[secretPath]; leaked {
+	if _, leaked := vault.filed(secretPath); leaked {
 		t.Error("the OAuth client secret must be purged with the project")
 	}
 }

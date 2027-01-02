@@ -47,7 +47,7 @@ func newRenewalHarness(t *testing.T, status string) *renewalHarness {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.vault.data[vaultCredentialPath(renewProject, role)] = material.AddTo(map[string]string{"username": role, "password": "pw"})
+		h.vault.file(vaultCredentialPath(renewProject, role), material.AddTo(map[string]string{"username": role, "password": "pw"}))
 	}
 	h.hold = func(_ context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
 		inst, err := store.FindByProjectID(projectID)
@@ -74,7 +74,7 @@ func newRenewalHarness(t *testing.T, status string) *renewalHarness {
 
 func (h *renewalHarness) notAfter(t *testing.T, role string) time.Time {
 	t.Helper()
-	block, _ := pem.Decode([]byte(h.vault.data[vaultCredentialPath(renewProject, role)][tenantcert.FieldCert]))
+	block, _ := pem.Decode([]byte(h.vault.at(vaultCredentialPath(renewProject, role))[tenantcert.FieldCert]))
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		t.Fatal(err)
@@ -84,12 +84,12 @@ func (h *renewalHarness) notAfter(t *testing.T, role string) time.Time {
 
 func TestAFreshCertificateIsLeftAlone(t *testing.T) {
 	h := newRenewalHarness(t, "ACTIVE")
-	before := h.vault.data[vaultCredentialPath(renewProject, roleApp)][tenantcert.FieldCert]
+	before := h.vault.at(vaultCredentialPath(renewProject, roleApp))[tenantcert.FieldCert]
 	report := h.renewer.RenewDue(context.Background())
 	if report.Renewed != 0 || len(report.Failed) != 0 || len(h.restarted) != 0 {
 		t.Fatalf("report %+v, restarted %v", report, h.restarted)
 	}
-	if h.vault.data[vaultCredentialPath(renewProject, roleApp)][tenantcert.FieldCert] != before {
+	if h.vault.at(vaultCredentialPath(renewProject, roleApp))[tenantcert.FieldCert] != before {
 		t.Error("a fresh certificate was replaced")
 	}
 }
@@ -109,7 +109,7 @@ func TestACertificateInsideTheWindowIsRenewed(t *testing.T) {
 		if !h.notAfter(t, role).After(old) {
 			t.Errorf("%s not renewed", role)
 		}
-		if h.vault.data[vaultCredentialPath(renewProject, role)]["username"] != role {
+		if h.vault.at(vaultCredentialPath(renewProject, role))["username"] != role {
 			t.Errorf("%s record lost its other fields", role)
 		}
 	}
@@ -121,11 +121,11 @@ func TestACertificateInsideTheWindowIsRenewed(t *testing.T) {
 func TestAChangedClusterCAIsRepublished(t *testing.T) {
 	h := newRenewalHarness(t, "ACTIVE")
 	path := vaultCredentialPath(renewProject, roleAuthAdmin)
-	h.vault.data[path][tenantcert.FieldRootCert] = "an older CA certificate"
+	h.vault.setField(path, tenantcert.FieldRootCert, "an older CA certificate")
 	if report := h.renewer.RenewDue(context.Background()); report.Renewed != 1 {
 		t.Fatalf("report %+v", report)
 	}
-	if h.vault.data[path][tenantcert.FieldRootCert] != string(k8s.MockClusterCA()["ca.crt"]) {
+	if h.vault.at(path)[tenantcert.FieldRootCert] != string(k8s.MockClusterCA()["ca.crt"]) {
 		t.Error("the current cluster CA was not republished")
 	}
 }
@@ -174,9 +174,9 @@ func TestOnlyTheLeaderRenewsRoleCertificates(t *testing.T) {
 	for name, leader := range map[string]LeaderChecker{"follower": followerLeadership{}, "broken": brokenLeadership{}} {
 		t.Run(name, func(t *testing.T) {
 			h := dueHarness(t)
-			before := h.vault.data[vaultCredentialPath(renewProject, roleApp)][tenantcert.FieldCert]
+			before := h.vault.at(vaultCredentialPath(renewProject, roleApp))[tenantcert.FieldCert]
 			h.renewer.renewIfLeader(context.Background(), leader)
-			if h.vault.data[vaultCredentialPath(renewProject, roleApp)][tenantcert.FieldCert] != before {
+			if h.vault.at(vaultCredentialPath(renewProject, roleApp))[tenantcert.FieldCert] != before {
 				t.Error("a replica that does not lead renewed")
 			}
 		})
@@ -216,7 +216,7 @@ func TestAWatcherThatCannotBeRedeployedIsReported(t *testing.T) {
 
 func TestAnUnreadableRecordIsReported(t *testing.T) {
 	h := dueHarness(t)
-	delete(h.vault.data, vaultCredentialPath(renewProject, roleAuthAdmin))
+	h.vault.drop(vaultCredentialPath(renewProject, roleAuthAdmin))
 	if report := h.renewer.RenewDue(context.Background()); len(report.Failed) != 1 {
 		t.Fatalf("report %+v", report)
 	}
@@ -254,21 +254,21 @@ func TestAProjectWithoutADatabaseHasNoCertificatesToRenew(t *testing.T) {
 // login filed yet; renewal leaves it to the reconcile and renews the rest.
 func TestRenewal_LeavesAnUnfiledSchedulerLoginToTheReconcile(t *testing.T) {
 	h := newRenewalHarness(t, string(domain.StatusActive))
-	delete(h.vault.data, vaultCredentialPath(renewProject, roleScheduler))
+	h.vault.drop(vaultCredentialPath(renewProject, roleScheduler))
 	h.now = h.now.Add(tenantcert.Validity)
 
 	report := h.renewer.RenewDue(context.Background())
 	if len(report.Failed) != 0 || report.Renewed != 1 {
 		t.Fatalf("report = %+v", report)
 	}
-	if _, filed := h.vault.data[vaultCredentialPath(renewProject, roleScheduler)]; filed {
+	if _, filed := h.vault.filed(vaultCredentialPath(renewProject, roleScheduler)); filed {
 		t.Fatal("renewal filed a scheduler login with no connection details")
 	}
 }
 
 func TestRenewal_StillFailsOnAMissingAppLogin(t *testing.T) {
 	h := newRenewalHarness(t, string(domain.StatusActive))
-	delete(h.vault.data, vaultCredentialPath(renewProject, roleApp))
+	h.vault.drop(vaultCredentialPath(renewProject, roleApp))
 	if report := h.renewer.RenewDue(context.Background()); len(report.Failed) != 1 {
 		t.Fatalf("report = %+v", report)
 	}

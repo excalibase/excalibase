@@ -36,8 +36,8 @@ func newPromotable(t *testing.T) *promotable {
 	kube.StrictClusterUpdates = true
 	kube.WildcardSecret = nil
 	for _, role := range []string{roleAuthAdmin, roleApp, roleReader, roleAdmin} {
-		vault.data[vaultCredentialPath(replicaSrcID, role)] = map[string]string{
-			"host": "src-rw", "port": "5432", "database": "shop", "username": role, "password": "source-" + role}
+		vault.file(vaultCredentialPath(replicaSrcID, role), map[string]string{
+			"host": "src-rw", "port": "5432", "database": "shop", "username": role, "password": "source-" + role})
 	}
 	kube.ExecAnswer = func(cmd []string) (string, error) {
 		if strings.Contains(strings.Join(cmd, " "), "pg_is_in_recovery") {
@@ -108,8 +108,8 @@ func TestPromoteReplica_GivesItLoginsOfItsOwnAndNoneOfTheSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, role := range []string{roleAuthAdmin, roleApp, roleReader, roleAdmin} {
-		own := p.vault.data[vaultCredentialPath(p.replica.ProjectID, role)]
-		theirs := p.vault.data[vaultCredentialPath(replicaSrcID, role)]
+		own := p.vault.at(vaultCredentialPath(p.replica.ProjectID, role))
+		theirs := p.vault.at(vaultCredentialPath(replicaSrcID, role))
 		if own["password"] == "" || own["password"] == theirs["password"] {
 			t.Errorf("%s: the promoted database holds %q, the source's is %q", role, own["password"], theirs["password"])
 		}
@@ -117,7 +117,7 @@ func TestPromoteReplica_GivesItLoginsOfItsOwnAndNoneOfTheSources(t *testing.T) {
 			t.Errorf("%s: the record points at the source's host %q", role, own["host"])
 		}
 	}
-	if owner := p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleAdmin)]; owner["username"] != "owner1" {
+	if owner := p.vault.at(vaultCredentialPath(p.replica.ProjectID, roleAdmin)); owner["username"] != "owner1" {
 		t.Errorf("the owner record names %q", owner["username"])
 	}
 	for _, path := range p.vault.pendingPaths(p.replica.ProjectID) {
@@ -127,7 +127,7 @@ func TestPromoteReplica_GivesItLoginsOfItsOwnAndNoneOfTheSources(t *testing.T) {
 
 func (f *fakeVault) pendingPaths(projectID string) []string {
 	var left []string
-	for path := range f.data {
+	for path := range f.all() {
 		if strings.HasPrefix(path, vaultCredentialPrefix(projectID)) && strings.Contains(path, "pending") {
 			left = append(left, path)
 		}

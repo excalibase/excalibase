@@ -76,7 +76,7 @@ func TestRotationChangesEveryPasswordBeforeEndingSessions(t *testing.T) {
 		t.Fatalf("answer = %+v, err = %v, want the new password with the old sessions flagged open", answer, err)
 	}
 	for path, role := range map[string]string{rotAuthCurrent: roleAuthAdmin, rotAppCurrent: roleApp, rotAdminCurrent: rotOwner} {
-		if h.vault.data[path]["password"] == testutil.FixturePassword(role) {
+		if h.vault.at(path)["password"] == testutil.FixturePassword(role) {
 			t.Errorf("%s kept its old password", role)
 		}
 	}
@@ -102,7 +102,7 @@ func TestRotationSkipsAndReportsAReplicaThatIsNotReady(t *testing.T) {
 	if err != nil || answer.CopiesCatchingUp != 1 || answer.OldSessionsOpen {
 		t.Fatalf("answer = %+v, err = %v, want a success naming one copy still catching up", answer, err)
 	}
-	if h.vault.data[rotAdminCurrent]["password"] == testutil.FixturePassword(rotOwner) {
+	if h.vault.at(rotAdminCurrent)["password"] == testutil.FixturePassword(rotOwner) {
 		t.Error("the owner kept its old password")
 	}
 	podsAsked := strings.Join(h.kube.Calls, " ")
@@ -137,7 +137,7 @@ func TestRotationReportsSessionsAReplicaCouldNotEnd(t *testing.T) {
 	if err != nil || answer == nil || !answer.OldSessionsOpen || answer.Password == "" {
 		t.Fatalf("answer = %+v, err = %v, want the new password with the old sessions flagged open", answer, err)
 	}
-	if h.vault.data[rotAuthCurrent]["password"] == testutil.FixturePassword(roleAuthAdmin) {
+	if h.vault.at(rotAuthCurrent)["password"] == testutil.FixturePassword(roleAuthAdmin) {
 		t.Error("the proved password was not kept as current")
 	}
 }
@@ -177,10 +177,10 @@ func TestSingleHostPostgresRotationRunsInTheContainer(t *testing.T) {
 
 func TestRotationReplacesTheReaderBeforeTheOwner(t *testing.T) {
 	h := newRotationHarness(t)
-	h.vault.data["projects/rot-db/credentials/"+roleReader] = map[string]string{
+	h.vault.file("projects/rot-db/credentials/"+roleReader, map[string]string{
 		"host": "h.local", "port": "5432", "database": "app",
 		"username": roleReader, "password": testutil.FixturePassword(roleReader),
-	}
+	})
 
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatalf("RotateCredentials: %v", err)

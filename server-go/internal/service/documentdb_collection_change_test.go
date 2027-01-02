@@ -253,7 +253,7 @@ func TestASwitchThatStoppedHalfWayIsFinishedByTheNextTry(t *testing.T) {
 			h.svc.SetVault(h.vault)
 			events.kinds = nil
 			_ = act(h)
-			record := h.vault.data[documentRecordVaultPath(mongoProject)]
+			record := h.vault.at(documentRecordVaultPath(mongoProject))
 			if record[domain.CredentialCollectionsKey] != h.declaredNow(t) {
 				t.Fatalf("the engine still holds %s", record[domain.CredentialCollectionsKey])
 			}

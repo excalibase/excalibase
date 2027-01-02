@@ -140,7 +140,7 @@ func TestLiveLateCopyReset(t *testing.T) {
 	}
 	pending := &pendingEnds{InstanceStore: fs}
 	vault := newFakeVault()
-	vault.data["projects/"+liveProject+"/credentials/admin"] = map[string]string{"host": inst.Host, "port": "5432", "database": "app", "username": "app", "password": oldPassword}
+	vault.file("projects/"+liveProject+"/credentials/admin", map[string]string{"host": inst.Host, "port": "5432", "database": "app", "username": "app", "password": oldPassword})
 	svc := NewProvisioningService(pending, nil, kube)
 	svc.SetVault(vault)
 	svc.SetCredentialVerifier(liveVerifier{kube: kube})

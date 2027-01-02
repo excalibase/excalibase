@@ -77,7 +77,7 @@ func TestVerifyRole_AMySQLDatabaseThatDropsTheConnectionIsUnavailable(t *testing
 func TestProbe_AsksAgainOfADatabaseThatDropsTheConnectionAndKeepsTheCause(t *testing.T) {
 	host, port, attempts := droppingDatabase(t)
 	vault := newFakeVault()
-	vault.data["projects/proj_a/credentials/excalibase_app"] = appRecord()
+	vault.file("projects/proj_a/credentials/excalibase_app", appRecord())
 	probe := &VaultDatabaseProbe{
 		vault: vault, overrides: dsnOverrides{host: host, port: strconv.Itoa(port), sslmode: "disable"},
 		timeout: 2 * time.Second, settle: 400 * time.Millisecond, interval: 30 * time.Millisecond,
@@ -96,10 +96,10 @@ func TestProbe_AsksAgainOfAMySQLDatabaseThatDropsTheConnection(t *testing.T) {
 	host, port, attempts := droppingDatabase(t)
 	ca := testca.New(t, "mysql ca")
 	vault := newFakeVault()
-	vault.data["projects/proj_a/credentials/excalibase_app"] = map[string]string{
+	vault.file("projects/proj_a/credentials/excalibase_app", map[string]string{
 		"host": "db.test", "port": strconv.Itoa(port), "username": "app", "password": "pw",
 		"database": "app", "engine": "mysql", domain.CredentialServerCAKey: ca.PEM,
-	}
+	})
 	probe := &VaultDatabaseProbe{
 		vault: vault, overrides: dsnOverrides{host: host, port: strconv.Itoa(port)},
 		timeout: 2 * time.Second, settle: 400 * time.Millisecond, interval: 30 * time.Millisecond,

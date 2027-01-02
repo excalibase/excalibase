@@ -69,7 +69,7 @@ func (f *replicaRecoveryFixture) madeByTheBuild(t *testing.T, replica *domain.Da
 	}
 	f.kube.ReplicaAccess[source.Namespace+"/"+replica.ProjectID] = access
 	f.kube.Namespaces[replica.Namespace] = true
-	f.vault.data[vaultCredentialPath(replica.ProjectID, roleReader)] = map[string]string{"password": "x"}
+	f.vault.file(vaultCredentialPath(replica.ProjectID, roleReader), map[string]string{"password": "x"})
 }
 
 func (f *replicaRecoveryFixture) pod() *ProvisioningService {
@@ -136,7 +136,7 @@ func TestAReplicaWhosePodStoppedIsSettledAsFailedAndWhatItMadeIsRemoved(t *testi
 	if f.kube.Namespaces[replica.Namespace] {
 		t.Error("the half-built namespace stayed")
 	}
-	if _, left := f.vault.data[vaultCredentialPath(replica.ProjectID, roleReader)]; left {
+	if _, left := f.vault.filed(vaultCredentialPath(replica.ProjectID, roleReader)); left {
 		t.Error("the filed read-only login stayed")
 	}
 	if !f.kube.Namespaces[replicaSrcNamespace(t, f)] {

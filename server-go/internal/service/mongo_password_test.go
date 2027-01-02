@@ -54,7 +54,7 @@ func TestCreateMongoUserTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMongoUser: %v", err)
 	}
-	if cred.Password != "sentinel-1" || h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != "sentinel-1" {
+	if cred.Password != "sentinel-1" || h.vault.at("projects/" + mongoProject + "/mongo-users/reporting")["password"] != "sentinel-1" {
 		t.Errorf("password = %q", cred.Password)
 	}
 }
@@ -70,7 +70,7 @@ func TestRotateMongoUserTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateMongoUser: %v", err)
 	}
-	if rotated.Password != "sentinel-2" || h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != "sentinel-2" {
+	if rotated.Password != "sentinel-2" || h.vault.at("projects/" + mongoProject + "/mongo-users/reporting")["password"] != "sentinel-2" {
 		t.Errorf("password = %q", rotated.Password)
 	}
 }

@@ -72,7 +72,7 @@ func TestRecoverInterruptedCreate_ACreateThatFinishedFirstKeepsEverything(t *tes
 	f := newCreateFixture(t)
 	row := f.startCut(t, postgresCreate())
 	f.dieAt(t, row, domain.StageRoleCreation, true, true)
-	logins := len(f.svc.vault.(*fakeVault).data)
+	logins := len(f.svc.vault.(*fakeVault).all())
 	f.svc.store = &finishingFirst{FileSystemStore: f.store}
 
 	if got := f.svc.RecoverInterruptedCreates(context.Background()); len(got) != 0 {
@@ -81,7 +81,7 @@ func TestRecoverInterruptedCreate_ACreateThatFinishedFirstKeepsEverything(t *tes
 	if got := f.row(t, row.ProjectID); got.Status != "ACTIVE" {
 		t.Fatalf("status %s", got.Status)
 	}
-	if !f.mock.Namespaces[row.Namespace] || len(f.svc.vault.(*fakeVault).data) != logins {
+	if !f.mock.Namespaces[row.Namespace] || len(f.svc.vault.(*fakeVault).all()) != logins {
 		t.Fatal("something of a finished project was removed")
 	}
 }

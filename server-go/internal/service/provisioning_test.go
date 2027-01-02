@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
-	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 const (
@@ -414,11 +412,11 @@ func TestDeprovisionDeletesVaultCredentials(t *testing.T) {
 
 	for _, r := range roles {
 		p := prefix + r
-		if _, leaked := v.data[p]; leaked {
+		if _, leaked := v.filed(p); leaked {
 			t.Errorf("vault path %s should be deleted, still present", p)
 		}
 	}
-	if _, ok := v.data["projects/other-proj/credentials/admin"]; !ok {
+	if _, ok := v.filed("projects/other-proj/credentials/admin"); !ok {
 		t.Error("unrelated project's credentials should not be deleted")
 	}
 }
@@ -453,7 +451,7 @@ func TestDeprovisionDoesNotSweepLegacyOrgScopedPaths(t *testing.T) {
 	if err := svc.Deprovision(context.Background(), testLegacyProj); err != nil {
 		t.Fatalf(testDeprovisionFmt, err)
 	}
-	if _, leaked := v.data[canonical]; leaked {
+	if _, leaked := v.filed(canonical); leaked {
 		t.Errorf("canonical path %s should be deleted", canonical)
 	}
 	// Legacy path is intentionally not swept by Deprovision.
@@ -767,79 +765,6 @@ func TestProvision_NamespaceUsesGeneratedRef(t *testing.T) {
 	}
 }
 
-// --- Fake vault for rollback tests ---
-
-type fakeVault struct {
-	data    map[string]map[string]string
-	deletes []string
-	putErr  error
-	// failPath makes a Put to exactly this path fail.
-	failPath string
-	// afterGet runs once after the next Get of exactly this path read it.
-	afterGetPath string
-	afterGet     func()
-}
-
-func newFakeVault() *fakeVault { return &fakeVault{data: map[string]map[string]string{}} }
-
-func (f *fakeVault) Get(p string) (map[string]string, error) {
-	if d, ok := f.data[p]; ok {
-		if f.afterGet != nil && p == f.afterGetPath {
-			hook := f.afterGet
-			f.afterGet = nil
-			defer hook()
-		}
-		return d, nil
-	}
-	return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, p)
-}
-func (f *fakeVault) Put(p string, d map[string]string) error {
-	if f.putErr != nil {
-		return f.putErr
-	}
-	if f.failPath != "" && p == f.failPath {
-		return errors.New("vault put failed")
-	}
-	f.data[p] = d
-	return nil
-}
-func (f *fakeVault) Delete(p string) error {
-	f.deletes = append(f.deletes, p)
-	delete(f.data, p)
-	return nil
-}
-func (f *fakeVault) DeletePrefix(prefix string) (int, error) {
-	if prefix == "" {
-		return 0, errors.New("empty prefix")
-	}
-	n := 0
-	for k := range f.data {
-		if strings.HasPrefix(k, prefix) {
-			f.deletes = append(f.deletes, k)
-			delete(f.data, k)
-			n++
-		}
-	}
-	return n, nil
-}
-func (f *fakeVault) List(prefix string) ([]string, error) {
-	out := []string{}
-	for k := range f.data {
-		if prefix == "" || strings.HasPrefix(k, prefix) {
-			out = append(out, k)
-		}
-	}
-	return out, nil
-}
-func (f *fakeVault) Sealed() bool                  { return false }
-func (f *fakeVault) GetPublicKey() (string, error) { return "", nil }
-func (f *fakeVault) PutIfAbsent(path string, data map[string]string) (bool, error) {
-	if _, err := f.Get(path); err == nil {
-		return false, nil
-	}
-	return true, f.Put(path, data)
-}
-
 // errVault returns a fixed error from List — used to verify Deprovision
 // logs+continues on vault outage rather than stranding the instance row.
 type errVault struct{ err error }
@@ -947,18 +872,18 @@ func TestProvisionFailure_RollsBackVaultWritesOnRoleCreationFailure(t *testing.T
 
 	// Admin vault entry must be rolled back (created then deleted)
 	adminPath := "projects/" + resp.ProjectID + "/credentials/admin"
-	if _, stillThere := v.data[adminPath]; stillThere {
+	if _, stillThere := v.filed(adminPath); stillThere {
 		t.Errorf("vault admin entry should be deleted by rollback, still at %s", adminPath)
 	}
 	// And the cleanup was actually called (shows up in deletes)
 	foundAdminDelete := false
-	for _, d := range v.deletes {
+	for _, d := range v.deleted() {
 		if d == adminPath {
 			foundAdminDelete = true
 		}
 	}
 	if !foundAdminDelete {
-		t.Errorf("expected Delete(%q), got deletes=%v", adminPath, v.deletes)
+		t.Errorf("expected Delete(%q), got deletes=%v", adminPath, v.deleted())
 	}
 
 	// Namespace also rolled back (LIFO: vault first, then namespace)

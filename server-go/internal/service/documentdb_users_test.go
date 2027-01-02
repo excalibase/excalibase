@@ -151,7 +151,7 @@ func TestCreateMongoUserReturnsThePasswordOnceAndFilesItInVault(t *testing.T) {
 	if cred.Username != "reporting" || cred.Role != MongoRoleRead || len(cred.Password) < 32 {
 		t.Fatalf("credential: %+v", cred)
 	}
-	record := h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]
+	record := h.vault.at("projects/" + mongoProject + "/mongo-users/reporting")
 	if record["password"] != cred.Password || record["role"] != string(MongoRoleRead) || record["username"] != "reporting" {
 		t.Errorf("vault record: %v", record)
 	}
@@ -304,8 +304,8 @@ func TestAFailedCreateLeavesNoRecord(t *testing.T) {
 	if _, err := h.svc.CreateMongoUser(context.Background(), mongoProject, "reporting", MongoRoleRead); err == nil {
 		t.Fatal("a refused CREATE ROLE was reported as success")
 	}
-	if len(h.vault.data) != 0 {
-		t.Errorf("vault kept a record for a user that does not exist: %v", h.vault.data)
+	if len(h.vault.all()) != 0 {
+		t.Errorf("vault kept a record for a user that does not exist: %v", h.vault.all())
 	}
 }
 
@@ -368,7 +368,7 @@ func TestRotateMongoUserSetsANewPassword(t *testing.T) {
 	if !strings.Contains(last, "ALTER ROLE") || strings.Contains(last, rotated.Password) {
 		t.Errorf("rotation statement: %q", last)
 	}
-	if h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != rotated.Password {
+	if h.vault.at("projects/" + mongoProject + "/mongo-users/reporting")["password"] != rotated.Password {
 		t.Error("vault still holds the old password")
 	}
 	if _, err := h.svc.RotateMongoUser(ctx, mongoProject, "nobody"); !errors.Is(err, ErrMongoUserNotFound) {
@@ -391,7 +391,7 @@ func TestDeleteMongoUserDropsTheRoleAndItsRecord(t *testing.T) {
 			t.Errorf("delete statement is missing %s: %q", want, last)
 		}
 	}
-	if _, ok := h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]; ok {
+	if _, ok := h.vault.filed("projects/" + mongoProject + "/mongo-users/reporting"); ok {
 		t.Error("vault still holds the deleted user")
 	}
 	if err := h.svc.DeleteMongoUser(ctx, mongoProject, "reporting"); !errors.Is(err, ErrMongoUserNotFound) {
@@ -502,8 +502,8 @@ func expectUndone(t *testing.T, h *mongoUsersHarness) {
 	if slices.Contains(h.peerLines(t), "local postgres reporting") {
 		t.Errorf("peer line left behind: %q", h.peerLines(t))
 	}
-	if len(h.vault.data) != 0 {
-		t.Errorf("vault kept a record: %v", h.vault.data)
+	if len(h.vault.all()) != 0 {
+		t.Errorf("vault kept a record: %v", h.vault.all())
 	}
 }
 
@@ -517,7 +517,7 @@ func TestADeleteWhosePeerLineCannotBeRemovedKeepsTheRecordForARetry(t *testing.T
 	if err := h.svc.DeleteMongoUser(ctx, mongoProject, "reporting"); err == nil {
 		t.Fatal("reported as deleted")
 	}
-	if _, ok := h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]; !ok {
+	if _, ok := h.vault.filed("projects/" + mongoProject + "/mongo-users/reporting"); !ok {
 		t.Error("record gone although the peer line stayed")
 	}
 	h.kube.UpdateCRDError = nil
@@ -608,7 +608,7 @@ func TestARefusedStatementLeavesTheRecordAsItWas(t *testing.T) {
 	if err := h.svc.DeleteMongoUser(ctx, mongoProject, "reporting"); err == nil {
 		t.Error("a refused DROP was reported as a delete")
 	}
-	if h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != first.Password {
+	if h.vault.at("projects/" + mongoProject + "/mongo-users/reporting")["password"] != first.Password {
 		t.Error("the vault record changed although the database did not")
 	}
 	if _, err := h.svc.CreateMongoUser(ctx, mongoProject, "exists_db", MongoRoleRead); err == nil {
@@ -689,7 +689,7 @@ func TestVaultReadAndDeleteFailuresAreReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A nested path is not a user of this project.
-	h.vault.data["projects/"+mongoProject+"/mongo-users/reporting/extra"] = map[string]string{}
+	h.vault.file("projects/"+mongoProject+"/mongo-users/reporting/extra", map[string]string{})
 	users, err := h.svc.ListMongoUsers(ctx, mongoProject)
 	if err != nil || len(users) != 1 {
 		t.Fatalf("list with a nested path: %v %+v", err, users)

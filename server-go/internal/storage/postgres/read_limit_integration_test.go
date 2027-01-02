@@ -132,6 +132,7 @@ var listReads = []struct {
 	read        func(*Store) error
 }{
 	{"databases of orgs", "database_instances", func(s *Store) error { _, err := s.FindByOrgs(context.Background(), []string{"o1"}); return err }},
+	{"all databases", "database_instances", func(s *Store) error { _, err := s.FindAll(); return err }},
 	{"places of databases", "database_instances", func(s *Store) error { _, err := s.DatabaseHomes(context.Background()); return err }},
 	{"projects of an org", "projects", func(s *Store) error { _, err := s.ProjectsOfOrg(context.Background(), "o1"); return err }},
 	{"services of an org", "projects", func(s *Store) error { _, err := s.ServicesOfOrg(context.Background(), "o1"); return err }},

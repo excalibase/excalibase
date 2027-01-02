@@ -62,10 +62,10 @@ func TestRotateCredentialsNamesTheRoleItDidNotChange(t *testing.T) {
 	if !errors.Is(err, ErrDatabaseUnavailable) || !strings.Contains(err.Error(), roleApp+" password was not changed") {
 		t.Fatalf("got %v", err)
 	}
-	if h.vault.data[rotAuthCurrent]["password"] == testutil.FixturePassword(roleAuthAdmin) {
+	if h.vault.at(rotAuthCurrent)["password"] == testutil.FixturePassword(roleAuthAdmin) {
 		t.Error("the role before it should have been rotated")
 	}
-	if h.vault.data[rotAppCurrent]["password"] != testutil.FixturePassword(roleApp) {
+	if h.vault.at(rotAppCurrent)["password"] != testutil.FixturePassword(roleApp) {
 		t.Error("the role that could not be reached was changed")
 	}
 	for _, path := range h.pendingPaths(t) {

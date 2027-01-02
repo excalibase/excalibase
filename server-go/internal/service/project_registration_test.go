@@ -187,7 +187,7 @@ func TestRegisterProjectFailsWhenRoleSetupFails(t *testing.T) {
 	if saved, _ := h.store.FindByProjectID(testRegProject); saved != nil {
 		t.Error("no project row may be left behind when credentials could not be set up")
 	}
-	if len(h.vault.deletes) == 0 {
+	if len(h.vault.deleted()) == 0 {
 		t.Error("vault entries written before the failure must be rolled back")
 	}
 }
@@ -208,15 +208,15 @@ func TestRegisterProjectRejectsAnEmptyProject(t *testing.T) {
 func TestRegisterProjectRefusesToOverwriteExistingVaultCredentials(t *testing.T) {
 	h := newRegistrationHarness(t)
 	existingPath := vaultCredentialPath(testRegProject, roleApp)
-	h.vault.data[existingPath] = map[string]string{
+	h.vault.file(existingPath, map[string]string{
 		"host": "victim-rw", "username": roleApp, "password": "victim-app-password",
-	}
+	})
 
 	err := h.svc.RegisterProject(context.Background(), restoredInstance(), RegistrationOptions{})
 	if !errors.Is(err, ErrProjectCredentialsExist) {
 		t.Fatalf("err: got %v, want ErrProjectCredentialsExist", err)
 	}
-	if got := h.vault.data[existingPath]["password"]; got != "victim-app-password" {
+	if got := h.vault.at(existingPath)["password"]; got != "victim-app-password" {
 		t.Errorf("existing credentials were overwritten: %q", got)
 	}
 	if saved, _ := h.store.FindByProjectID(testRegProject); saved != nil {

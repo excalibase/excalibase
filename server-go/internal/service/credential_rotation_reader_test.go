@@ -9,10 +9,10 @@ import (
 )
 
 func (h *rotationHarness) fileReader() {
-	h.vault.data[rotReaderCurrent] = map[string]string{
+	h.vault.file(rotReaderCurrent, map[string]string{
 		"host": "h.local", "port": "5432", "database": "app",
 		"username": roleReader, "password": testutil.FixturePassword(roleReader),
-	}
+	})
 }
 
 // EXC-1090: the dialog promises the read-only login's password changes too, so the answer to a reset
@@ -25,7 +25,7 @@ func TestRotateCredentialsShowsTheReaderPasswordOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateCredentials: %v", err)
 	}
-	filed := h.vault.data[rotReaderCurrent]["password"]
+	filed := h.vault.at(rotReaderCurrent)["password"]
 	if filed == testutil.FixturePassword(roleReader) {
 		t.Fatal("the reader was not rotated")
 	}

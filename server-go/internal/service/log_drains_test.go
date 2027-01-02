@@ -117,9 +117,9 @@ func TestLogDrains_CreateKeepsTheKeyInTheVaultOnly(t *testing.T) {
 	if strings.Contains(fmt.Sprintf("%+v", stored), "dd-key-proj-a") {
 		t.Error("the key reached the drain row")
 	}
-	secret := f.vault.data["projects/proj-a/logdrains/"+drain.ID]
+	secret := f.vault.at("projects/proj-a/logdrains/" + drain.ID)
 	if secret["secret"] != "dd-key-proj-a" {
-		t.Errorf("vault = %v", f.vault.data)
+		t.Errorf("vault = %v", f.vault.all())
 	}
 	has, err := f.svc.HasSecret(drain)
 	if err != nil || !has {
@@ -147,8 +147,8 @@ func TestLogDrains_CreateValidates(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	if len(f.store.Items) != 0 || len(f.vault.data) != 0 {
-		t.Errorf("refused drains left state: %v %v", f.store.Items, f.vault.data)
+	if len(f.store.Items) != 0 || len(f.vault.all()) != 0 {
+		t.Errorf("refused drains left state: %v %v", f.store.Items, f.vault.all())
 	}
 }
 
@@ -161,8 +161,8 @@ func TestLogDrains_AtMostThreePerProject(t *testing.T) {
 	if !errors.Is(err, domain.ErrLogDrainLimit) {
 		t.Fatalf("err = %v", err)
 	}
-	if len(f.vault.data) != MaxLogDrainsPerProject {
-		t.Errorf("the refused drain's key stayed in the vault: %d keys", len(f.vault.data))
+	if len(f.vault.all()) != MaxLogDrainsPerProject {
+		t.Errorf("the refused drain's key stayed in the vault: %d keys", len(f.vault.all()))
 	}
 	f.datadog(t, "proj-b")
 }
@@ -186,14 +186,14 @@ func TestLogDrains_UpdateReplacesSecretAndTogglesEnabled(t *testing.T) {
 	if err != nil || updated.Name != "renamed" || updated.DatadogSite != "us5" {
 		t.Fatalf("Update = %+v, %v", updated, err)
 	}
-	if f.vault.data["projects/proj-a/logdrains/"+drain.ID]["secret"] != "new-key" {
+	if f.vault.at("projects/proj-a/logdrains/" + drain.ID)["secret"] != "new-key" {
 		t.Error("secret not replaced")
 	}
 	// An empty secret keeps the stored one.
 	if _, err := f.svc.Update(ctx, "proj-a", drain.ID, UpdateLogDrainInput{Secret: strPtr("")}); err != nil {
 		t.Fatal(err)
 	}
-	if f.vault.data["projects/proj-a/logdrains/"+drain.ID]["secret"] != "new-key" {
+	if f.vault.at("projects/proj-a/logdrains/" + drain.ID)["secret"] != "new-key" {
 		t.Error("an empty secret erased the key")
 	}
 
@@ -228,7 +228,7 @@ func TestLogDrains_HTTPSHeaderRules(t *testing.T) {
 	if err != nil || cleared.HeaderName != "" {
 		t.Fatalf("clear = %+v, %v", cleared, err)
 	}
-	if entry := f.vault.data["projects/proj-a/logdrains/"+drain.ID]; entry["secret"] != "" || entry["url"] != "https://logs.example.com/in" {
+	if entry := f.vault.at("projects/proj-a/logdrains/" + drain.ID); entry["secret"] != "" || entry["url"] != "https://logs.example.com/in" {
 		t.Errorf("clearing the header: vault %v", entry)
 	}
 }
@@ -251,8 +251,8 @@ func TestLogDrains_OtherProjectsDrainIsNotFound(t *testing.T) {
 	if err := f.svc.Delete(ctx, "proj-a", drain.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.vault.data) != 0 || len(f.store.Items) != 0 {
-		t.Errorf("delete left %v %v", f.vault.data, f.store.Items)
+	if len(f.vault.all()) != 0 || len(f.store.Items) != 0 {
+		t.Errorf("delete left %v %v", f.vault.all(), f.store.Items)
 	}
 }
 
@@ -517,7 +517,7 @@ func TestLogDrains_AckRefusesNonsense(t *testing.T) {
 func TestLogDrains_MissingKeyFailsTheDrain(t *testing.T) {
 	f := newDrainFixture(t)
 	drain := f.datadog(t, "proj-a")
-	delete(f.vault.data, "projects/proj-a/logdrains/"+drain.ID)
+	f.vault.drop("projects/proj-a/logdrains/" + drain.ID)
 	f.now = drainNow.Add(time.Minute)
 	if batches := f.pull(t); len(batches) != 0 {
 		t.Fatalf("sent without its key: %+v", batches)
@@ -534,7 +534,7 @@ func TestLogDrains_PullBoundsDrainsPerCall(t *testing.T) {
 		id := fmt.Sprintf("ld_%016d", i)
 		f.store.Items[id] = domain.LogDrain{ID: id, ProjectID: "proj-a", Kind: logdrain.KindHTTPS, URL: "https://logs.example.com/...",
 			Enabled: true, Status: domain.LogDrainActive, CursorNS: drainNow.UnixNano(), NextAttemptAt: drainNow}
-		f.vault.data["projects/proj-a/logdrains/"+id] = map[string]string{"url": "https://logs.example.com/in"}
+		f.vault.file("projects/proj-a/logdrains/"+id, map[string]string{"url": "https://logs.example.com/in"})
 		f.reader.lines[drainLogSelector(f.instances["proj-a"])] = []logdrain.Line{lineAt(time.Second, "x")}
 	}
 	f.now = drainNow.Add(time.Minute)
@@ -555,7 +555,7 @@ func TestLogDrains_UpdateDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved, err := f.svc.Update(ctx, "proj-a", https.ID, UpdateLogDrainInput{URL: strPtr("https://Other.Example.com:443/v2")})
-	if err != nil || moved.URL != "https://other.example.com/..." || f.vault.data["projects/proj-a/logdrains/"+https.ID]["url"] != "https://other.example.com/v2" {
+	if err != nil || moved.URL != "https://other.example.com/..." || f.vault.at("projects/proj-a/logdrains/" + https.ID)["url"] != "https://other.example.com/v2" {
 		t.Fatalf("move = %+v, %v", moved, err)
 	}
 	if _, err := f.svc.Update(ctx, "proj-a", https.ID, UpdateLogDrainInput{URL: strPtr("https://[::1]/")}); !errors.Is(err, logdrain.ErrInvalidDrain) {
@@ -597,15 +597,15 @@ func TestLogDrains_FullURLStaysInTheVault(t *testing.T) {
 	if drain.URL != "https://logs.example.com/..." || strings.Contains(fmt.Sprintf("%+v", f.store.Items[drain.ID]), "TOKEN123") {
 		t.Errorf("drain %+v", f.store.Items[drain.ID])
 	}
-	if f.vault.data["projects/proj-a/logdrains/"+drain.ID]["url"] != "https://logs.example.com/receiver/TOKEN123" {
-		t.Errorf("vault %v", f.vault.data)
+	if f.vault.at("projects/proj-a/logdrains/" + drain.ID)["url"] != "https://logs.example.com/receiver/TOKEN123" {
+		t.Errorf("vault %v", f.vault.all())
 	}
 	// Sending the shown URL back keeps the stored one.
 	if _, err := f.svc.Update(context.Background(), "proj-a", drain.ID, UpdateLogDrainInput{URL: strPtr(drain.URL), Name: strPtr("n")}); err != nil {
 		t.Fatal(err)
 	}
-	if f.vault.data["projects/proj-a/logdrains/"+drain.ID]["url"] != "https://logs.example.com/receiver/TOKEN123" {
-		t.Errorf("the shown URL replaced the stored one: %v", f.vault.data)
+	if f.vault.at("projects/proj-a/logdrains/" + drain.ID)["url"] != "https://logs.example.com/receiver/TOKEN123" {
+		t.Errorf("the shown URL replaced the stored one: %v", f.vault.all())
 	}
 }
 
@@ -625,7 +625,7 @@ func TestLogDrains_StoredHeaderValueDoesNotFollowARetarget(t *testing.T) {
 			t.Errorf("%+v: %v", input, err)
 		}
 	}
-	if got := f.vault.data["projects/proj-a/logdrains/"+drain.ID]["url"]; got != "https://logs.example.com/receiver/TOKEN123" {
+	if got := f.vault.at("projects/proj-a/logdrains/" + drain.ID)["url"]; got != "https://logs.example.com/receiver/TOKEN123" {
 		t.Errorf("a refused update moved the endpoint: %s", got)
 	}
 	// One host can serve many tenants, so a new path is a new endpoint too.
@@ -636,7 +636,7 @@ func TestLogDrains_StoredHeaderValueDoesNotFollowARetarget(t *testing.T) {
 	if err != nil || moved.URL != "https://new.example.net/..." {
 		t.Fatalf("retarget with a new value: %+v, %v", moved, err)
 	}
-	if f.vault.data["projects/proj-a/logdrains/"+drain.ID]["secret"] != "Bearer new" {
+	if f.vault.at("projects/proj-a/logdrains/" + drain.ID)["secret"] != "Bearer new" {
 		t.Error("new value not stored")
 	}
 	if _, err := f.svc.Update(ctx, "proj-a", drain.ID, UpdateLogDrainInput{HeaderName: strPtr(""), Secret: strPtr("x")}); !errors.Is(err, logdrain.ErrInvalidDrain) {
@@ -673,7 +673,7 @@ func TestLogDrains_PullStaysWithinItsByteBudget(t *testing.T) {
 		id := fmt.Sprintf("ld_extra%08d", i)
 		f.store.Items[id] = domain.LogDrain{ID: id, ProjectID: "proj-a", Kind: logdrain.KindDatadog, DatadogSite: "us1",
 			Enabled: true, CursorNS: drainNow.UnixNano(), NextAttemptAt: drainNow}
-		f.vault.data["projects/proj-a/logdrains/"+id] = map[string]string{"secret": "k"}
+		f.vault.file("projects/proj-a/logdrains/"+id, map[string]string{"secret": "k"})
 	}
 	f.now = drainNow.Add(time.Minute)
 	batches, err := f.svc.Pull(ctx, logdrain.MaxDrainsPerPull)
@@ -744,7 +744,7 @@ func TestLogDrains_FailedUpdateRestoresTheVaultEntry(t *testing.T) {
 	if _, err := f.svc.Update(context.Background(), "proj-a", drain.ID, UpdateLogDrainInput{URL: strPtr("https://new.example.net/in"), Secret: strPtr("Bearer new")}); err == nil {
 		t.Fatal("want the store error")
 	}
-	if entry := f.vault.data["projects/proj-a/logdrains/"+drain.ID]; entry["url"] != "https://logs.example.com/receiver/TOKEN123" || entry["secret"] != "Bearer stored" {
+	if entry := f.vault.at("projects/proj-a/logdrains/" + drain.ID); entry["url"] != "https://logs.example.com/receiver/TOKEN123" || entry["secret"] != "Bearer stored" {
 		t.Errorf("vault %v", entry)
 	}
 }
