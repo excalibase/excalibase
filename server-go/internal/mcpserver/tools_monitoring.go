@@ -40,7 +40,7 @@ func monitoringTools() []entry {
 		tool("get_database_info", "The project database's disk (size, limit, used), plan, CPU, memory and tunable settings; use it when a disk fills up. No secrets. "+
 			"Kubernetes only: a database on a single host is refused. The tunable settings and the used size are Postgres only: a MySQL database reports neither.", readTool, getDatabaseInfo),
 		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and the connection string with <password> in place of the password, the same one Studio shows. A string with sslrootcert, ssl-ca or tlsCAFile needs caCertificate saved as <projectId>-ca.crt in the folder you connect from. "+
-			"There is no internal address: an app hosted on Excalibase gets DATABASE_URL injected (declare it with database_env in create_app or update_app). "+
+			"There is no internal address: an app hosted on Excalibase reads the database only once one of its variables refers to it: after create_app, call update_app with database_env (for another database of the project, bind_app_database), then deploy_app. "+
 			"Needs Developer. Opening or closing the public port is an Admin's choice in Studio.", readTool, getDBEndpoint),
 		tool("get_auth_settings", "How the project's end users may sign in: email verification and site URL always; redirect URLs and who may sign up only while a sign-in flag "+
 			"(OAuth, email code or guest) is on; email codes and guest sign-in while their features are on; and the OAuth providers with their callback URLs while OAuth is on. "+

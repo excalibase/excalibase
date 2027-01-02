@@ -9,7 +9,7 @@ import { api } from './client';
 // cluster CA. Studio prints what it is told and decides none of it.
 //
 // The in-cluster address is never sent to an ordinary user (EXC-759): an app
-// hosted beside the database gets DATABASE_URL injected, so there is nothing
+// hosted beside the database refers to it in a variable, so there is nothing
 // for Studio to show. Only a platform admin's response carries it, and no page
 // reads it.
 

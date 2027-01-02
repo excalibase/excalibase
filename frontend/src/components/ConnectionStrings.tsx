@@ -95,7 +95,7 @@ export function MongoStrings({ projectId, endpoint, credentials, hostsApps }: Se
 
   return (
     <>
-      {hostsApps && <AppsConnectionNote />}
+      {hostsApps && <AppsConnectionNote mongo />}
       {external && <StringRow testId="conn-mongo-public" label={publicLabel(endpoint)} value={uri} />}
       {external && endpoint?.singleHost && <SshTunnelNote port={external.port} />}
       {external && <MongoCertificate projectId={projectId} pem={pem} />}

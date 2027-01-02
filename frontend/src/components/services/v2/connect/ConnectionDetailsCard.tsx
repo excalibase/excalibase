@@ -26,7 +26,7 @@ export function ConnectionDetailsCard({ projectId, documentDb = false, studioTab
       {documentDb && data.publicEnabled && data.mongo?.available && data.mongo.port && <CopyRow label="MongoDB port" value={String(data.mongo.port)} />}
       {data.publicEnabled && data.available && <CopyRow label={documentDb ? 'PostgreSQL port' : 'Port'} value={String(data.port)} />}
       <Note>
-        Apps in this project use the <code className="text-text-primary">DATABASE_URL</code> reference, so there is no address to copy for them.
+        An app of this project needs no address from here: the card for your apps below says how it gets to read this database.
         {!(data.publicEnabled && data.available) && ' The port for your laptop or other tools appears once you open the public port below.'}
       </Note>
       {studioTablesNote && <Note>A migration tool that connects with these details gets &quot;must be owner&quot; when it alters a table made in Studio: change that table in Studio.</Note>}

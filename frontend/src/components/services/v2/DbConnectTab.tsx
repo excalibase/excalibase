@@ -1,4 +1,5 @@
 import { useProjectEndpoint } from '../../../api/projectEndpoint';
+import { AppsConnectionNote } from '../../AppsConnectionNote';
 import { ConnectionStrings } from '../../ConnectionStrings';
 import { PublicPortCard } from '../../PublicPortCard';
 import { SshTunnelCard } from '../../sshkeys/SshTunnelCard';
@@ -46,7 +47,7 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       <ConnectApiCard projectId={project.projectId} />
       <ConnectionDetailsCard projectId={project.projectId} documentDb={documentDb} studioTablesNote={!mysql} />
       <ConnectCard title="From your apps in this project">
-        <p className="text-text-tertiary">Apps get <code className="text-text-primary">DATABASE_URL</code> automatically. Nothing to copy.</p>
+        <AppsConnectionNote />
       </ConnectCard>
       <PublicPortCard
         projectId={project.projectId}

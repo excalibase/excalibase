@@ -127,7 +127,7 @@ describe('ConnectionStrings — apps versus public', () => {
       endpoint: { ...PUBLIC_ENDPOINT, publicEnabled: false, available: false, port: 0, caCertificate: '' },
     });
     expect(await screen.findByTestId('apps-database-url-note')).toHaveTextContent(
-      'Apps you host on Excalibase get DATABASE_URL injected automatically. There is nothing to copy.',
+      'An app reads this database only when one of its variables refers to it.',
     );
     expect(screen.queryByTestId('conn-postgres-internal')).not.toBeInTheDocument();
     expect(screen.queryByTestId('conn-postgres-public')).not.toBeInTheDocument();

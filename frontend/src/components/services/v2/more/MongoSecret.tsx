@@ -43,7 +43,7 @@ export function MongoSecret({ cred, endpoint, hostsApps, onDone }: { readonly cr
       <CopyRow label="Password" value={cred.password} />
       {uri && <CopyRow label="Public connection string" value={uri} />}
       {uri && endpoint && <MongoCertificate projectId={endpoint.projectId} pem={endpoint.caCertificate} />}
-      {hostsApps && <AppsConnectionNote />}
+      {hostsApps && <AppsConnectionNote mongo />}
       <button type="button" className="pri self-start" onClick={onDone}>I have saved it</button>
     </section>
   );
