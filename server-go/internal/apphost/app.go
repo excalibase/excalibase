@@ -529,7 +529,7 @@ func (a *App) Validate() error {
 	if err := validateEgress(a.Egress); err != nil {
 		return err
 	}
-	if err := validateArgs(a.Args); err != nil {
+	if err := validateStartArgs(a.Args); err != nil {
 		return err
 	}
 	if err := validateDeployPolicy(a); err != nil {

@@ -8,6 +8,7 @@ import { AppDiskCard } from '../../../containers/AppDiskCard';
 import { AppDomains } from '../../../containers/AppDomains';
 import { DeployPolicyCard } from '../../../containers/DeployPolicyCard';
 import { describeTier } from '../../../containers/appCopy';
+import { ExposureChoice } from '../../../containers/AppForm';
 import { hasErrors, initialValues, toAppSubmission, validateAppForm, type AppFormErrors, type AppFormValues } from '../../../containers/appFormModel';
 import { Field } from '../add/Field';
 import { parseStartCommand, writeStartCommand } from '../add/startCommand';
@@ -71,11 +72,12 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
         </div>
       )}
       <Section id="app-source" title="Source">
+        <ExposureChoice internal={values.internal} disabled={disabled} onChange={(internal) => set({ internal })} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id="app-set-image" label="Image" error={errors.image}>
             <input id="app-set-image" className="inp font-mono" value={values.image} disabled={disabled} onChange={(e) => set({ image: e.target.value })} />
           </Field>
-          {!app.internal && (
+          {!values.internal && (
             <Field id="app-set-port" label="Port the app listens on" error={errors.port}>
               <input id="app-set-port" className="inp" inputMode="numeric" value={values.port} disabled={disabled} onChange={(e) => set({ port: e.target.value })} />
             </Field>
@@ -88,8 +90,8 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
               {Array.from({ length: maxReplicas + 1 }, (_, n) => <option key={n} value={String(n)}>{n}</option>)}
             </select>
           </Field>
-          {!app.internal && (
-            <Field id="app-set-health" label="Health check path" hint="A path that answers when the app is ready, e.g. /healthz." error={errors.healthCheckPath}>
+          {!values.internal && (
+            <Field id="app-set-health" label="Health check path" hint="A path that answers when the app is ready, e.g. /healthz. While it answers with an error, the app may get no visitors." error={errors.healthCheckPath}>
               <input id="app-set-health" className="inp font-mono" value={values.healthCheckPath} disabled={disabled} onChange={(e) => set({ healthCheckPath: e.target.value })} />
             </Field>
           )}

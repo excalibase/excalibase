@@ -227,14 +227,17 @@ type Deploy struct {
 	CommitSHA string `json:"commitSha,omitempty"`
 	// Config never reaches the API response: it is marshaled directly by the
 	// store, not through this struct's JSON tags.
-	Config        DeployConfig `json:"-"`
-	RedeployOf    string       `json:"redeployOf,omitempty"`
-	Kind          string       `json:"kind"`
-	Status        string       `json:"status"`
-	FailureReason string       `json:"failureReason,omitempty"`
-	CreatedBy     string       `json:"createdBy"`
-	CreatedAt     time.Time    `json:"createdAt"`
-	FinishedAt    *time.Time   `json:"finishedAt,omitempty"`
+	Config     DeployConfig `json:"-"`
+	RedeployOf string       `json:"redeployOf,omitempty"`
+	// SettingsNote, on a redeploy that is the newest deploy, says that the app's settings name another version (EXC-1624).
+	// It is worked out when the deploy is answered and never stored.
+	SettingsNote  string     `json:"settingsNote,omitempty"`
+	Kind          string     `json:"kind"`
+	Status        string     `json:"status"`
+	FailureReason string     `json:"failureReason,omitempty"`
+	CreatedBy     string     `json:"createdBy"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
 	// Claimed says some replica has claimed this deploy's watch (set by ListUnfinished only):
 	// a deploy never claimed was left by a replica from before claims, which keeps the old time-based grace.
 	Claimed bool `json:"-"`

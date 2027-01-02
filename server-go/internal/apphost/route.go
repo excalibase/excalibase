@@ -46,9 +46,14 @@ func (r Route) URL(appName, projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return r.HostURL(host), nil
+}
+
+// HostURL is the address of a host on this route.
+func (r Route) HostURL(host string) string {
 	scheme := "https"
 	if !r.TLS {
 		scheme = "http"
 	}
-	return (&url.URL{Scheme: scheme, Host: host}).String(), nil
+	return (&url.URL{Scheme: scheme, Host: host}).String()
 }

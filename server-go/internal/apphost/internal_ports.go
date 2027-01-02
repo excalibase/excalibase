@@ -36,7 +36,7 @@ func validateInternalPorts(httpPort int, ports []InternalPort) error {
 			return fmt.Errorf("internal port %d: must be between %d and %d", port.Port, MinInternalPort, MaxInternalPort)
 		}
 		if port.Port == httpPort {
-			return errors.New("an internal port cannot be the app's HTTP port")
+			return fmt.Errorf("port %d is already the app's HTTP port; if the app serves no web pages, make it an internal service, which has no HTTP port, in Studio or over the API. The project's other apps reach it once the private network is on, in the project's settings. Otherwise choose another internal port", port.Port)
 		}
 		if seen[port.Port] {
 			return fmt.Errorf("internal port %d is declared twice", port.Port)

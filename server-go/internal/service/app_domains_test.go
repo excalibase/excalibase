@@ -355,7 +355,7 @@ func TestSweep_ACNAMEThatComesBackResetsTheCount(t *testing.T) {
 func TestListDomains_ShowTheTarget(t *testing.T) {
 	f := newDomainFixture(t)
 	f.add(t, "shop.example.com")
-	views, err := f.svc.List(f.app.ProjectID, f.app.ID)
+	views, err := f.svc.List(context.Background(), f.app.ProjectID, f.app.ID)
 	if err != nil || len(views) != 1 || views[0].CNAMETarget != appHost {
 		t.Fatalf("List = %+v, %v", views, err)
 	}
@@ -425,7 +425,7 @@ func TestVerifyDomain_EdgeCases(t *testing.T) {
 	if err := f.svc.Remove(context.Background(), f.app.ProjectID, f.app.ID, "nope"); !errors.Is(err, apphost.ErrDomainNotFound) {
 		t.Fatalf("remove missing: %v", err)
 	}
-	if _, err := f.svc.List(f.app.ProjectID, "nope"); !errors.Is(err, apphost.ErrAppNotFound) {
+	if _, err := f.svc.List(context.Background(), f.app.ProjectID, "nope"); !errors.Is(err, apphost.ErrAppNotFound) {
 		t.Fatalf("list missing app: %v", err)
 	}
 }
@@ -510,7 +510,7 @@ func TestAddDomain_AnAppOverTheLimitKeepsItsDomains(t *testing.T) {
 	if got, _ := f.store.List(f.app.ProjectID, f.app.ID); len(got) != 4 {
 		t.Fatalf("held %d, want the 4 it had", len(got))
 	}
-	views, err := f.svc.List(f.app.ProjectID, f.app.ID)
+	views, err := f.svc.List(context.Background(), f.app.ProjectID, f.app.ID)
 	if err != nil || len(views) != 4 {
 		t.Fatalf("List = %d, %v", len(views), err)
 	}

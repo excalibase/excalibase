@@ -24,7 +24,7 @@ export function Fact({ label, children }: { readonly label: string; readonly chi
 }
 
 export function Notice({ children, testId }: { readonly children: React.ReactNode; readonly testId?: string }) {
-  return <p data-testid={testId} className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary">{children}</p>;
+  return <p data-testid={testId} className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary break-words">{children}</p>;
 }
 
 // The tables of the Deploys, Variables and Access views: one look, the Design system's.

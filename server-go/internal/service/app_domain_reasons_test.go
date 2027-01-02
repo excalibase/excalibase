@@ -91,7 +91,7 @@ func TestSweep_ACertificateFailureShowsOurSentence(t *testing.T) {
 				}
 				wantCustomerReason(t, got.FailureReason, cause.want)
 				// What was stored is one of ours, so reading it keeps it.
-				listed, err := f.svc.List(f.app.ProjectID, f.app.ID)
+				listed, err := f.svc.List(context.Background(), f.app.ProjectID, f.app.ID)
 				if err != nil || len(listed) != 1 || listed[0].FailureReason != got.FailureReason {
 					t.Fatalf("read back %v %+v, want %q", err, listed, got.FailureReason)
 				}
@@ -167,7 +167,7 @@ func TestSweep_ADetachedDomainSaysToVerifyAgain(t *testing.T) {
 	if err := f.store.SetStatus(d.ID, apphost.DomainDetached, "old text "+internalDetail, 7, f.now); err != nil {
 		t.Fatal(err)
 	}
-	listed, err := f.svc.List(f.app.ProjectID, f.app.ID)
+	listed, err := f.svc.List(context.Background(), f.app.ProjectID, f.app.ID)
 	if err != nil || len(listed) != 1 {
 		t.Fatalf("list: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestListDomains_ATextStoredBeforeIsNotShownUnlessItIsOurs(t *testing.T) {
 		if err := f.store.SetStatus(d.ID, apphost.DomainIssueFailed, text, 1, f.now); err != nil {
 			t.Fatal(err)
 		}
-		listed, err := f.svc.List(f.app.ProjectID, f.app.ID)
+		listed, err := f.svc.List(context.Background(), f.app.ProjectID, f.app.ID)
 		if err != nil || len(listed) != 1 {
 			t.Fatalf("list: %v %+v", err, listed)
 		}

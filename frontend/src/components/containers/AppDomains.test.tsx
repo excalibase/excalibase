@@ -64,6 +64,13 @@ describe('AppDomains', () => {
     expect(row).toHaveTextContent(/waiting for dns/i);
   });
 
+  test('while the address cannot be read, the domains are shown and no address is made up', async () => {
+    renderDomains([{ ...pending, cnameTarget: '' }]);
+    const row = await screen.findByTestId('domain-row-shop.example.com');
+    expect(row).toHaveTextContent('The address to point at could not be read just now. Reload the page in a minute.');
+    expect(row).not.toHaveTextContent('Add a CNAME record');
+  });
+
   test('the domain field shows a subdomain example and refuses a bare domain in words', async () => {
     renderDomains([]);
     expect(await screen.findByTestId('domain-input')).toHaveAttribute(

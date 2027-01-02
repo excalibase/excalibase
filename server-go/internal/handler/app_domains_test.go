@@ -32,7 +32,7 @@ func (f *fakeDomains) Add(_ context.Context, projectID, appID, host string) (*se
 	return f.view(host), nil
 }
 
-func (f *fakeDomains) List(projectID, appID string) ([]*service.DomainView, error) {
+func (f *fakeDomains) List(_ context.Context, projectID, appID string) ([]*service.DomainView, error) {
 	f.calls = append(f.calls, "list:"+projectID+"/"+appID)
 	if f.err != nil {
 		return nil, f.err

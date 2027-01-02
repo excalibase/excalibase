@@ -190,7 +190,7 @@ const READ_ONLY_FILESYSTEM = /read-only file system/i;
 
 // What a developer does about a write the read-only root refused: stock web servers write their cache and pid files.
 export const READ_ONLY_HINT =
-  'The app tried to write somewhere that is read-only. Its files are read-only; it can write to /tmp, /var/cache, /var/run, its disk and any VOLUME path its image declares. Point its cache, pid and temporary files there.';
+  'The app tried to write somewhere that is read-only. Its files are read-only; it can write to /tmp, /var/cache, /var/run, its disk and any VOLUME path its image declares. Point its cache, pid and temporary files there. An image that has to change its own program files when it starts cannot run here. Use another image, or build your own from it that writes those files to /tmp or to its disk.';
 
 export const readOnlyFilesystemHint = (text?: string): string | undefined =>
   text && READ_ONLY_FILESYSTEM.test(text) ? READ_ONLY_HINT : undefined;

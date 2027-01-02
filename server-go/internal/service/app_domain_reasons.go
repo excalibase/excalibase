@@ -150,6 +150,10 @@ func lookupDetachedReason(host string) string {
 	return fmt.Sprintf("the CNAME of %s could not be looked up for too long, so the domain was disconnected; verify it again", host)
 }
 
+func addressInUseReason(target string) string {
+	return fmt.Sprintf("another app of this project was renamed and still answers at %s; deploy that app, then verify this domain again", target)
+}
+
 // ourReasons matches every reason this service writes, so a text stored by an older version is known.
 var ourReasons = func() *regexp.Regexp {
 	const name = `[^ :]+`
@@ -163,6 +167,7 @@ var ourReasons = func() *regexp.Regexp {
 		name + ` has no CNAME; add one pointing at ` + name,
 		name + ` has a CNAME to ` + name + `, not ` + name,
 		`the CNAME of ` + name + ` points at "[^" ]*", not ` + name,
+		named(addressInUseReason("HOST")),
 		named(lookupFailedReason("HOST")),
 		named(lookupDetachedReason("HOST")),
 		regexp.QuoteMeta(routeNotWrittenReason),
@@ -172,8 +177,20 @@ var ourReasons = func() *regexp.Regexp {
 	}, "|") + `)$`)
 }()
 
-// shownReason is a stored reason as the customer reads it.
+// detachedCNAME is the reason of a domain taken off for what its CNAME named.
+var detachedCNAME = regexp.MustCompile(`^the CNAME of [^ :]+ points at "[^" ]*", not [^ :]+$`)
+
+const detachedNext = ". The domain was disconnected. If its record names an address this app has or had, for example " +
+	"before a rename, click Verify: the record can stay as it is. Otherwise change the record first, then click Verify"
+
+// shownReason is a stored reason as the customer reads it. target is empty while it cannot be read.
 func shownReason(stored, status, target string) string {
+	if status == apphost.DomainDetached && detachedCNAME.MatchString(stored) {
+		return stored + detachedNext
+	}
+	if target == "" {
+		target = "the app's own address"
+	}
 	if stored == "" || ourReasons.MatchString(stored) {
 		return stored
 	}

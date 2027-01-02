@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { PartialSaveError, apiErrorMessage, deployApp, useCreateApp, type App } from '../../../../api/apps';
 import { useRegistryCredentials, useSetRegistryCredential } from '../../../../api/registryCredentials';
 import { isTrustRequired } from '../../../../api/trust';
+import { ExposureChoice } from '../../../containers/AppForm';
 import { hasErrors, initialValues, toAppSubmission, validateAppForm, type AppFormErrors, type EnvRow } from '../../../containers/appFormModel';
 import { VerifyAccountCard } from '../../../trust/VerifyAccountCard';
 import { ErrorState } from '../../../ui/v2/ErrorState';
@@ -108,19 +109,28 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
           </Field>
           <RegistryLoginField saved={saved} choice={choice} login={login} error={errors.login} onChoice={chooseLogin} onLogin={setLogin} />
         </div>
+        <ExposureChoice internal={values.internal} onChange={(internal) => set({ internal })} />
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field id="app-port" label="Port" hint="The port your app listens on." error={errors.port}>
-            <input id="app-port" className="inp" inputMode="numeric" value={values.port} onChange={(event) => set({ port: event.target.value })} />
-          </Field>
-          <Field id="app-health" label="Health check path" error={errors.healthCheckPath}>
-            <input id="app-health" className="inp font-mono" value={values.healthCheckPath} placeholder="/healthz" onChange={(event) => set({ healthCheckPath: event.target.value })} />
-          </Field>
+          {values.internal ? (
+            <Field id="app-internal-ports" label="Internal TCP ports" hint="Only this project's apps reach these, e.g. 6379." error={errors.internalPorts}>
+              <input id="app-internal-ports" className="inp" value={values.internalPorts} placeholder="6379" onChange={(event) => set({ internalPorts: event.target.value })} />
+            </Field>
+          ) : (
+            <>
+              <Field id="app-port" label="Port" hint="The port your app listens on." error={errors.port}>
+                <input id="app-port" className="inp" inputMode="numeric" value={values.port} onChange={(event) => set({ port: event.target.value })} />
+              </Field>
+              <Field id="app-health" label="Health check path" error={errors.healthCheckPath}>
+                <input id="app-health" className="inp font-mono" value={values.healthCheckPath} placeholder="/healthz" onChange={(event) => set({ healthCheckPath: event.target.value })} />
+              </Field>
+            </>
+          )}
           <Field id="app-start" label="Start command" note="optional" error={errors.command}>
             <input id="app-start" className="inp font-mono" value={command} placeholder="Use the image default" onChange={(event) => setCommand(event.target.value)} />
           </Field>
         </div>
         <AppVariables rows={values.env} errors={errors.env} databaseName={databaseName} mysql={mysql} onRows={(env) => set({ env })} onDraft={setDraft} />
-        <p className={HINT}>{sizeNote && `${sizeNote} `}The app gets an address on the platform; add your own domain later in Settings.</p>
+        <p className={HINT}>{sizeNote && `${sizeNote} `}{values.internal ? 'The app gets no address; the other apps of this project reach it on its internal ports, with the private network on.' : 'The app gets an address on the platform; add your own domain later in Settings.'}</p>
         {isTrustRequired(failure) && <VerifyAccountCard />}
         {failure != null && !isTrustRequired(failure) && <ErrorState title={apiErrorMessage(failure, 'The app could not be created')}>Nothing was deployed. Fix the problem and deploy again.</ErrorState>}
       </div>

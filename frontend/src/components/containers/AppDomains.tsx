@@ -112,8 +112,8 @@ function DomainRow({
   const status = STATUS[domain.status];
   return (
     <li className="px-4 py-3 text-sm space-y-1" data-testid={`domain-row-${domain.hostname}`}>
-      <div className="flex items-center justify-between gap-3">
-        <span className="font-mono text-text-primary">{domain.hostname}</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <span className="min-w-0 break-all font-mono text-text-primary">{domain.hostname}</span>
         <span className="flex items-center gap-2">
           <ToneBadge label={status.label} tone={status.tone} />
           {(domain.status === 'pending' || domain.status === 'detached') && (
@@ -140,11 +140,17 @@ function DomainRow({
       </div>
       {domain.status === 'pending' && (
         <p className="text-xs text-text-tertiary">
-          Add a CNAME record for {domain.hostname} pointing at{' '}
-          <span className="font-mono text-text-secondary">{domain.cnameTarget}</span>, then verify.
+          {domain.cnameTarget ? (
+            <>
+              Add a CNAME record for {domain.hostname} pointing at{' '}
+              <span className="font-mono text-text-secondary">{domain.cnameTarget}</span>, then verify.
+            </>
+          ) : (
+            'The address to point at could not be read just now. Reload the page in a minute.'
+          )}
         </p>
       )}
-      {domain.failureReason && <p className="text-xs text-red-400">{domain.failureReason}</p>}
+      {domain.failureReason && <p className="text-xs text-red-400 break-words">{domain.failureReason}</p>}
     </li>
   );
 }
@@ -202,7 +208,7 @@ export function AppDomains({
               setCheckedHost('');
             }}
             onBlur={() => setCheckedHost(hostname)}
-            className={inputClass}
+            className={`${inputClass} min-w-0`}
             data-testid="domain-input"
           />
           <button

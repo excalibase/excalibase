@@ -16,7 +16,7 @@ const maxDomainBodyBytes = 1024
 
 type AppDomains interface {
 	Add(ctx context.Context, projectID, appID, hostname string) (*service.DomainView, error)
-	List(projectID, appID string) ([]*service.DomainView, error)
+	List(ctx context.Context, projectID, appID string) ([]*service.DomainView, error)
 	Verify(ctx context.Context, projectID, appID, id string) (*service.DomainView, error)
 	Remove(ctx context.Context, projectID, appID, id string) error
 	HostCertificate(ctx context.Context, projectID, appID string) (*service.HostCertificateView, error)
@@ -43,7 +43,7 @@ func (h *AppDomainHandler) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, err := h.domains.List(projectID, appID)
+	views, err := h.domains.List(r.Context(), projectID, appID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
