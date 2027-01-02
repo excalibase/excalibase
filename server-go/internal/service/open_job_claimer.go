@@ -29,6 +29,10 @@ const OperationDeletionChange ProjectOperation = "deletion change"
 // to take back.
 const OperationDeletionBack ProjectOperation = "deletion taken back"
 
+// OperationRestoreEnd is the last write of a restore that has replaced its database: it removes nothing any more, and the gate was
+// asked before the replace. Refused here, a database that serves again would stay closed to its customer.
+const OperationRestoreEnd ProjectOperation = "end of a restore"
+
 // replaces are the operations that go by our rows and remove or replace a customer's database, or promise that it stays. The retry of
 // a failed project on a single host removes what the failed try left.
 var replaces = map[ProjectOperation]bool{OperationDeletion: true, OperationDeletionChange: true, OperationDeletionBack: true, OperationRestore: true, OperationRollbackRetry: true, OperationMajorUpgrade: true, OperationRetryFailed: true}
