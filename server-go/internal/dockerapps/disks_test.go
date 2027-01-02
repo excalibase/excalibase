@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -166,5 +167,27 @@ func TestCreateAppDiskWithoutADiskDoesNothing(t *testing.T) {
 	}
 	if len(h.engine.volumes) != 0 {
 		t.Fatalf("volumes %v", h.engine.volumes)
+	}
+}
+
+// The engine refuses to remove a volume a container mounts: a failed opening keeps a disk in use and removes an unused one.
+func TestCreateAppDiskAFailedOpeningKeepsADiskInUse(t *testing.T) {
+	for _, inUse := range []bool{true, false} {
+		h := newHarness(t, nil)
+		app := diskApp()
+		name := h.rt.diskVolume(app.ID, 0)
+		h.engine.toolOutput = func([]string) (string, int) {
+			if inUse {
+				h.engine.containers["app"] = &fakeContainer{id: "app", name: "app", state: "exited",
+					host: container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/data"}}}}
+			}
+			return "no", 1
+		}
+		if err := h.rt.CreateAppDisk(context.Background(), testDB, app, "", diskJobs); err == nil {
+			t.Fatal("a failed opening was reported as done")
+		}
+		if _, stays := h.engine.volumes[name]; stays != inUse {
+			t.Errorf("in use %v: the disk stays %v", inUse, stays)
+		}
 	}
 }
