@@ -143,7 +143,7 @@ const FAILURE_RULES: Array<[RegExp, string]> = [
   ],
   [
     DISK_OVER_PLAN,
-    "The container's disk holds more than the plan allows, so it was stopped. Free space on the disk or move the organization to a larger plan, then deploy again.",
+    "The container's disk holds more than the plan allows, so it was stopped. What is on the disk is kept. Write to support.",
   ],
   [
     /ImagePullBackOff|ErrImagePull/,
@@ -239,7 +239,7 @@ function lastStop(reason?: string, exitCode?: number): { short: string; detail: 
   if (reason === 'OOMKilled') {
     return {
       short: 'out of memory',
-      detail: 'It ran out of its memory limit and was killed. Lower its memory use, or move the project to a plan with more memory.',
+      detail: 'It ran out of its memory limit and was killed. Lower its memory use, or write to support.',
     };
   }
   if (reason) {

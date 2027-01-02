@@ -53,6 +53,11 @@ describe('AppForm', () => {
     expect(screen.getByTestId('app-image')).toHaveAttribute('placeholder', 'nginx:1.27');
   });
 
+  test('a size that is too small leads to support, not to a plan nobody can choose', () => {
+    renderForm();
+    expect(screen.getByText("Set by the project's plan. If it is too small, write to support.")).toBeInTheDocument();
+  });
+
   test('starts with port 8080 and one replica', () => {
     renderForm();
     expect(screen.getByTestId('app-port')).toHaveValue(8080);

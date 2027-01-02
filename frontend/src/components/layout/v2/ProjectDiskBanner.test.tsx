@@ -50,6 +50,7 @@ describe('ProjectDiskBanner', () => {
     expect(way).toHaveTextContent('to get space back');
     expect(way).toHaveTextContent('deletes reopen it only if your data takes less room than last time');
     expect(way).toHaveTextContent('Dropping collections or a bigger disk always works, or write to support');
+    expect(way).toHaveTextContent('make the disk larger in Settings if your plan allows a larger one');
     expect(way).not.toHaveTextContent(/Contact us/);
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
   });
@@ -66,6 +67,7 @@ describe('ProjectDiskBanner', () => {
     );
     const wayOut = await screen.findByText(/Drop or empty \(TRUNCATE TABLE\)/);
     expect(wayOut).toHaveTextContent('Your MySQL client works as it is');
+    expect(wayOut).toHaveTextContent('or make the disk larger in Settings if your plan allows a larger one, or write to support');
     expect(wayOut).toHaveTextContent('After you drop or empty tables, writing can take up to 10 minutes to come back');
     expect(wayOut).toHaveTextContent('gives no disk space back');
     expect(wayOut).toHaveTextContent('OPTIMIZE TABLE cannot be run while it is read-only');

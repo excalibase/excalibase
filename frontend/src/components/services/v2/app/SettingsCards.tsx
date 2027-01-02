@@ -32,7 +32,7 @@ export function ResourcesCard({ app }: { readonly app: App }) {
   return (
     <Section id="app-resources" title="Resources">
       <p className="text-sm text-text-primary">{size.label}: {size.detail}</p>
-      <p className="text-xs text-text-tertiary">Set by the project&apos;s plan. Larger sizes are not offered yet; change the plan to change the size.</p>
+      <p className="text-xs text-text-tertiary">Set by the project&apos;s plan. Larger sizes are not offered yet. If this one is too small, write to support.</p>
     </Section>
   );
 }

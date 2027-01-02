@@ -43,13 +43,13 @@ describe('OrgSettingsPage', () => {
 
   test('billing is said to be unavailable, and its button is off', async () => {
     renderPage();
-    expect(await screen.findByText(/Billing is not set up yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/There is nothing to pay during the beta/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add payment method' })).toBeDisabled();
   });
 
   test('no danger zone without the right to delete or where the install has no lifecycle', async () => {
     renderPage({ canDelete: false });
-    await screen.findByText(/Billing is not set up yet/);
+    await screen.findByText(/There is nothing to pay during the beta/);
     expect(screen.queryByRole('region', { name: 'Danger zone' })).not.toBeInTheDocument();
   });
 });

@@ -119,7 +119,7 @@ export function OrgSettingsPage({ org, canUpdate, canDelete, lifecycleOffered, p
       <Plan org={org} platformAdmin={platformAdmin} />
       <section aria-label="Billing" className={CARD}>
         <h2 className="text-[15px] font-semibold">Billing</h2>
-        <p className="text-text-secondary">Billing is not set up yet. Payment method, invoices and billing email will appear here when paid plans are available.</p>
+        <p className="text-text-secondary">There is nothing to pay during the beta.</p>
         <div><button type="button" className="btn" disabled>Add payment method</button></div>
       </section>
       {canUpdate && <HeldBackupsSection orgId={org.id} />}
