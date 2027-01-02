@@ -105,7 +105,13 @@ func (w serviceWorkloads) Pause(ctx context.Context, row creditzero.Paused, admi
 
 func (w serviceWorkloads) Resume(ctx context.Context, row creditzero.Paused) error {
 	if row.Kind == creditzero.KindApp {
-		_, err := w.apps.ResumeApp(ctx, row.ProjectID, row.ServiceID, "system:credits")
+		_, err := w.apps.ResumeApp(apphost.ForCredit(ctx), row.ProjectID, row.ServiceID, "system:credits")
+		switch {
+		case errors.Is(err, apphost.ErrStoppedByAnother):
+			return nil
+		case errors.Is(err, apphost.ErrProjectNotServable):
+			return fmt.Errorf("%w: %v", creditzero.ErrNoPlace, err)
+		}
 		return err
 	}
 	return w.databases.Resume(ctx, row.ProjectID)

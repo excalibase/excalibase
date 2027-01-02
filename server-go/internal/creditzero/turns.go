@@ -34,13 +34,14 @@ func (e *Enforcer) WithTurns(turns int) *Enforcer {
 // eachOrg looks at every org, then gives those with work their turns. It begins behind the org served last, so the
 // orgs at the end of the list are reached however long the ones before them take.
 func (e *Enforcer) eachOrg(ctx context.Context, look func(OrgState) (func(context.Context) error, error)) error {
+	notedErr := e.store.RecordStopped(ctx)
 	orgs, err := e.store.Orgs(ctx)
 	if err != nil {
 		return fmt.Errorf("list orgs: %w", err)
 	}
 	served := slices.IndexFunc(orgs, func(o OrgState) bool { return o.OrgID == e.lastServed })
 	orgs = slices.Concat(orgs[served+1:], orgs[:served+1])
-	failures := append(e.endedTurns(), e.store.PurgeOrphans(ctx))
+	failures := append(e.endedTurns(), notedErr, e.store.PurgeOrphans(ctx))
 	work := make([]func(context.Context) error, len(orgs))
 	for i, org := range orgs {
 		work[i], err = look(org)

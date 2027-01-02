@@ -13,7 +13,7 @@ func TestCreditQueriesSpellOutThePlanbudgetOrgJoin(t *testing.T) {
 	for name, want := range map[string]struct {
 		query string
 		times int
-	}{"inTransition": {inTransitionSQL, 2}, "runningApps": {runningAppsSQL, 1}} {
+	}{"inTransition": {inTransitionSQL, 2}, "runningApps": {runningAppsSQL, 1}, "recordStopped": {recordStoppedSQL, 1}} {
 		query := flat(want.query)
 		if strings.Count(query, flat(planbudget.OrgAppsFrom)) != want.times || strings.Count(query, planbudget.AppOrgID) != want.times {
 			t.Errorf("%s must spell out planbudget.OrgAppsFrom and AppOrgID exactly %d time(s)", name, want.times)

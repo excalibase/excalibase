@@ -102,7 +102,7 @@ func (s *ProvisioningService) readRecordsAhead(ctx context.Context, inst *domain
 		}
 	}
 	release()
-	return nil, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	return nil, changedNothingItself(inst.Status, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
 }
 
 // revocationsNow is what was read before the database was replaced, with whatever was revoked since. A record

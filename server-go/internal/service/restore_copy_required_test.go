@@ -91,7 +91,7 @@ func TestInPlaceRestore_AStoppedProjectIsToldThatThereIsNoRoomForTheCopy(t *test
 	err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{original}}, "proj-a", restoreAt())
 
 	var outcome *InPlaceRestoreError
-	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, ErrNoRoomForRestoreBackup.Error()) {
+	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, "There is not enough free disk space right now to take the backup a restore needs first, so this try changed nothing.") {
 		t.Fatalf("answer = %v", err)
 	}
 	if restoreSteps(w, "replace") != 0 || len(told.uncopiable) != 0 {

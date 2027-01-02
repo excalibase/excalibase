@@ -76,6 +76,32 @@ func TestCreditPausesGoThroughTheSameLifecycleAPersonUses(t *testing.T) {
 	}
 }
 
+// creditStart records whether a start was marked as credit's.
+type creditStart struct {
+	recordedApps
+	marked bool
+}
+
+func (c *creditStart) ResumeApp(ctx context.Context, projectID, appID, actor string) (*apphost.App, error) {
+	c.marked = (&apphost.App{Status: apphost.StatusStopped, StoppedBy: apphost.StopBySuspension}).LeftAloneBy(ctx)
+	return c.recordedApps.ResumeApp(ctx, projectID, appID, actor)
+}
+
+func TestACreditStartThatIsNotDueIsNoFailure(t *testing.T) {
+	for cause, want := range map[error]error{
+		nil:                           nil,
+		apphost.ErrStoppedByAnother:   nil,                   // the row has no job left
+		apphost.ErrProjectNotServable: creditzero.ErrNoPlace, // the row stays for a deletion taken back
+		apphost.ErrProjectNotYet:      creditzero.ErrNoPlace,
+	} {
+		apps := &creditStart{recordedApps: recordedApps{err: cause}}
+		err := creditZeroWorkloads{apps: apps}.Resume(context.Background(), creditzero.Paused{Kind: creditzero.KindApp})
+		if !errors.Is(err, want) || (want == nil && err != nil) || !apps.marked {
+			t.Errorf("%v: err = %v, want %v; marked as credit's: %t", cause, err, want, apps.marked)
+		}
+	}
+}
+
 func noCheck() error { return nil }
 
 func TestAServiceTheLifecycleRefusedAsNotRunningIsNotCreditsAndTheCheckReachesIt(t *testing.T) {

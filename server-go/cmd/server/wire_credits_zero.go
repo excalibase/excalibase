@@ -59,9 +59,10 @@ func notCreditsWhenRefused(err, refusal error) error {
 	return err
 }
 
-// noPlaceWhenBusy tells a platform with no room to begin from a service that failed.
+// noPlaceWhenBusy tells a platform with no room to begin, and a project that is being deleted or restored, from a service
+// that failed: both are asked again at the next pass.
 func noPlaceWhenBusy(err error) error {
-	if errors.Is(err, storage.ErrPoolBusy) {
+	if errors.Is(err, storage.ErrPoolBusy) || errors.Is(err, apphost.ErrProjectNotServable) || errors.Is(err, apphost.ErrProjectNotYet) {
 		return fmt.Errorf("%w: %v", creditzero.ErrNoPlace, err)
 	}
 	return err
@@ -99,7 +100,10 @@ func (w creditZeroWorkloads) resume(ctx context.Context, row creditzero.Paused) 
 		if w.apps == nil {
 			return errNoCreditPause
 		}
-		_, err := w.apps.ResumeApp(ctx, row.ProjectID, row.ServiceID, creditZeroActor)
+		_, err := w.apps.ResumeApp(apphost.ForCredit(ctx), row.ProjectID, row.ServiceID, creditZeroActor)
+		if errors.Is(err, apphost.ErrStoppedByAnother) {
+			return nil // somebody stopped it since the pass read its row: nothing is credit's to start
+		}
 		return err
 	case creditzero.KindDatabase:
 		if w.databases == nil {

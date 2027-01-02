@@ -146,6 +146,8 @@ type Store interface {
 	RecordPause(ctx context.Context, orgID string, row Paused) error
 	ForgetPause(ctx context.Context, orgID string, row Paused) error
 	Paused(ctx context.Context, orgID string) ([]Paused, error)
+	// RecordStopped writes the row of every app that credit stopped and that has none.
+	RecordStopped(ctx context.Context) error
 	// Warned is when the grace-start warning of the grace period that began at graceStart was recorded
 	// (a database row, not a send); nil when it was not. Nothing pauses without it.
 	Warned(ctx context.Context, orgID string, graceStart time.Time) (*time.Time, error)

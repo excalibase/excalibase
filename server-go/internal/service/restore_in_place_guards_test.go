@@ -124,7 +124,7 @@ func stoppedProject() *domain.DatabaseInstance {
 // project as it was.
 func TestInPlaceGuard_AStoppedProjectWhoseDatabaseAnswersIsBackedUpFirst(t *testing.T) {
 	w, _, said := guardRun(t, stoppedProject(), []error{ErrDatabaseNotReplaced}, original)
-	if restoreSteps(w, "safety-backup") != 1 || said != RestoreNotStarted {
+	if restoreSteps(w, "safety-backup") != 1 || said != stoppedNotStarted {
 		t.Fatalf("said %q, calls %v", said, w.calls)
 	}
 	row, _ := w.instances.FindByProjectID("proj-a")

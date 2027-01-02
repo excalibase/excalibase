@@ -40,6 +40,7 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestoreInterruptedReason":       {RestoreInterruptedReason, waitsOnCustomer},
 		"HeldRestoreInterruptedReason":   {HeldRestoreInterruptedReason, waitsOnCustomer},
 		"RestoreUncopied":                {RestoreUncopied, waitsOnStaff},
+		"RestoreUncopiedBefore":          {RestoreUncopiedBefore, waitsOnStaff},
 		"RestoreUnverified":              {RestoreUnverified, waitsOnStaff},
 		// These are answers of a restore; a row that held one would wait.
 		"RestorePutBackFormat":          {fmt.Sprintf(RestorePutBackFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
@@ -66,7 +67,7 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 	}
 }
 
-var sentenceName = regexp.MustCompile(`^(Restore|InPlace|HeldRestore)\w*(Reason\w*|Format\w*|Uncopied|Unverified|Stopped|NotStarted)$`)
+var sentenceName = regexp.MustCompile(`^(Restore|InPlace|HeldRestore)\w*(Reason\w*|Format\w*|Uncopied\w*|Unverified|Stopped|NotStarted)$`)
 
 func declaredRestoreSentences(t *testing.T) []string {
 	t.Helper()
